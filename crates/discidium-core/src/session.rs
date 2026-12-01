@@ -341,6 +341,10 @@ impl Session {
         });
     }
 
+    pub fn discard_failed(&self, channel: ChannelId, nonce: MessageId) {
+        self.shared.cache_mut().remove_message(channel, nonce);
+    }
+
     pub fn start_typing(&self, channel: ChannelId) {
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {

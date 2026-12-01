@@ -678,6 +678,37 @@ impl State {
         }
     }
 
+    pub fn retry(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let (Some(channel), Some(content)) = (
+            client.channel,
+            client.message(message).map(|item| item.raw.clone()),
+        ) else {
+            return;
+        };
+        client.session.discard_failed(channel, message);
+        if client
+            .session
+            .send_message(channel, content, None)
+            .is_none()
+        {
+            warn!("tried to resend before the session was ready");
+        }
+        client.refresh();
+    }
+
+    pub fn discard(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if let Some(channel) = client.channel {
+            client.session.discard_failed(channel, message);
+            client.refresh();
+        }
+    }
+
     pub fn toggle_status_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.status_menu = !client.status_menu;

@@ -513,3 +513,66 @@ fn up_in_an_empty_composer_edits_your_last_message() {
     );
     assert_eq!(client.composer.text, "Did the parser rewrite land?");
 }
+
+#[test]
+fn failed_messages_can_be_retried_or_discarded() {
+    let mut recording = Recording::demo();
+    recording.entries.push(discidium_replay::Entry::Http {
+        method: "POST".to_owned(),
+        path: "/channels/2101/messages".to_owned(),
+        request: None,
+        status: 500,
+        response: serde_json::json!({"message": "try again", "code": 0}),
+    });
+    recording.entries.push(discidium_replay::Entry::Http {
+        method: "POST".to_owned(),
+        path: "/channels/2101/messages".to_owned(),
+        request: None,
+        status: 200,
+        response: serde_json::json!({
+            "id": "9999", "channel_id": "2101", "content": "flaky",
+            "author": {"id": "1000", "username": "you", "global_name": "You"},
+            "timestamp": "2026-12-01T00:00:00.000000+00:00",
+        }),
+    });
+    let mut h = Harness::with(recording);
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Text("flaky".into()),
+        mods: Mods::default(),
+    });
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    let failed = |rt: &Runtime<State>| {
+        rt.state.client().and_then(|client| {
+            client
+                .snapshot
+                .channel
+                .as_ref()?
+                .messages
+                .iter()
+                .find_map(|message| {
+                    matches!(message.delivery, crate::snapshot::Delivery::Failed(_))
+                        .then_some(message.id)
+                })
+        })
+    };
+    h.frames_until(|rt| failed(rt).is_some());
+    let id = failed(&h.rt).unwrap();
+    h.click(&format!("retry-{id}"));
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.snapshot.channel.as_ref().is_some_and(|channel| {
+                channel.messages.iter().any(|message| {
+                    message.raw == "flaky" && message.delivery == crate::snapshot::Delivery::Sent
+                })
+            })
+        })
+    });
+    assert!(failed(&h.rt).is_none());
+}

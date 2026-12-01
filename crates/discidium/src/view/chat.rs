@@ -344,6 +344,20 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 .color(p.danger)
                 .wrap(),
         );
+        let id = message.id;
+        body = body.child(
+            row()
+                .pt(4.0)
+                .gap(6.0)
+                .child(
+                    action(format!("retry-{id}"), "Retry", p.text, p)
+                        .on_press(move |s: &mut State| s.retry(id)),
+                )
+                .child(
+                    action(format!("discard-{id}"), "Discard", p.muted, p)
+                        .on_press(move |s: &mut State| s.discard(id)),
+                ),
+        );
     }
     if view.menu_open {
         body = body.child(actions(message, view.confirming, p));
