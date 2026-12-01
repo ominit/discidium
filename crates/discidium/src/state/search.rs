@@ -1,0 +1,166 @@
+use discidium_core::model::Message;
+use discidium_core::{Cache, SearchScope};
+
+use super::*;
+use crate::format::{parse_timestamp_ms, time_label};
+use crate::markdown::{self, Rendered};
+use crate::snapshot::CacheNames;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchHit {
+    pub id: MessageId,
+    pub channel: ChannelId,
+    pub place: String,
+    pub author: String,
+    pub author_color: Option<u32>,
+    pub time: String,
+    pub content: Rendered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchResults {
+    Loading,
+    Found { total: u32, hits: Vec<SearchHit> },
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Search {
+    pub query: String,
+    pub results: SearchResults,
+}
+
+fn hit(cache: &Cache, message: &Message, today: &ZonedDateTime) -> SearchHit {
+    let guild = message.guild_id.or_else(|| {
+        cache
+            .channel(message.channel_id)
+            .and_then(|channel| channel.guild_id)
+    });
+    let lookup = CacheNames::new(cache, guild);
+    let author = guild
+        .and_then(|guild| cache.nickname(guild, message.author.id))
+        .map_or_else(
+            || {
+                cache
+                    .user(message.author.id)
+                    .unwrap_or(&message.author)
+                    .display_name()
+                    .to_owned()
+            },
+            str::to_owned,
+        );
+    let sent = parse_timestamp_ms(&message.timestamp).unwrap_or_else(|| message.id.timestamp_ms());
+    SearchHit {
+        id: message.id,
+        channel: message.channel_id,
+        place: cache
+            .channel(message.channel_id)
+            .map(|channel| {
+                if channel.kind.is_private() {
+                    cache.channel_label(channel)
+                } else {
+                    format!("#{}", cache.channel_label(channel))
+                }
+            })
+            .unwrap_or_default(),
+        author,
+        author_color: guild.and_then(|guild| cache.role_color(guild, message.author.id)),
+        time: time_label(sent, today),
+        content: markdown::render_with(&message.content, &lookup.names()),
+    }
+}
+
+impl ClientScreen {
+    pub(super) fn search_scope(&self) -> Option<SearchScope> {
+        match self.place {
+            Place::Guild(guild) => Some(SearchScope::Guild(guild)),
+            Place::Home => self.channel.map(SearchScope::Channel),
+        }
+    }
+
+    pub(super) fn receive_search(&mut self, event: &ClientEvent) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        match event {
+            ClientEvent::SearchResults {
+                query,
+                total,
+                messages,
+            } if *query == search.query => {
+                let cache = self.session.cache();
+                let today = ZonedDateTime::now();
+                let hits = messages
+                    .iter()
+                    .map(|message| hit(&cache, message, &today))
+                    .collect();
+                drop(cache);
+                search.results = SearchResults::Found {
+                    total: *total,
+                    hits,
+                };
+            }
+            ClientEvent::SearchFailed { query, error } if *query == search.query => {
+                search.results = SearchResults::Failed(error.clone());
+            }
+            ClientEvent::Gateway(_)
+            | ClientEvent::Connection(_)
+            | ClientEvent::HistoryLoaded { .. }
+            | ClientEvent::HistoryFailed { .. }
+            | ClientEvent::MessageSent { .. }
+            | ClientEvent::SendFailed { .. }
+            | ClientEvent::RequestFailed { .. }
+            | ClientEvent::DmOpened { .. }
+            | ClientEvent::PinsLoaded { .. }
+            | ClientEvent::SearchResults { .. }
+            | ClientEvent::SearchFailed { .. } => {}
+        }
+    }
+}
+
+impl State {
+    pub fn search_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => &mut client.search_field,
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn submit_search(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let query = client.search_field.text.trim().to_owned();
+        let Some(scope) = client.search_scope() else {
+            return;
+        };
+        if query.is_empty() || !client.session.capabilities().search {
+            return;
+        }
+        client.profile = None;
+        client.search = Some(Search {
+            query: query.clone(),
+            results: SearchResults::Loading,
+        });
+        client.session.search(scope, query);
+        client.refresh();
+    }
+
+    pub fn close_search(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.search = None;
+        }
+    }
+
+    pub fn open_search_hit(&mut self, channel: ChannelId, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if client.channel != Some(channel) {
+            let search = client.search.take();
+            client.open(channel);
+            client.search = search;
+        }
+        client.jump_to(message);
+    }
+}

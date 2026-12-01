@@ -114,6 +114,14 @@ pub enum Endpoint {
     GetPins {
         channel: ChannelId,
     },
+    SearchGuild {
+        guild: GuildId,
+        content: String,
+    },
+    SearchChannel {
+        channel: ChannelId,
+        content: String,
+    },
     AckBulk {
         read_states: Vec<(ChannelId, MessageId)>,
     },
@@ -137,7 +145,9 @@ impl Endpoint {
             Self::CurrentUser
             | Self::GetMessages { .. }
             | Self::GetGuildChannels { .. }
-            | Self::GetPins { .. } => Method::Get,
+            | Self::GetPins { .. }
+            | Self::SearchGuild { .. }
+            | Self::SearchChannel { .. } => Method::Get,
             Self::CreateMessage { .. }
             | Self::UploadMessage { .. }
             | Self::TriggerTyping { .. }
@@ -200,6 +210,14 @@ impl Endpoint {
             }
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
             Self::GetPins { channel } => format!("/channels/{channel}/pins"),
+            Self::SearchGuild { guild, content } => format!(
+                "/guilds/{guild}/messages/search?content={}",
+                percent_encode(content)
+            ),
+            Self::SearchChannel { channel, content } => format!(
+                "/channels/{channel}/messages/search?content={}",
+                percent_encode(content)
+            ),
             Self::UpdateGuildSettings { guild, .. } => {
                 format!("/users/@me/guilds/{guild}/settings")
             }
@@ -251,6 +269,8 @@ impl Endpoint {
             | Self::GetGuildChannels { .. }
             | Self::RemoveRelationship { .. }
             | Self::GetPins { .. }
+            | Self::SearchGuild { .. }
+            | Self::SearchChannel { .. }
             | Self::Raw { body: None, .. } => Ok(None),
         }
     }

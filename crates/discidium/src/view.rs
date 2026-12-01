@@ -7,6 +7,7 @@ mod message;
 mod pins;
 mod profile;
 mod rail;
+mod search;
 mod settings;
 mod sidebar;
 mod switcher;
@@ -47,6 +48,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             })
             .children(if let Some(profile) = &client.snapshot.profile {
                 Some(profile::view(profile, s.platform_indicators, &s.images, p))
+            } else if let Some(found) = &client.search {
+                Some(search::view(found, p))
             } else if let Some(pinned) = &client.snapshot.pins {
                 Some(pins::view(pinned.as_deref(), p))
             } else {

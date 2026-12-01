@@ -150,7 +150,7 @@ impl State {
             client.refresh();
             return true;
         }
-        if client.pins_open {
+        if client.search.take().is_some() || client.pins_open {
             client.pins_open = false;
             client.refresh();
             return true;

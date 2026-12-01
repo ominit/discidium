@@ -362,8 +362,47 @@ fn fallback(
             .cloned()
             .unwrap_or(Value::Null)
     };
+    let query = |name: &str| {
+        path.split_once('?')
+            .map(|(_, query)| query)
+            .unwrap_or_default()
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .map(percent_decode)
+    };
     match (method.as_str(), segments.as_slice()) {
+        ("GET", ["guilds" | "channels", scope, "messages", "search"]) => {
+            let content = query("content").unwrap_or_default().to_lowercase();
+            let in_channel = segments.first() == Some(&"channels");
+            let mut hits: Vec<Value> = Shared::lock(&shared.messages)
+                .values()
+                .filter(|message| {
+                    let text = message
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let channel = message.get("channel_id").and_then(Value::as_str);
+                    text.to_lowercase().contains(&content)
+                        && (!in_channel || channel == Some(*scope))
+                })
+                .cloned()
+                .collect();
+            hits.sort_by_key(|message| {
+                std::cmp::Reverse(
+                    message
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .and_then(|id| id.parse::<u64>().ok()),
+                )
+            });
+            let groups: Vec<Value> = hits.into_iter().map(|hit| json!([hit])).collect();
+            Some((
+                200,
+                json!({"total_results": groups.len(), "messages": groups}),
+            ))
+        }
         ("POST", ["channels", _, "typing"]) => Some((204, Value::Null)),
+
         ("POST", ["users", "@me", "channels"]) => {
             let recipient = field("recipient_id")
                 .as_str()

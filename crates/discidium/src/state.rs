@@ -83,6 +83,8 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub search_field: TextEdit,
+    pub search: Option<search::Search>,
     pub pins_open: bool,
     pub highlight: Option<MessageId>,
     jump: Option<Jump>,
@@ -477,6 +479,8 @@ impl State {
         if let ClientEvent::RequestFailed { action, error } = &event {
             client.notice = Some(format!("Couldn't {action}: {error}"));
         }
+        client.receive_search(&event);
+
         let ClientEvent::Connection(connection) = event else {
             return;
         };
@@ -574,6 +578,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            search_field: TextEdit::new(""),
+            search: None,
             pins_open: false,
             highlight: None,
             jump: None,
@@ -817,5 +823,6 @@ pub mod completion;
 mod messages;
 mod navigation;
 mod plugins;
+pub mod search;
 #[cfg(test)]
 mod tests;

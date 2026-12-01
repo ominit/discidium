@@ -13,4 +13,4 @@ pub use discidium_model as model;
 pub use event::{ClientEvent, ConnectionState};
 pub use identity::ClientProperties;
 pub use middleware::{Decision, Middleware, Outbound};
-pub use session::{Endpoints, Error, Session, SessionConfig, SessionId};
+pub use session::{Endpoints, Error, SearchScope, Session, SessionConfig, SessionId};

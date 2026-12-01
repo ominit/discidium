@@ -47,3 +47,19 @@ fn encodes_reaction_emoji() {
     );
     assert_eq!(custom.method(), Method::Delete);
 }
+
+#[test]
+fn encodes_search_queries() {
+    let endpoint = Endpoint::SearchGuild {
+        guild: GuildId::new(5),
+        content: "borrow checker & you".to_owned(),
+    };
+    assert_eq!(
+        endpoint.path(),
+        "/guilds/5/messages/search?content=borrow%20checker%20%26%20you"
+    );
+    assert_eq!(
+        route_key(endpoint.method(), &endpoint.path()),
+        "GET/guilds/5/messages/search"
+    );
+}

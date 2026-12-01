@@ -1019,3 +1019,39 @@ fn pasting_an_image_uploads_it() {
     });
     assert!(h.rt.state.client().unwrap().composer.text.is_empty());
 }
+
+#[test]
+fn searching_lists_matches_and_jumps_to_them() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("search");
+    h.rt.key(KeyEvent {
+        key: Key::Text("share".into()),
+        mods: Mods::default(),
+    });
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    h.frames_until(|rt| {
+        rt.elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .any(|key| key.starts_with("search-hit-32"))
+    });
+    let hit =
+        h.rt.elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .find(|key| key.starts_with("search-hit-32"))
+            .unwrap();
+    h.click(&hit);
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.channel == Some(ChannelId::new(2102)) && client.highlight.is_some()
+        })
+    });
+    assert!(h.rt.find("search-panel").is_some());
+}

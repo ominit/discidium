@@ -72,7 +72,7 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
             ),
         );
     };
-    pane.child(header(channel, p))
+    pane.child(header(client, channel, p))
         .child(messages(channel, p))
         .child(typing(channel, p))
         .child(composer(client, channel, images, p))
@@ -97,7 +97,7 @@ fn banner(connection: &ConnectionState, p: &Palette) -> Option<El> {
     )
 }
 
-fn header(channel: &ChannelView, p: &Palette) -> El {
+fn header(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let mut header = row()
         .key("chat-header")
         .w_full()
@@ -117,7 +117,23 @@ fn header(channel: &ChannelView, p: &Palette) -> El {
                 .min_w(0.0),
         );
     }
-    header.child(el().grow(1.0)).child(
+    header = header.child(el().grow(1.0));
+    if client.session.capabilities().search {
+        header = header.child(
+            text_input(&client.search_field, SMALL)
+                .key("search")
+                .placeholder("Search", p.faint)
+                .color(p.text)
+                .w(180.0)
+                .px(8.0)
+                .py(6.0)
+                .radius(4.0)
+                .fill(p.rail)
+                .on_edit(|s: &mut State| s.search_field())
+                .on_submit(|s: &mut State, _tx| s.submit_search()),
+        );
+    }
+    header.child(
         el().key("pins-button")
             .size(32.0, 32.0)
             .radius(4.0)

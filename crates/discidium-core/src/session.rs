@@ -65,6 +65,12 @@ impl SessionConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    Guild(GuildId),
+    Channel(ChannelId),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("blocked by the {by} plugin")]
@@ -494,6 +500,61 @@ impl Session {
             {
                 debug!(%error, "read state not sent");
             }
+        });
+    }
+
+    pub fn search(&self, scope: SearchScope, query: String) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            #[derive(serde::Deserialize)]
+            struct Found {
+                total_results: u32,
+                messages: Vec<Vec<serde_json::Value>>,
+            }
+            let endpoint = match scope {
+                SearchScope::Guild(guild) => Endpoint::SearchGuild {
+                    guild,
+                    content: query.clone(),
+                },
+                SearchScope::Channel(channel) => Endpoint::SearchChannel {
+                    channel,
+                    content: query.clone(),
+                },
+            };
+            let event = match shared.request(endpoint).await {
+                Ok(response) => match serde_json::from_str::<Found>(&response.body) {
+                    Ok(found) => {
+                        let messages: Vec<Message> = found
+                            .messages
+                            .into_iter()
+                            .filter_map(|group| {
+                                let hit = group
+                                    .iter()
+                                    .find(|item| {
+                                        item.get("hit") == Some(&serde_json::Value::Bool(true))
+                                    })
+                                    .or_else(|| group.first())?;
+                                serde_json::from_value(hit.clone()).ok()
+                            })
+                            .collect();
+                        ClientEvent::SearchResults {
+                            query,
+                            total: found.total_results,
+                            messages,
+                        }
+                    }
+                    Err(_) => ClientEvent::SearchFailed {
+                        query,
+                        error: "Discord is still indexing these messages. Try again soon."
+                            .to_owned(),
+                    },
+                },
+                Err(error) => ClientEvent::SearchFailed {
+                    query,
+                    error: error.to_string(),
+                },
+            };
+            shared.publish(&event);
         });
     }
 

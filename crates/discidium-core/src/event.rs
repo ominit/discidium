@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use discidium_model::gateway::Event;
-use discidium_model::{ChannelId, MessageId};
+use discidium_model::{ChannelId, Message, MessageId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -41,5 +41,14 @@ pub enum ClientEvent {
     },
     PinsLoaded {
         channel: ChannelId,
+    },
+    SearchResults {
+        query: String,
+        total: u32,
+        messages: Vec<Message>,
+    },
+    SearchFailed {
+        query: String,
+        error: String,
     },
 }
