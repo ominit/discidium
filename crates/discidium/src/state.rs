@@ -600,6 +600,21 @@ impl State {
         client.draft = Draft::Message;
     }
 
+    pub fn escape(&mut self) -> bool {
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        if client.menu.take().is_some() {
+            client.confirm_delete = None;
+            return true;
+        }
+        if client.draft == Draft::Message {
+            return false;
+        }
+        self.cancel_draft();
+        true
+    }
+
     pub fn dismiss_notice(&mut self) {
         if let Some(client) = self.client_mut() {
             client.notice = None;

@@ -378,3 +378,36 @@ fn plugin_settings_survive_a_restart() {
     assert_eq!(dnd.idle_after, Duration::from_mins(15));
     assert!(!second.games.sharing);
 }
+
+#[test]
+fn escape_cancels_a_reply() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let (x, y) = h.rt.find("msg-3005").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    assert!(h.rt.find("reply-3005").is_none());
+
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("reply-3005");
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    assert!(
+        h.rt.find("draft-bar").is_none(),
+        "escape in the composer cancels the reply"
+    );
+}

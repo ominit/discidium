@@ -445,6 +445,9 @@ fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             .radius(8.0)
             .fill(p.input)
             .on_edit(|s: &mut State| s.composer_field())
+            .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
+                event.key == rune::Key::Escape && s.escape()
+            })
             .on_submit(|s: &mut State, _tx| s.send()),
     )
 }
