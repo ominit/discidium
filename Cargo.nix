@@ -3119,6 +3119,17 @@ rec {
             packageId = "tracing-subscriber";
             features = [ "env-filter" "fmt" ];
           }
+          {
+            name = "wayland-client";
+            packageId = "wayland-client";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "wayland-protocols";
+            packageId = "wayland-protocols";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "client" "staging" ];
+          }
         ];
 
       };

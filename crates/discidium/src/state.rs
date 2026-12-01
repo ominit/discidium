@@ -15,6 +15,7 @@ use rune::{TextEdit, Tx};
 use tokio::runtime::Handle;
 use tracing::warn;
 
+use crate::activity::Activity;
 use crate::snapshot::{self, Place, Snapshot};
 use crate::{keychain, notify};
 
@@ -89,6 +90,7 @@ pub struct Backend {
     pub wake: Wake,
     pub keychain: bool,
     pub notifications: bool,
+    pub activity: Activity,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
 }
@@ -181,6 +183,7 @@ impl State {
         }
         let dnd_idle = Arc::clone(&self.dnd_idle);
         let started = self.started;
+        let activity = self.backend.activity.clone();
         let Some(client) = self.client_mut() else {
             return changed;
         };
@@ -192,7 +195,7 @@ impl State {
         }
         if client.connection == ConnectionState::Connected {
             let now = Instant::now();
-            let last_input = rune::last_input().map_or(started, |at| at.max(started));
+            let last_input = activity.last_activity(rune::last_input(), started, now);
             if let Some(presence) = dnd_idle.tick(now, last_input, unix_ms())
                 && let Err(error) = client.session.set_presence(presence)
             {

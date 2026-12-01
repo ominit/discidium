@@ -1,3 +1,4 @@
+mod activity;
 #[cfg(test)]
 mod demo;
 mod format;
@@ -18,6 +19,7 @@ use rune::{App, AppSpec, ColorScheme};
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 
+use crate::activity::Activity;
 use crate::options::Options;
 use crate::state::{Backend, State, Wake};
 
@@ -72,6 +74,7 @@ fn start() -> Result<(), String> {
         wake,
         keychain: replay.is_none(),
         notifications: true,
+        activity: Activity::system(),
         replay,
         recorder,
     };

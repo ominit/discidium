@@ -26,6 +26,7 @@ impl Harness {
                     wake: Arc::new(|| {}),
                     keychain: false,
                     notifications: false,
+                    activity: crate::activity::Activity::default(),
                     replay: Some(replay),
                     recorder: None,
                 })
@@ -184,6 +185,7 @@ fn login_needs_a_token() {
                 wake: Arc::new(|| {}),
                 keychain: false,
                 notifications: false,
+                activity: crate::activity::Activity::default(),
                 replay: None,
                 recorder: None,
             })

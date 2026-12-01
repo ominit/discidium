@@ -128,6 +128,8 @@ tokio-tungstenite = { features = [
 ], version = "0.30.0" }
 tracing = "0.1.44"
 tracing-subscriber = { features = ["env-filter", "fmt"], version = "0.3.23" }
+wayland-client = "0.31.15"
+wayland-protocols = { features = ["client", "staging"], version = "0.32.13" }
 
 [patch.crates-io]
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
