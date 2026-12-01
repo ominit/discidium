@@ -92,6 +92,7 @@ pub enum ChannelLook {
     Text,
     Voice,
     Category,
+    Thread,
     Person,
     Group,
 }
@@ -337,13 +338,13 @@ fn guild_item(
     let look = match channel.kind {
         ChannelKind::Category => ChannelLook::Category,
         ChannelKind::Voice | ChannelKind::Stage => ChannelLook::Voice,
+        ChannelKind::AnnouncementThread
+        | ChannelKind::PublicThread
+        | ChannelKind::PrivateThread => ChannelLook::Thread,
         ChannelKind::Text
         | ChannelKind::Dm
         | ChannelKind::GroupDm
         | ChannelKind::Announcement
-        | ChannelKind::AnnouncementThread
-        | ChannelKind::PublicThread
-        | ChannelKind::PrivateThread
         | ChannelKind::Directory
         | ChannelKind::Forum
         | ChannelKind::Media
@@ -371,8 +372,18 @@ fn channel_view(
     today: &ZonedDateTime,
 ) -> ChannelView {
     let label = cache.channel_label(channel);
+    let parent = channel
+        .kind
+        .is_thread()
+        .then(|| channel.parent_id.and_then(|parent| cache.channel(parent)))
+        .flatten();
     let (title, placeholder) = if channel.kind.is_private() {
         (label.clone(), format!("Message @{label}"))
+    } else if let Some(parent) = parent {
+        (
+            format!("#{} › {label}", cache.channel_label(parent)),
+            format!("Message {label}"),
+        )
     } else {
         (format!("#{label}"), format!("Message #{label}"))
     };

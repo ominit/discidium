@@ -4,7 +4,7 @@ use serde_json::value::RawValue;
 use crate::{
     Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, MemberListUpdate, Message,
     MessageAck, MessageId, MessageUpdate, Presence, ReactionEmoji, ReadState, Role, RoleId, Status,
-    User, UserId,
+    ThreadMember, User, UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -94,6 +94,28 @@ pub struct GuildDelete {
     pub unavailable: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ThreadListSync {
+    pub guild_id: GuildId,
+    #[serde(default)]
+    pub channel_ids: Option<Vec<ChannelId>>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub threads: Vec<Channel>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub members: Vec<ThreadMember>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ThreadMembersUpdate {
+    pub id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub added_members: Vec<ThreadMember>,
+    #[serde(default)]
+    pub removed_member_ids: Vec<UserId>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     Ready(Box<Ready>),
@@ -108,6 +130,12 @@ pub enum Event {
     ChannelCreate(Box<Channel>),
     ChannelUpdate(Box<Channel>),
     ChannelDelete(Box<Channel>),
+    ThreadCreate(Box<Channel>),
+    ThreadUpdate(Box<Channel>),
+    ThreadDelete(Box<Channel>),
+    ThreadListSync(Box<ThreadListSync>),
+    ThreadMemberUpdate(ThreadMember),
+    ThreadMembersUpdate(Box<ThreadMembersUpdate>),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -143,6 +171,12 @@ impl Event {
             "CHANNEL_CREATE" => Self::ChannelCreate(serde_json::from_str(json)?),
             "CHANNEL_UPDATE" => Self::ChannelUpdate(serde_json::from_str(json)?),
             "CHANNEL_DELETE" => Self::ChannelDelete(serde_json::from_str(json)?),
+            "THREAD_CREATE" => Self::ThreadCreate(serde_json::from_str(json)?),
+            "THREAD_UPDATE" => Self::ThreadUpdate(serde_json::from_str(json)?),
+            "THREAD_DELETE" => Self::ThreadDelete(serde_json::from_str(json)?),
+            "THREAD_LIST_SYNC" => Self::ThreadListSync(serde_json::from_str(json)?),
+            "THREAD_MEMBER_UPDATE" => Self::ThreadMemberUpdate(serde_json::from_str(json)?),
+            "THREAD_MEMBERS_UPDATE" => Self::ThreadMembersUpdate(serde_json::from_str(json)?),
             "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
             "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
             "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
@@ -180,6 +214,12 @@ impl Event {
             Self::ChannelCreate(_) => "CHANNEL_CREATE",
             Self::ChannelUpdate(_) => "CHANNEL_UPDATE",
             Self::ChannelDelete(_) => "CHANNEL_DELETE",
+            Self::ThreadCreate(_) => "THREAD_CREATE",
+            Self::ThreadUpdate(_) => "THREAD_UPDATE",
+            Self::ThreadDelete(_) => "THREAD_DELETE",
+            Self::ThreadListSync(_) => "THREAD_LIST_SYNC",
+            Self::ThreadMemberUpdate(_) => "THREAD_MEMBER_UPDATE",
+            Self::ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
             Self::MessageDelete(_) => "MESSAGE_DELETE",

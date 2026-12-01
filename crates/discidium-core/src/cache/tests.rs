@@ -440,3 +440,84 @@ fn bots_build_the_list_from_guild_members() {
     ));
     assert_eq!(cache.member_list(GuildId::new(100)).len(), 3);
 }
+
+fn thread_names(cache: &Cache) -> Vec<(String, u8)> {
+    cache
+        .channel_entries(GuildId::new(100))
+        .into_iter()
+        .filter(|entry| entry.channel.kind.is_thread())
+        .map(|entry| (entry.channel.name.clone().unwrap(), entry.depth))
+        .collect()
+}
+
+fn thread(id: &str, name: &str) -> Value {
+    json!({"id": id, "type": 11, "guild_id": "100", "parent_id": "111", "name": name, "owner_id": "2"})
+}
+
+#[test]
+fn lists_joined_threads_under_their_parent() {
+    let mut cache = ready_cache();
+    let mut joined = thread("120", "joined");
+    joined["member"] = json!({"id": "120", "user_id": "1"});
+    let mut archived = thread("122", "archived");
+    archived["member"] = json!({"id": "122", "user_id": "1"});
+    archived["thread_metadata"] = json!({"archived": true});
+    cache.apply(&event(
+        "THREAD_LIST_SYNC",
+        &json!({"guild_id": "100", "threads": [joined, thread("121", "unjoined"), archived]}),
+    ));
+    let entries: Vec<String> = cache
+        .channel_entries(GuildId::new(100))
+        .into_iter()
+        .map(|entry| entry.channel.name.clone().unwrap())
+        .collect();
+    let general = entries.iter().position(|name| name == "general").unwrap();
+    assert_eq!(entries.get(general + 1).map(String::as_str), Some("joined"));
+    assert_eq!(thread_names(&cache), vec![("joined".to_owned(), 2)]);
+}
+
+#[test]
+fn follows_thread_membership_changes() {
+    let mut cache = ready_cache();
+    let mut mine = thread("120", "mine");
+    mine["owner_id"] = json!("1");
+    cache.apply(&event("THREAD_CREATE", &mine));
+    cache.apply(&event("THREAD_CREATE", &thread("121", "theirs")));
+    assert_eq!(thread_names(&cache), vec![("mine".to_owned(), 2)]);
+
+    cache.apply(&event(
+        "THREAD_MEMBER_UPDATE",
+        &json!({"id": "121", "user_id": "1", "guild_id": "100"}),
+    ));
+    cache.apply(&event(
+        "THREAD_MEMBERS_UPDATE",
+        &json!({"id": "120", "guild_id": "100", "member_count": 1, "removed_member_ids": ["1"]}),
+    ));
+    assert_eq!(thread_names(&cache), vec![("theirs".to_owned(), 2)]);
+
+    let mut archived = thread("121", "theirs");
+    archived["thread_metadata"] = json!({"archived": true, "locked": false});
+    cache.apply(&event("THREAD_UPDATE", &archived));
+    assert!(thread_names(&cache).is_empty());
+
+    cache.apply(&event(
+        "THREAD_DELETE",
+        &json!({"id": "121", "type": 11, "guild_id": "100", "parent_id": "111"}),
+    ));
+    assert!(cache.channel(ChannelId::new(121)).is_none());
+}
+
+#[test]
+fn a_thread_list_sync_drops_threads_that_ended() {
+    let mut cache = ready_cache();
+    let mut first = thread("120", "first");
+    first["member"] = json!({"id": "120", "user_id": "1"});
+    cache.apply(&event("THREAD_CREATE", &first));
+    let mut second = thread("121", "second");
+    second["member"] = json!({"id": "121", "user_id": "1"});
+    cache.apply(&event(
+        "THREAD_LIST_SYNC",
+        &json!({"guild_id": "100", "channel_ids": ["111"], "threads": [second]}),
+    ));
+    assert_eq!(thread_names(&cache), vec![("second".to_owned(), 2)]);
+}

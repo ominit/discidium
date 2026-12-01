@@ -661,3 +661,18 @@ fn clicking_a_member_opens_a_direct_message() {
             .is_some_and(|client| client.channel == Some(ChannelId::new(5000)))
     });
 }
+
+#[test]
+fn opens_a_thread_from_under_its_channel() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("channel-2110").is_some());
+    h.click("channel-2110");
+    h.frames_until(|rt| rt.find("msg-3102").is_some());
+    let texts = h.texts();
+    assert!(
+        texts.iter().any(|text| text == "#general › parser rewrite"),
+        "{texts:?}"
+    );
+}

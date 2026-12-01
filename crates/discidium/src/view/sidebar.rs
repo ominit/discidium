@@ -96,6 +96,7 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, images: &Images, p
         }
         ChannelLook::Voice => text("🔊").font(SMALL).color(p.faint),
         ChannelLook::Text | ChannelLook::Category => text("#").font(CHANNEL).color(p.faint),
+        ChannelLook::Thread => text("↳").font(CHANNEL).color(p.faint),
     };
     let mut entry = row()
         .key(format!("channel-{id}"))
@@ -107,7 +108,13 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, images: &Images, p
                 34.0
             },
         )
-        .px(8.0)
+        .pl(8.0
+            + if item.look == ChannelLook::Thread {
+                16.0
+            } else {
+                0.0
+            })
+        .pr(8.0)
         .gap(8.0)
         .center_y()
         .radius(4.0)

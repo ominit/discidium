@@ -77,6 +77,13 @@ impl ChannelKind {
     pub const fn is_private(self) -> bool {
         matches!(self, Self::Dm | Self::GroupDm)
     }
+
+    pub const fn is_thread(self) -> bool {
+        matches!(
+            self,
+            Self::PublicThread | Self::PrivateThread | Self::AnnouncementThread
+        )
+    }
 }
 
 impl Serialize for ChannelKind {
@@ -114,4 +121,34 @@ pub struct Channel {
     pub recipient_ids: Vec<UserId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub permission_overwrites: Vec<Overwrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_metadata: Option<ThreadMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<ThreadMember>,
+}
+
+impl Channel {
+    pub fn is_archived(&self) -> bool {
+        self.thread_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.archived)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadMetadata {
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadMember {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<UserId>,
 }

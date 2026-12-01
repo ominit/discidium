@@ -112,7 +112,20 @@ impl Cache {
                 .into_iter()
                 .map(|channel| ChannelEntry { channel, depth: 0 }),
         );
-        entries
+        let mut with_threads = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let threads = if entry.channel.kind == ChannelKind::Category {
+                Vec::new()
+            } else {
+                self.threads_in(entry.channel)
+            };
+            with_threads.push(entry);
+            with_threads.extend(threads.into_iter().map(|channel| ChannelEntry {
+                channel,
+                depth: entry.depth.saturating_add(1),
+            }));
+        }
+        with_threads
     }
 
     pub fn private_channels(&self) -> Vec<&Channel> {

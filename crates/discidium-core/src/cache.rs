@@ -129,6 +129,7 @@ pub struct Cache {
     member_lists: BTreeMap<GuildId, members::MemberList>,
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
+    joined_threads: BTreeSet<ChannelId>,
     version: u64,
 }
 
@@ -255,7 +256,19 @@ impl Cache {
             Event::ChannelCreate(channel) | Event::ChannelUpdate(channel) => {
                 self.insert_channel(channel.as_ref().clone());
             }
-            Event::ChannelDelete(channel) => self.remove_channel(channel.id),
+            Event::ChannelDelete(channel) | Event::ThreadDelete(channel) => {
+                self.remove_channel(channel.id);
+            }
+            Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => {
+                self.insert_thread(thread.as_ref().clone());
+            }
+            Event::ThreadListSync(sync) => self.sync_threads(sync),
+            Event::ThreadMemberUpdate(member) => {
+                if let Some(thread) = member.id {
+                    self.joined_threads.insert(thread);
+                }
+            }
+            Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
             Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
             Event::MessageUpdate(update) => {
                 if let Some(entry) =
@@ -524,6 +537,9 @@ impl Cache {
         for channel in guild.channels.iter().chain(&guild.threads) {
             let mut channel = channel.clone();
             channel.guild_id = Some(guild.id);
+            if channel.member.is_some() {
+                self.joined_threads.insert(channel.id);
+            }
             self.channels.insert(channel.id, channel);
         }
         if guild.members.len() > 1 && !self.has_lazy_member_list(guild.id) {
@@ -552,6 +568,9 @@ impl Cache {
         {
             info.channels.push(channel.id);
         }
+        if channel.member.is_some() {
+            self.joined_threads.insert(channel.id);
+        }
         self.channels.insert(channel.id, channel);
     }
 
@@ -564,6 +583,7 @@ impl Cache {
             info.channels.retain(|channel| *channel != id);
         }
         self.messages.remove(&id);
+        self.joined_threads.remove(&id);
     }
 
     fn insert_message(&mut self, message: Message) {
@@ -600,3 +620,4 @@ mod reactions;
 mod read_state;
 #[cfg(test)]
 mod tests;
+mod threads;

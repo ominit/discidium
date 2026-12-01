@@ -12,7 +12,7 @@ mod role;
 pub mod traffic;
 mod user;
 
-pub use channel::{Channel, ChannelKind};
+pub use channel::{Channel, ChannelKind, ThreadMember, ThreadMetadata};
 pub use guild::Guild;
 pub use id::{ChannelId, GuildId, Id, MessageId, RoleId, UserId};
 pub use member_list::{ListGroup, ListItem, ListMember, ListOp, ListPresence, MemberListUpdate};
