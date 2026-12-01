@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use discidium_model::traffic::{Tap, Traffic};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, USER_AGENT};
+use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::time::{Instant, sleep};
@@ -118,7 +119,9 @@ impl Client {
                 debug!(?wait, %path, "waiting for the rate limit bucket");
                 sleep(wait).await;
             }
-            let response = self.send(method, &path, body.as_deref()).await?;
+            let response = self
+                .send(method, &path, body.as_deref(), multipart(endpoint)?)
+                .await?;
             let status = response.status().as_u16();
             let headers = response.headers().clone();
             bucket.update(
@@ -174,6 +177,7 @@ impl Client {
         method: Method,
         path: &str,
         body: Option<&str>,
+        form: Option<Form>,
     ) -> Result<reqwest::Response, Error> {
         let method = match method {
             Method::Get => reqwest::Method::GET,
@@ -198,8 +202,34 @@ impl Client {
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.to_owned());
         }
+        if let Some(form) = form {
+            request = request.multipart(form);
+        }
         Ok(request.send().await?)
     }
+}
+
+fn multipart(endpoint: &Endpoint) -> Result<Option<Form>, Error> {
+    let Endpoint::UploadMessage { message, files, .. } = endpoint else {
+        return Ok(None);
+    };
+    let mut payload = serde_json::to_value(message)?;
+    let attachments: Vec<serde_json::Value> = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| serde_json::json!({"id": index, "filename": file.name}))
+        .collect();
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("attachments".to_owned(), attachments.into());
+    }
+    let mut form = Form::new().text("payload_json", payload.to_string());
+    for (index, file) in files.iter().enumerate() {
+        form = form.part(
+            format!("files[{index}]"),
+            Part::bytes(file.bytes.clone()).file_name(file.name.clone()),
+        );
+    }
+    Ok(Some(form))
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

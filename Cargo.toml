@@ -113,7 +113,7 @@ axum = { default-features = false, features = [
   "tokio",
   "ws",
 ], version = "0.8.9" }
-reqwest = "0.13.5"
+reqwest = { features = ["multipart"], version = "0.13.5" }
 
 base64 = "0.23.1"
 directories = "6.0.0"

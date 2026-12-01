@@ -594,3 +594,29 @@ fn message_opens_a_direct_conversation() {
         })
     });
 }
+
+#[test]
+fn dropping_a_file_uploads_it() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagram.txt");
+    std::fs::write(&path, "boxes and arrows").unwrap();
+    let at = h.rt.find("messages");
+    h.rt.drop_files(vec![path], at);
+    h.rt.frame(0.0);
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.snapshot.channel.as_ref().is_some_and(|channel| {
+                channel.messages.iter().any(|message| {
+                    message
+                        .attachments
+                        .iter()
+                        .any(|file| file.name == "diagram.txt")
+                })
+            })
+        })
+    });
+}

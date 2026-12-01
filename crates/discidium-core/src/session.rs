@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use discidium_gateway::{Config as GatewayConfig, Gateway, GatewayEvent};
 use discidium_http::{
-    Auth, Client, Config as HttpConfig, CreateMessage, Endpoint, MessageReference, Response,
+    Auth, Client, Config as HttpConfig, CreateMessage, Endpoint, MessageReference, Response, Upload,
 };
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
@@ -361,6 +361,51 @@ impl Session {
                 }
                 Err(error) => shared.publish(&ClientEvent::RequestFailed {
                     action: "open the conversation".to_owned(),
+                    error: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    pub fn send_files(&self, channel: ChannelId, content: String, paths: Vec<std::path::PathBuf>) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let mut files = Vec::with_capacity(paths.len());
+            for path in paths {
+                let name = path.file_name().map_or_else(
+                    || "file".to_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                match tokio::fs::read(&path).await {
+                    Ok(bytes) => files.push(Upload { name, bytes }),
+                    Err(error) => {
+                        shared.publish(&ClientEvent::RequestFailed {
+                            action: format!("read {name}"),
+                            error: error.to_string(),
+                        });
+                        return;
+                    }
+                }
+            }
+            let endpoint = Endpoint::UploadMessage {
+                channel,
+                message: CreateMessage {
+                    content,
+                    nonce: Some(MessageId::from_timestamp_ms(now_ms()).to_string()),
+                    tts: false,
+                    flags: 0,
+                    message_reference: None,
+                },
+                files,
+            };
+            match shared.request(endpoint).await {
+                Ok(response) => {
+                    if let Ok(message) = response.json::<Message>() {
+                        shared.cache_mut().confirm_sent(message);
+                    }
+                }
+                Err(error) => shared.publish(&ClientEvent::RequestFailed {
+                    action: "upload".to_owned(),
                     error: error.to_string(),
                 }),
             }

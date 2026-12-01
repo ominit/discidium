@@ -20,6 +20,11 @@ const TOP_ROW: &str = "history-top";
 pub fn view(client: &ClientScreen, p: &Palette) -> El {
     let mut pane = col()
         .key("chat")
+        .on_drop_files(
+            |s: &mut State, files: &[std::path::PathBuf], _tx: &mut Tx| {
+                s.upload(files.to_vec());
+            },
+        )
         .grow(1.0)
         .shrink()
         .min_w(0.0)

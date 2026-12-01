@@ -203,7 +203,11 @@ async fn rest(
         .map_or_else(|| uri.path().to_owned(), |path| path.as_str().to_owned());
     let path = strip_version(&full);
     let body: Option<Value> = (!body.is_empty())
-        .then(|| serde_json::from_slice(&body).ok())
+        .then(|| {
+            serde_json::from_slice(&body)
+                .ok()
+                .or_else(|| multipart_payload(&body))
+        })
         .flatten();
     Shared::lock(&shared.requests).push(ReceivedRequest {
         method: method.as_str().to_owned(),
@@ -388,6 +392,7 @@ fn fallback(
                 "author": shared.me(),
                 "content": field("content"),
                 "nonce": field("nonce"),
+                "attachments": field("attachments").as_array().cloned().unwrap_or_default(),
                 "timestamp": now_iso(),
                 "type": 0,
             });
@@ -487,4 +492,31 @@ fn percent_decode(text: &str) -> String {
         rest = tail;
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn multipart_payload(raw: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(raw);
+    let start = text.find("name=\"payload_json\"")?;
+    let after = text.get(start..)?;
+    let json_start = after.find("\r\n\r\n")? + 4;
+    let json = after.get(json_start..)?;
+    let json = json.get(..json.find("\r\n--")?)?;
+    let mut payload: Value = serde_json::from_str(json).ok()?;
+    let attachments: Vec<Value> = text
+        .match_indices("filename=\"")
+        .filter_map(|(index, marker)| {
+            let rest = text.get(index + marker.len()..)?;
+            let name = rest.get(..rest.find('"')?)?;
+            Some(json!({
+                "id": format!("{}", index),
+                "filename": name,
+                "url": format!("https://cdn.example/{name}"),
+                "size": 0,
+            }))
+        })
+        .collect();
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("attachments".to_owned(), Value::Array(attachments));
+    }
+    Some(payload)
 }

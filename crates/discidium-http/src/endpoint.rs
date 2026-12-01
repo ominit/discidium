@@ -43,6 +43,21 @@ pub struct CreateMessage {
     pub message_reference: Option<MessageReference>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct Upload {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for Upload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Upload")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Endpoint {
     CurrentUser,
@@ -57,6 +72,11 @@ pub enum Endpoint {
     },
     TriggerTyping {
         channel: ChannelId,
+    },
+    UploadMessage {
+        channel: ChannelId,
+        message: CreateMessage,
+        files: Vec<Upload>,
     },
     AckMessage {
         channel: ChannelId,
@@ -101,9 +121,10 @@ impl Endpoint {
             Self::CurrentUser | Self::GetMessages { .. } | Self::GetGuildChannels { .. } => {
                 Method::Get
             }
-            Self::CreateMessage { .. } | Self::TriggerTyping { .. } | Self::AckMessage { .. } => {
-                Method::Post
-            }
+            Self::CreateMessage { .. }
+            | Self::UploadMessage { .. }
+            | Self::TriggerTyping { .. }
+            | Self::AckMessage { .. } => Method::Post,
             Self::EditMessage { .. } => Method::Patch,
             Self::AddReaction { .. } => Method::Put,
             Self::OpenDm { .. } => Method::Post,
@@ -126,7 +147,9 @@ impl Endpoint {
                 }
                 path
             }
-            Self::CreateMessage { channel, .. } => format!("/channels/{channel}/messages"),
+            Self::CreateMessage { channel, .. } | Self::UploadMessage { channel, .. } => {
+                format!("/channels/{channel}/messages")
+            }
             Self::TriggerTyping { channel } => format!("/channels/{channel}/typing"),
             Self::OpenDm { .. } => "/users/@me/channels".to_owned(),
             Self::AckMessage { channel, message } => {
@@ -178,6 +201,7 @@ impl Endpoint {
             | Self::GetMessages { .. }
             | Self::TriggerTyping { .. }
             | Self::DeleteMessage { .. }
+            | Self::UploadMessage { .. }
             | Self::AddReaction { .. }
             | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }

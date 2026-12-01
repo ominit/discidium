@@ -721,6 +721,28 @@ impl State {
         }
     }
 
+    pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        if paths.is_empty()
+            || !client
+                .snapshot
+                .channel
+                .as_ref()
+                .is_some_and(|view| view.can_send)
+        {
+            return;
+        }
+        let content = client.composer.text.trim().to_owned();
+        client.composer.clear();
+        client.last_draft.clear();
+        client.session.send_files(channel, content, paths);
+    }
+
     pub fn toggle_status_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.status_menu = !client.status_menu;
