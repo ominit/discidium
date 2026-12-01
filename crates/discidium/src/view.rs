@@ -38,7 +38,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             .child(if client.settings_open {
                 settings::view(s, p)
             } else {
-                chat::view(client, p)
+                chat::view(client, &s.images, p)
             })
             .children(
                 (!client.settings_open

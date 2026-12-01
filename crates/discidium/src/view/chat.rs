@@ -6,13 +6,16 @@ use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row, te
 use super::message::{RowView, message_row};
 use super::palette;
 use super::switcher::switcher_panel;
+use crate::images::Images;
 use crate::palette::{BODY, Palette, SMALL, TITLE};
 use crate::snapshot::ChannelView;
+use crate::state::completion::Completion;
+
 use crate::state::{ClientScreen, Draft, State};
 
 const TOP_ROW: &str = "history-top";
 
-pub fn view(client: &ClientScreen, p: &Palette) -> El {
+pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
     let mut pane = col()
         .key("chat")
         .on_drop_files(
@@ -67,7 +70,7 @@ pub fn view(client: &ClientScreen, p: &Palette) -> El {
     pane.child(header(channel, p))
         .child(messages(channel, p))
         .child(typing(channel, p))
-        .child(composer(client, channel, p))
+        .child(composer(client, channel, images, p))
 }
 
 fn banner(connection: &ConnectionState, p: &Palette) -> Option<El> {
@@ -259,7 +262,58 @@ fn typing(channel: &ChannelView, p: &Palette) -> El {
         )
 }
 
-fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+fn completion_list(completion: &Completion, images: &Images, p: &Palette) -> El {
+    col()
+        .key("completion")
+        .w_full()
+        .padding(8.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(p.sidebar)
+        .children(completion.items.iter().enumerate().map(|(index, item)| {
+            let mut entry = row()
+                .key(format!("completion-{index}"))
+                .w_full()
+                .h(36.0)
+                .px(8.0)
+                .gap(10.0)
+                .center_y()
+                .radius(4.0)
+                .fill(if index == completion.index {
+                    p.selected
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover(p.hover)
+                .cursor(Cursor::Pointer)
+                .role("option")
+                .label(item.label.clone())
+                .on_press(move |s: &mut State| s.pick_completion(index));
+            if item.seed != 0 && item.label.starts_with('@') {
+                let image = item.avatar.as_deref().and_then(|url| images.get(url));
+                entry = entry.child(super::avatar(
+                    &crate::format::initials(item.label.trim_start_matches('@')),
+                    item.seed,
+                    24.0,
+                    image,
+                ));
+            }
+            entry = entry.child(text(item.label.as_str()).font(BODY).color(p.text));
+            if let Some(detail) = &item.detail {
+                entry = entry.child(
+                    text(detail.as_str())
+                        .font(SMALL)
+                        .color(p.faint)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0),
+                );
+            }
+            entry
+        }))
+}
+
+fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
     let mut area = col().w_full().px(16.0).pb(16.0);
     if !channel.can_send {
         return area.child(
@@ -310,6 +364,9 @@ fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
                 ),
         );
     }
+    if let Some(completion) = &client.completion {
+        area = area.child(completion_list(completion, images, p).mb(8.0));
+    }
     area.child(
         text_input(&client.composer, BODY)
             .key("composer")
@@ -320,8 +377,12 @@ fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             .radius(8.0)
             .fill(p.input)
             .on_edit(|s: &mut State| s.composer_field())
+            .on_input_change(|s: &mut State, _tx: &mut Tx| s.composer_changed())
+            .on_input_selection(|s: &mut State, _tx: &mut Tx| s.composer_changed())
             .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
-                (event.key == rune::Key::Up && s.edit_last()) || s.shortcut(event)
+                s.completion_key(&event.key)
+                    || (event.key == rune::Key::Up && s.edit_last())
+                    || s.shortcut(event)
             })
             .on_submit(|s: &mut State, _tx| s.send()),
     )

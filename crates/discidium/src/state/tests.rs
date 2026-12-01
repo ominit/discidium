@@ -698,3 +698,42 @@ fn opening_an_unread_channel_marks_where_new_messages_start() {
     h.frames_until(|rt| rt.find("msg-3005").is_some());
     assert!(h.rt.find("new-3004").is_some());
 }
+
+#[test]
+fn typing_at_suggests_people_and_sends_a_mention() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("composer");
+    let press = |h: &mut Harness, key: Key| {
+        h.rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        h.rt.frame(0.0);
+    };
+    press(&mut h, Key::Text("ping @gr".into()));
+    h.frames_until(|rt| rt.find("completion-0").is_some());
+    press(&mut h, Key::Tab);
+    assert!(h.rt.find("completion").is_none());
+    press(&mut h, Key::Text("now".into()));
+    press(&mut h, Key::Enter);
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| {
+                request.method == "POST"
+                    && request.path == "/channels/2101/messages"
+                    && request
+                        .body
+                        .as_ref()
+                        .is_some_and(|body| body["content"] == "ping <@1002> now")
+            })
+    });
+}

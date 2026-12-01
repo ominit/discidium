@@ -1,0 +1,51 @@
+use discidium_core::model::ChannelId;
+use discidium_replay::Recording;
+
+use super::*;
+use crate::demo;
+
+fn typed(text: &str) -> TextEdit {
+    let mut edit = TextEdit::new(text);
+    edit.set_caret(text.len());
+    edit
+}
+
+fn labels(text: &str, channel: u64) -> Vec<String> {
+    let cache = demo::cache(&Recording::demo());
+    let channel = cache.channel(ChannelId::new(channel)).unwrap();
+    complete(&cache, channel, &typed(text))
+        .map(|completion| {
+            completion
+                .items
+                .into_iter()
+                .map(|item| item.label)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn finds_the_word_being_typed() {
+    assert_eq!(token(&typed("hi @Gr")), Some((3, 6, '@', "gr".to_owned())));
+    assert_eq!(token(&typed("hi #")), Some((3, 4, '#', String::new())));
+    assert_eq!(token(&typed("hi there")), None);
+    assert_eq!(token(&typed("mail@x")), None);
+}
+
+#[test]
+fn suggests_people_and_channels() {
+    assert_eq!(labels("@gr", 2101), ["@Grace"]);
+    assert_eq!(labels("@ev", 2101), ["@everyone"]);
+    assert_eq!(labels("#he", 2101), ["#help"]);
+    assert!(labels("@", 2101).len() > 3);
+    assert_eq!(labels("@ad", 5000), ["@Ada"]);
+    assert!(labels("#", 5000).is_empty());
+}
+
+#[test]
+fn pills_turn_back_into_tags() {
+    let mut edit = typed("hey @gr");
+    edit.replace_with_pill(4..7, "<@1002>", "@Grace");
+    edit.insert(" look");
+    assert_eq!(expand_pills(&edit), "hey <@1002> look");
+}

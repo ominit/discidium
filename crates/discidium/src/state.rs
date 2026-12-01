@@ -83,6 +83,9 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub completion: Option<completion::Completion>,
+    completion_key: Option<(String, (usize, usize))>,
+    completion_dismissed: Option<usize>,
     unread_from: Option<MessageId>,
     pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
@@ -512,6 +515,10 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            completion: None,
+            completion_key: None,
+            completion_dismissed: None,
+
             unread_from: None,
 
             confirm_delete: None,
@@ -601,7 +608,43 @@ impl ClientScreen {
         }
     }
 
+    fn update_completion(&mut self) {
+        let key = (self.composer.text.clone(), self.composer.range());
+        if self.completion_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.completion_key = Some(key);
+        let cache = self.session.cache();
+        let next = self
+            .channel
+            .and_then(|channel| cache.channel(channel))
+            .and_then(|channel| completion::complete(&cache, channel, &self.composer));
+        drop(cache);
+
+        if next.as_ref().map(|next| next.start) != self.completion_dismissed {
+            self.completion_dismissed = None;
+        }
+        self.completion = next.filter(|next| Some(next.start) != self.completion_dismissed);
+    }
+
+    pub fn accept_completion(&mut self, index: Option<usize>) {
+        let Some(completion) = self.completion.take() else {
+            return;
+        };
+        let Some(item) = completion.items.get(index.unwrap_or(completion.index)) else {
+            return;
+        };
+        self.composer.replace_with_pill(
+            completion.start..completion.end,
+            item.tag.clone(),
+            &item.label,
+        );
+        self.composer.insert(" ");
+        self.composer.focused = true;
+    }
+
     fn notice_draft(&mut self) {
+        self.update_completion();
         if self.composer.text == self.last_draft {
             return;
         }
@@ -632,6 +675,7 @@ fn unix_ms() -> u64 {
         })
 }
 
+pub mod completion;
 mod messages;
 mod navigation;
 mod plugins;

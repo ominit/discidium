@@ -8,7 +8,8 @@ impl State {
         let Some(channel) = client.channel else {
             return;
         };
-        let content = client.composer.text.trim().to_owned();
+        let content = completion::expand_pills(&client.composer).trim().to_owned();
+        client.completion = None;
         client.composer.clear();
         client.last_draft.clear();
         client.last_typing = None;
@@ -32,6 +33,38 @@ impl State {
             warn!("tried to send before the session was ready");
         }
         client.refresh();
+    }
+
+    pub fn completion_key(&mut self, key: &rune::Key) -> bool {
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        let Some(completion) = client.completion.as_mut() else {
+            return false;
+        };
+        if *key == rune::Key::Up || *key == rune::Key::Down {
+            completion.step(*key == rune::Key::Down);
+        } else if *key == rune::Key::Tab || *key == rune::Key::Enter {
+            client.accept_completion(None);
+        } else if *key == rune::Key::Escape {
+            client.completion_dismissed = Some(completion.start);
+            client.completion = None;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub fn composer_changed(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.notice_draft();
+        }
+    }
+
+    pub fn pick_completion(&mut self, index: usize) {
+        if let Some(client) = self.client_mut() {
+            client.accept_completion(Some(index));
+        }
     }
 
     pub fn toggle_message_menu(&mut self, message: MessageId) {
@@ -195,7 +228,8 @@ impl State {
         {
             return;
         }
-        let content = client.composer.text.trim().to_owned();
+        let content = completion::expand_pills(&client.composer).trim().to_owned();
+        client.completion = None;
         client.composer.clear();
         client.last_draft.clear();
         client.session.send_files(channel, content, paths);
