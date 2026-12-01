@@ -695,7 +695,7 @@ impl State {
     }
 
     pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {
-        if event.mods.cmd && event.key == rune::Key::Text("k".into()) {
+        if event.key == rune::Key::Command('k') {
             self.toggle_switcher();
             return true;
         }

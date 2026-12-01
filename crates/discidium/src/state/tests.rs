@@ -437,9 +437,10 @@ fn the_switcher_jumps_to_a_channel() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.rt.key(KeyEvent {
-        key: Key::Text("k".into()),
+        key: Key::Command('k'),
         mods: Mods {
             cmd: true,
+            ctrl: true,
             ..Mods::default()
         },
     });

@@ -206,11 +206,10 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                 .font(SMALL)
                 .color(if s.games.sharing { p.text } else { p.faint }),
         );
-    let plugins = row()
+    let plugins = el()
         .key("open-plugins")
-        .h(28.0)
-        .px(8.0)
-        .center_y()
+        .size(28.0, 28.0)
+        .center()
         .radius(4.0)
         .hover(p.hover)
         .cursor(Cursor::Pointer)
@@ -218,20 +217,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .label("Plugins")
         .focusable(true)
         .on_press(|s: &mut State| s.toggle_settings())
-        .child(text("Plugins").font(SMALL).color(p.muted));
-    let logout = row()
-        .key("logout")
-        .h(28.0)
-        .px(8.0)
-        .center_y()
-        .radius(4.0)
-        .hover(p.hover)
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label("Log out")
-        .focusable(true)
-        .on_press(|s: &mut State| s.logout())
-        .child(text("Log out").font(SMALL).color(p.muted));
+        .child(text("⚙").font(NAME).color(p.muted));
     row()
         .key("user-panel")
         .w_full()
@@ -257,7 +243,6 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         )
         .child(game)
         .child(plugins)
-        .child(logout)
 }
 
 pub fn platform_badges(platforms: &[Platform], p: &Palette) -> El {

@@ -83,6 +83,23 @@ pub fn view(s: &State, p: &Palette) -> El {
             s.platform_indicators,
             |s: &mut State| s.toggle_platform_indicators(),
         ));
+    let content = content.child(
+        row()
+            .key("logout")
+            .h(32.0)
+            .px(12.0)
+            .center_y()
+            .self_start()
+            .radius(6.0)
+            .fill(p.input)
+            .hover(p.hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Log out")
+            .focusable(true)
+            .on_press(|s: &mut State| s.logout())
+            .child(text("Log out").font(SMALL).color(p.danger)),
+    );
     col()
         .key("settings")
         .grow(1.0)
