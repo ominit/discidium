@@ -47,3 +47,14 @@ fn parses_discord_timestamps() {
     );
     assert_eq!(parse_timestamp_ms(""), None);
 }
+
+#[test]
+fn describes_file_sizes() {
+    assert_eq!(file_size(12), "12 bytes");
+    assert_eq!(file_size(1536), "1.5 KB");
+    assert_eq!(file_size(5 * 1024 * 1024), "5.0 MB");
+    assert_eq!(
+        file_size(3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024),
+        "3.5 GB"
+    );
+}

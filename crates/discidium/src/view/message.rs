@@ -7,7 +7,7 @@ use discidium_core::model::MessageId;
 
 use super::avatar;
 use crate::markdown::{Rendered, Style};
-use crate::palette::{BADGE, BODY, LABEL, NAME, Palette, SMALL};
+use crate::palette::{BADGE, BODY, LABEL, NAME, Palette, SMALL, TITLE};
 
 use crate::images::Images;
 use crate::snapshot::{Delivery, EmbedItem, MessageItem, Preview, ReactionChoice};
@@ -141,8 +141,10 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     for embed in &message.embeds {
         body = body.child(embed_card(embed, view.images, p));
     }
-    for (attachment, loaded) in message.attachments.iter().zip(&view.previews) {
-        body = body.child(match (&attachment.preview, loaded) {
+    for (index, (attachment, loaded)) in message.attachments.iter().zip(&view.previews).enumerate()
+    {
+        let url = attachment.url.clone();
+        let item = match (&attachment.preview, loaded) {
             (Some(preview), Some(image)) => el()
                 .size(preview_size(preview.width), preview_size(preview.height))
                 .radius(4.0)
@@ -151,11 +153,41 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
                 .size(preview_size(preview.width), preview_size(preview.height))
                 .radius(4.0)
                 .fill(p.sidebar),
-            (None, _) => text(format!("📎 {}", attachment.name))
-                .font(SMALL)
-                .color(p.accent)
-                .truncate(),
-        });
+            (None, _) => row()
+                .w_full()
+                .max_w(400.0)
+                .padding(12.0)
+                .gap(10.0)
+                .center_y()
+                .radius(6.0)
+                .fill(p.sidebar)
+                .border(1.0, p.separator)
+                .child(text("📄").font(TITLE).color(p.muted))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .child(
+                            text(attachment.name.as_str())
+                                .font(BODY)
+                                .color(p.link)
+                                .truncate(),
+                        )
+                        .child(text(attachment.size.as_str()).font(SMALL).color(p.faint)),
+                ),
+        };
+        body = body.child(
+            item.key(format!("file-{}-{index}", message.id))
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label(format!("Open {}", attachment.name))
+                .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
+                    if let Err(error) = tx.open_url(&url) {
+                        tracing::warn!(%error, "could not open the attachment");
+                    }
+                }),
+        );
     }
     if !message.reactions.is_empty() {
         let id = message.id;

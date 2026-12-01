@@ -12,6 +12,25 @@ pub const fn status_label(status: Status) -> &'static str {
     }
 }
 
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} bytes");
+    }
+    let mut size = bytes;
+    let mut tenths = 0;
+    let mut unit = "bytes";
+    for name in UNITS {
+        if size < 1024 {
+            break;
+        }
+        tenths = (size % 1024) * 10 / 1024;
+        size /= 1024;
+        unit = name;
+    }
+    format!("{size}.{tenths} {unit}")
+}
+
 pub fn initials(name: &str) -> String {
     let mut words = name.split_whitespace();
     let first = words.next().and_then(|word| word.chars().next());

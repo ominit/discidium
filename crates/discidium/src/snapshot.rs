@@ -244,6 +244,8 @@ pub struct Preview {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AttachmentItem {
     pub name: String,
+    pub url: String,
+    pub size: String,
     pub preview: Option<Preview>,
 }
 
@@ -970,6 +972,8 @@ fn attachment_item(attachment: &discidium_core::model::Attachment) -> Attachment
     };
     AttachmentItem {
         name: attachment.filename.clone(),
+        url: attachment.url.clone(),
+        size: crate::format::file_size(attachment.size),
         preview,
     }
 }
