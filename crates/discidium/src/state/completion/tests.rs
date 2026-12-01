@@ -49,3 +49,18 @@ fn pills_turn_back_into_tags() {
     edit.insert(" look");
     assert_eq!(expand_pills(&edit), "hey <@1002> look");
 }
+
+#[test]
+fn editing_turns_tags_back_into_pills() {
+    let names = Names {
+        user: &|_| Some("Grace".to_owned()),
+        channel: &|_| Some("help".to_owned()),
+        role: &|_| None,
+    };
+    let edit = with_pills("hi <@1002> see <#2102> <not a tag> <:wave:4>", &names);
+    assert_eq!(edit.text, "hi @Grace see #help <not a tag> <:wave:4>");
+    assert_eq!(
+        expand_pills(&edit),
+        "hi <@1002> see <#2102> <not a tag> <:wave:4>"
+    );
+}

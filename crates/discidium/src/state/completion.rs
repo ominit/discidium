@@ -4,6 +4,8 @@ use discidium_core::Cache;
 use discidium_core::model::{Channel, ListItem, User, UserId};
 use rune::TextEdit;
 
+use crate::format::Names;
+
 const LIMIT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +200,31 @@ fn channels(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem
         .take(LIMIT)
         .map(|(_, _, item)| item)
         .collect()
+}
+
+pub fn with_pills(raw: &str, names: &Names<'_>) -> TextEdit {
+    let mut tags = Vec::new();
+    let mut offset = 0;
+    while let Some(open) = raw.get(offset..).and_then(|rest| rest.find('<')) {
+        let start = offset + open;
+        let Some(close) = raw.get(start..).and_then(|rest| rest.find('>')) else {
+            break;
+        };
+        let end = start + close + 1;
+        let inner = raw.get(start + 1..end - 1).unwrap_or_default();
+        if let Some(label) = names.mention(inner) {
+            tags.push((start..end, raw.get(start..end).unwrap_or_default(), label));
+            offset = end;
+        } else {
+            offset = start + 1;
+        }
+    }
+    let mut edit = TextEdit::new(raw);
+    for (range, tag, label) in tags.into_iter().rev() {
+        edit.replace_with_pill(range, tag, &label);
+    }
+    edit.set_caret(edit.text.len());
+    edit
 }
 
 pub fn expand_pills(edit: &TextEdit) -> String {

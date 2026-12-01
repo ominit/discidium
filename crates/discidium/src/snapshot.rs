@@ -354,6 +354,46 @@ pub fn build(
     }
 }
 
+type Lookup<'a, T> = Box<dyn Fn(T) -> Option<String> + 'a>;
+
+pub struct CacheNames<'a> {
+    user: Lookup<'a, UserId>,
+    channel: Lookup<'a, ChannelId>,
+    role: Lookup<'a, RoleId>,
+}
+
+impl<'a> CacheNames<'a> {
+    pub fn new(cache: &'a Cache, guild: Option<GuildId>) -> Self {
+        Self {
+            user: Box::new(move |id| {
+                guild
+                    .and_then(|guild| cache.nickname(guild, id))
+                    .map(str::to_owned)
+                    .or_else(|| cache.user(id).map(|user| user.display_name().to_owned()))
+            }),
+            channel: Box::new(move |id| {
+                cache
+                    .channel(id)
+                    .map(|channel| cache.channel_label(channel))
+            }),
+            role: Box::new(move |id| {
+                guild
+                    .and_then(|guild| cache.guild(guild))
+                    .and_then(|info| info.roles.iter().find(|role| role.id == id))
+                    .map(|role| role.name.clone())
+            }),
+        }
+    }
+
+    pub fn names(&self) -> Names<'_> {
+        Names {
+            user: &*self.user,
+            channel: &*self.channel,
+            role: &*self.role,
+        }
+    }
+}
+
 fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> ChannelItem {
     let recipients = cache.recipients(channel);
     let (status, platforms) = match recipients.as_slice() {
@@ -449,28 +489,8 @@ fn channel_view(
         (format!("#{label}"), format!("Message #{label}"))
     };
     let guild = channel.guild_id;
-    let user_name = |id: UserId| {
-        guild
-            .and_then(|guild| cache.nickname(guild, id))
-            .map(str::to_owned)
-            .or_else(|| cache.user(id).map(|user| user.display_name().to_owned()))
-    };
-    let channel_name = |id: ChannelId| {
-        cache
-            .channel(id)
-            .map(|channel| cache.channel_label(channel))
-    };
-    let role_name = |id: RoleId| {
-        guild
-            .and_then(|guild| cache.guild(guild))
-            .and_then(|info| info.roles.iter().find(|role| role.id == id))
-            .map(|role| role.name.clone())
-    };
-    let names = Names {
-        user: &user_name,
-        channel: &channel_name,
-        role: &role_name,
-    };
+    let lookup = CacheNames::new(cache, guild);
+    let names = lookup.names();
     let me = cache.me().map(|me| me.id);
     let entries = cache
         .messages(channel.id)

@@ -96,9 +96,20 @@ impl State {
         let Some(raw) = client.message(message).map(|item| item.raw.clone()) else {
             return;
         };
+        let cache = client.session.cache();
+        let guild = client
+            .channel
+            .and_then(|channel| cache.channel(channel))
+            .and_then(|channel| channel.guild_id);
+        let composer = completion::with_pills(
+            &raw,
+            &crate::snapshot::CacheNames::new(&cache, guild).names(),
+        );
+        drop(cache);
         client.menu = None;
         client.draft = Draft::Edit { id: message };
-        client.composer = TextEdit::new(raw);
+        client.composer = composer;
+
         client.composer.focused = true;
         client.last_draft.clone_from(&client.composer.text);
     }
