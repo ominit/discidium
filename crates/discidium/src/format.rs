@@ -1,4 +1,5 @@
-use discidium_core::model::{ChannelId, UserId};
+use discidium_core::model::{ChannelId, RoleId, UserId};
+
 use jiff::{Timestamp, ZonedDateTime};
 
 pub fn initials(name: &str) -> String {
@@ -51,28 +52,45 @@ pub fn parse_timestamp_ms(text: &str) -> Option<u64> {
     u64::try_from(at.as_millisecond()).ok()
 }
 
-pub fn render_content(
-    content: &str,
-    user: impl Fn(UserId) -> Option<String>,
-    channel: impl Fn(ChannelId) -> Option<String>,
-) -> String {
-    render(content, &user, &channel, false)
+pub struct Names<'a> {
+    pub user: &'a dyn Fn(UserId) -> Option<String>,
+    pub channel: &'a dyn Fn(ChannelId) -> Option<String>,
+    pub role: &'a dyn Fn(RoleId) -> Option<String>,
 }
 
-pub fn render_mentions(
-    content: &str,
-    user: impl Fn(UserId) -> Option<String>,
-    channel: impl Fn(ChannelId) -> Option<String>,
-) -> String {
-    render(content, &user, &channel, true)
+impl Names<'_> {
+    pub fn none() -> Names<'static> {
+        Names {
+            user: &|_| None,
+            channel: &|_| None,
+            role: &|_| None,
+        }
+    }
+
+    pub fn mention(&self, inner: &str) -> Option<String> {
+        if let Some(id) = inner.strip_prefix("@&") {
+            let id: RoleId = id.parse().ok()?;
+            return Some(format!(
+                "@{}",
+                (self.role)(id).unwrap_or_else(|| "unknown-role".to_owned())
+            ));
+        }
+        if let Some(id) = inner.strip_prefix('@') {
+            let id: UserId = id.trim_start_matches('!').parse().ok()?;
+            return Some(format!(
+                "@{}",
+                (self.user)(id).unwrap_or_else(|| "unknown-user".to_owned())
+            ));
+        }
+        let id: ChannelId = inner.strip_prefix('#')?.parse().ok()?;
+        Some(format!(
+            "#{}",
+            (self.channel)(id).unwrap_or_else(|| "unknown-channel".to_owned())
+        ))
+    }
 }
 
-fn render(
-    content: &str,
-    user: &impl Fn(UserId) -> Option<String>,
-    channel: &impl Fn(ChannelId) -> Option<String>,
-    keep_emoji: bool,
-) -> String {
+pub fn render_content(content: &str, names: &Names<'_>) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;
     while let Some(start) = rest.find('<') {
@@ -84,7 +102,10 @@ fn render(
         };
         let (inner, after) = tag.split_at(end);
         let inner = inner.get(1..).unwrap_or_default();
-        match render_tag(inner, user, channel, keep_emoji) {
+        let rendered = names.mention(inner).or_else(|| {
+            crate::markdown::Emoji::parse(inner).map(|emoji| format!(":{}:", emoji.name))
+        });
+        match rendered {
             Some(rendered) => {
                 out.push_str(&rendered);
                 rest = after.get(1..).unwrap_or_default();
@@ -97,38 +118,6 @@ fn render(
     }
     out.push_str(rest);
     out
-}
-
-fn render_tag(
-    inner: &str,
-    user: &impl Fn(UserId) -> Option<String>,
-    channel: &impl Fn(ChannelId) -> Option<String>,
-    keep_emoji: bool,
-) -> Option<String> {
-    if let Some(id) = inner.strip_prefix("@&") {
-        id.parse::<u64>().ok()?;
-        return Some("@role".to_owned());
-    }
-    if let Some(id) = inner.strip_prefix('@') {
-        let id: UserId = id.trim_start_matches('!').parse().ok()?;
-        return Some(format!(
-            "@{}",
-            user(id).unwrap_or_else(|| "unknown-user".to_owned())
-        ));
-    }
-    if let Some(id) = inner.strip_prefix('#') {
-        let id: ChannelId = id.parse().ok()?;
-        return Some(format!(
-            "#{}",
-            channel(id).unwrap_or_else(|| "unknown-channel".to_owned())
-        ));
-    }
-    let emoji = crate::markdown::Emoji::parse(inner)?;
-    Some(if keep_emoji {
-        format!("<{inner}>")
-    } else {
-        format!(":{}:", emoji.name)
-    })
 }
 
 #[cfg(test)]

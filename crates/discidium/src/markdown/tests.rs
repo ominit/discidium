@@ -87,3 +87,29 @@ fn custom_emoji_keep_their_name_and_remember_where_they_are() {
     assert!(render(" <:a:1> <:b:2> ").only_emoji());
     assert!(!render("hello").only_emoji());
 }
+
+#[test]
+fn mentions_become_pills_except_inside_code() {
+    let names = Names {
+        user: &|_| Some("ada".to_owned()),
+        channel: &|_| Some("general".to_owned()),
+        role: &|_| None,
+    };
+    let rendered = render_with(
+        "hey <@1> see <#2> but `<@1>` and <https://example.com/x>",
+        &names,
+    );
+    assert_eq!(
+        rendered.text,
+        "hey @ada see #general but <@1> and https://example.com/x"
+    );
+    assert_eq!(
+        styled(&rendered),
+        [
+            ("@ada", Style::Mention),
+            ("#general", Style::Mention),
+            ("<@1>", Style::Code),
+            ("https://example.com/x", Style::Link),
+        ]
+    );
+}

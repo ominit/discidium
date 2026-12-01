@@ -352,6 +352,12 @@ fn styled(
                     underline: Some(p.link),
                     ..span
                 },
+                Style::Mention => Span {
+                    bg: Some(p.accent.alpha(0.3)),
+                    bg_pad: 1.0,
+                    weight: Some(500.0),
+                    ..span
+                },
             }
         })
         .collect();

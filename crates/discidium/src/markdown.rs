@@ -1,3 +1,5 @@
+use crate::format::Names;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
     Bold,
@@ -7,6 +9,7 @@ pub enum Style {
     Code,
     Spoiler,
     Link,
+    Mention,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -74,12 +77,16 @@ const WRAPPERS: [(&str, Style); 6] = [
 ];
 
 pub fn render(input: &str) -> Rendered {
+    render_with(input, &Names::none())
+}
+
+pub fn render_with(input: &str, names: &Names<'_>) -> Rendered {
     let mut out = Rendered::default();
-    parse(input, &mut out);
+    parse(input, &mut out, names);
     out
 }
 
-fn parse(input: &str, out: &mut Rendered) {
+fn parse(input: &str, out: &mut Rendered, names: &Names<'_>) {
     let mut rest = input;
     while let Some(ch) = rest.chars().next() {
         if let Some((consumed, code)) = code_block(rest) {
@@ -99,15 +106,29 @@ fn parse(input: &str, out: &mut Rendered) {
             .strip_prefix('<')
             .and_then(|after| after.split_once('>'))
             .map(|(inner, _)| inner)
-            && let Some(emoji) = Emoji::parse(inner)
         {
-            let start = out.text.len();
-            out.text.push(':');
-            out.text.push_str(&emoji.name);
-            out.text.push(':');
-            out.emojis.push((start, out.text.len(), emoji));
-            rest = rest.get(inner.len() + 2..).unwrap_or_default();
-            continue;
+            let after = rest.get(inner.len() + 2..).unwrap_or_default();
+            if let Some(emoji) = Emoji::parse(inner) {
+                let start = out.text.len();
+                out.text.push(':');
+                out.text.push_str(&emoji.name);
+                out.text.push(':');
+                out.emojis.push((start, out.text.len(), emoji));
+                rest = after;
+                continue;
+            }
+            if let Some(mention) = names.mention(inner) {
+                push_styled(out, &mention, Style::Mention);
+                rest = after;
+                continue;
+            }
+            if (inner.starts_with("https://") || inner.starts_with("http://"))
+                && !inner.contains(char::is_whitespace)
+            {
+                push_styled(out, inner, Style::Link);
+                rest = after;
+                continue;
+            }
         }
         if rest.starts_with("https://") || rest.starts_with("http://") {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
@@ -117,7 +138,8 @@ fn parse(input: &str, out: &mut Rendered) {
         }
         if let Some((consumed, inner, style)) = wrapped(rest, out.text.chars().last()) {
             let start = out.text.len();
-            parse(inner, out);
+            parse(inner, out, names);
+
             out.styles.push((start, out.text.len(), style));
             rest = rest.get(consumed..).unwrap_or_default();
             continue;

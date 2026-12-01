@@ -2,14 +2,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use discidium_core::model::{
-    Channel, ChannelId, ChannelKind, GuildId, MessageId, Status, User, UserId,
+    Channel, ChannelId, ChannelKind, GuildId, MessageId, RoleId, Status, User, UserId,
 };
 use discidium_core::{Cache, GuildInfo, MessageState, RailEntry};
 use jiff::ZonedDateTime;
 
-use crate::format::{
-    day_label, initials, parse_timestamp_ms, render_content, render_mentions, time_label,
-};
+use crate::format::{Names, day_label, initials, parse_timestamp_ms, render_content, time_label};
 
 use crate::markdown::{self, Rendered};
 
@@ -462,6 +460,17 @@ fn channel_view(
             .channel(id)
             .map(|channel| cache.channel_label(channel))
     };
+    let role_name = |id: RoleId| {
+        guild
+            .and_then(|guild| cache.guild(guild))
+            .and_then(|info| info.roles.iter().find(|role| role.id == id))
+            .map(|role| role.name.clone())
+    };
+    let names = Names {
+        user: &user_name,
+        channel: &channel_name,
+        role: &role_name,
+    };
     let me = cache.me().map(|me| me.id);
     let entries = cache
         .messages(channel.id)
@@ -509,15 +518,15 @@ fn channel_view(
                 (line, formatted)
             }
             None => {
-                let mut content = render_mentions(&message.content, user_name, channel_name);
+                let mut raw = message.content.clone();
                 for sticker in &message.sticker_items {
-                    if !content.is_empty() {
-                        content.push('\n');
+                    if !raw.is_empty() {
+                        raw.push('\n');
                     }
-                    content.push_str(&format!("[Sticker: {}]", sticker.name));
+                    raw.push_str(&format!("[Sticker: {}]", sticker.name));
                 }
-                let formatted = markdown::render(&content);
-                (content, formatted)
+                let formatted = markdown::render_with(&raw, &names);
+                (formatted.text.clone(), formatted)
             }
         };
         let embeds: Vec<EmbedItem> = message.embeds.iter().filter_map(embed_item).collect();
@@ -546,7 +555,7 @@ fn channel_view(
             format!(
                 "{}: {}",
                 author_name(cache, &replied.author),
-                render_content(&replied.content, user_name, channel_name)
+                render_content(&replied.content, &names)
             )
         });
         let edited = message.edited_timestamp.is_some();

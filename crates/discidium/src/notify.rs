@@ -3,7 +3,8 @@ use std::sync::mpsc::Sender;
 use discidium_core::Cache;
 use discidium_core::model::{ChannelId, Message};
 
-use crate::format::render_content;
+use crate::format::{Names, render_content};
+
 use crate::state::{Inbox, Wake};
 
 const BODY_LIMIT: usize = 200;
@@ -37,13 +38,25 @@ pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
     } else {
         format!("{author} in {}", cache.channel_label(channel))
     };
+    let user = |id| cache.user(id).map(|user| user.display_name().to_owned());
+    let channel_name = |id| {
+        cache
+            .channel(id)
+            .map(|channel| cache.channel_label(channel))
+    };
+    let role = |id| {
+        channel
+            .guild_id
+            .and_then(|guild| cache.guild(guild))
+            .and_then(|info| info.roles.iter().find(|role| role.id == id))
+            .map(|role| role.name.clone())
+    };
     let body = render_content(
         &message.content,
-        |id| cache.user(id).map(|user| user.display_name().to_owned()),
-        |id| {
-            cache
-                .channel(id)
-                .map(|channel| cache.channel_label(channel))
+        &Names {
+            user: &user,
+            channel: &channel_name,
+            role: &role,
         },
     );
     let mut body: String = body.chars().take(BODY_LIMIT).collect();
