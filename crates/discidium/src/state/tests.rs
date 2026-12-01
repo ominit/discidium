@@ -431,3 +431,33 @@ fn the_status_picker_updates_presence() {
         })
     });
 }
+
+#[test]
+fn the_switcher_jumps_to_a_channel() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.rt.key(KeyEvent {
+        key: Key::Text("k".into()),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    h.rt.frame(0.0);
+    assert!(h.rt.find("switcher-input").is_some());
+    h.rt.key(KeyEvent {
+        key: Key::Text("help".into()),
+        mods: Mods::default(),
+    });
+    h.rt.frame(1.0 / 60.0);
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.channel == Some(ChannelId::new(2102)) && client.switcher.is_none()
+        })
+    });
+    h.frames_until(|rt| rt.find("msg-3203").is_some());
+}

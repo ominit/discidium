@@ -12,6 +12,7 @@ mod palette;
 mod settings;
 mod snapshot;
 mod state;
+mod switcher;
 mod view;
 
 use std::path::Path;
@@ -105,6 +106,6 @@ pub fn spec() -> AppSpec<State> {
     );
     spec.min_size = Some((720.0, 480.0));
     spec.poll = Some(|state, _elapsed, tx| state.poll(tx));
-    spec.on_key = Some(|state, event, _tx| event.key == rune::Key::Escape && state.escape());
+    spec.on_key = Some(|state, event, _tx| state.shortcut(event));
     spec
 }

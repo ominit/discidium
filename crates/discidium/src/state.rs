@@ -20,6 +20,7 @@ use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Place, Snapshot};
+use crate::switcher::Switcher;
 use crate::{keychain, notify};
 
 const TYPING_REPEAT: Duration = Duration::from_secs(8);
@@ -79,6 +80,7 @@ pub struct ClientScreen {
     pub draft: Draft,
     pub menu: Option<MessageId>,
     pub status_menu: bool,
+    pub switcher: Option<Switcher>,
     pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
     seen_version: Option<u64>,
@@ -232,6 +234,9 @@ impl State {
             return changed;
         };
         client.notice_draft();
+        if let Some(switcher) = client.switcher.as_mut() {
+            changed |= switcher.refresh(&client.session.cache());
+        }
         if let Some(channel) = client.channel
             && client.is_watching(channel)
         {
@@ -461,6 +466,7 @@ impl State {
             draft: Draft::Message,
             menu: None,
             status_menu: false,
+            switcher: None,
             confirm_delete: None,
             notice: None,
             seen_version: None,
@@ -612,6 +618,9 @@ impl State {
         let Some(client) = self.client_mut() else {
             return false;
         };
+        if client.switcher.take().is_some() {
+            return true;
+        }
         if client.menu.take().is_some() {
             client.confirm_delete = None;
             return true;
@@ -640,6 +649,57 @@ impl State {
         {
             warn!(%error, "could not change the status");
         }
+    }
+
+    pub fn toggle_switcher(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.switcher = match client.switcher.take() {
+                Some(_) => None,
+                None => {
+                    let mut switcher = Switcher::new();
+                    switcher.refresh(&client.session.cache());
+                    Some(switcher)
+                }
+            };
+        }
+    }
+
+    pub fn switcher_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => match &mut client.switcher {
+                Some(switcher) => &mut switcher.query,
+                None => &mut self.scratch,
+            },
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn step_switcher(&mut self, down: bool) {
+        if let Some(switcher) = self
+            .client_mut()
+            .and_then(|client| client.switcher.as_mut())
+        {
+            switcher.step(down);
+        }
+    }
+
+    pub fn pick(&mut self, channel: Option<ChannelId>) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = channel.or_else(|| client.switcher.as_ref()?.chosen()) else {
+            return;
+        };
+        client.switcher = None;
+        self.reveal_channel(channel);
+    }
+
+    pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {
+        if event.mods.cmd && event.key == rune::Key::Text("k".into()) {
+            self.toggle_switcher();
+            return true;
+        }
+        event.key == rune::Key::Escape && self.escape()
     }
 
     pub fn dismiss_notice(&mut self) {
