@@ -226,3 +226,36 @@ fn read_only_channels_block_the_composer() {
     assert!(!view(2103));
     assert!(view(2101));
 }
+
+#[test]
+fn describes_system_messages_and_stickers() {
+    let mut cache = demo::cache(&Recording::demo());
+    let raw = |value: serde_json::Value| {
+        serde_json::value::RawValue::from_string(value.to_string()).unwrap()
+    };
+    for message in [
+        serde_json::json!({"id": "7000", "channel_id": "2101", "author": {"id": "1003", "username": "linus"}, "content": "", "timestamp": "", "type": 7}),
+        serde_json::json!({"id": "7001", "channel_id": "2101", "author": {"id": "1001", "username": "ada", "global_name": "Ada"}, "content": "", "timestamp": "", "type": 0, "sticker_items": [{"id": "1", "name": "wave", "format_type": 1}]}),
+    ] {
+        cache.apply(
+            &discidium_core::model::gateway::Event::parse("MESSAGE_CREATE", &raw(message)).unwrap(),
+        );
+    }
+    let view = build(
+        &cache,
+        Place::Guild(GuildId::new(2000)),
+        Some(ChannelId::new(2101)),
+        Instant::now(),
+        &ZonedDateTime::now(),
+    )
+    .channel
+    .unwrap();
+    let last_two: Vec<&str> = view
+        .messages
+        .iter()
+        .rev()
+        .take(2)
+        .map(|message| message.content.as_str())
+        .collect();
+    assert_eq!(last_two, ["[Sticker: wave]", "linus joined the server."]);
+}

@@ -408,8 +408,26 @@ fn channel_view(
             MessageState::Failed(error) => Delivery::Failed(error.clone()),
         };
         let author = author_name(cache, &message.author);
-        let content = render_content(&message.content, user_name, channel_name);
-        let formatted = markdown::render(&content);
+        let (content, formatted) = match system_line(message.kind, &author, &message.content) {
+            Some(line) => {
+                let formatted = crate::markdown::Rendered {
+                    styles: vec![(0, line.len(), crate::markdown::Style::Italic)],
+                    text: line.clone(),
+                };
+                (line, formatted)
+            }
+            None => {
+                let mut content = render_content(&message.content, user_name, channel_name);
+                for sticker in &message.sticker_items {
+                    if !content.is_empty() {
+                        content.push('\n');
+                    }
+                    content.push_str(&format!("[Sticker: {}]", sticker.name));
+                }
+                let formatted = markdown::render(&content);
+                (content, formatted)
+            }
+        };
         let embeds: Vec<EmbedItem> = message.embeds.iter().filter_map(embed_item).collect();
         let reactions: Vec<ReactionItem> = message
             .reactions
@@ -634,6 +652,23 @@ fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
             }
         })
         .collect()
+}
+
+fn system_line(kind: u8, author: &str, content: &str) -> Option<String> {
+    Some(match kind {
+        1 => format!("{author} added someone to the group."),
+        2 => format!("{author} removed someone from the group."),
+        3 => format!("{author} started a call."),
+        4 => format!("{author} changed the channel name: {content}"),
+        5 => format!("{author} changed the channel icon."),
+        6 => format!("{author} pinned a message to this channel."),
+        7 => format!("{author} joined the server."),
+        8 => format!("{author} boosted the server."),
+        9..=11 => format!("{author} boosted the server, and it reached a new level."),
+        12 => format!("{author} followed this channel."),
+        18 => format!("{author} started a thread: {content}"),
+        _ => return None,
+    })
 }
 
 fn author_name(cache: &Cache, author: &User) -> String {

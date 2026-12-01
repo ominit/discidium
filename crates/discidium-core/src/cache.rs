@@ -360,6 +360,7 @@ impl Cache {
             referenced_message: None,
             flags: 0,
             reactions: Vec::new(),
+            sticker_items: Vec::new(),
         };
         self.messages
             .entry(channel)

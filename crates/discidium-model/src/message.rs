@@ -49,6 +49,13 @@ pub struct Message {
     pub flags: u64,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub reactions: Vec<Reaction>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub sticker_items: Vec<StickerItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerItem {
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
