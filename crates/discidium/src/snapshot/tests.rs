@@ -164,3 +164,16 @@ fn fits_previews_in_the_box() {
     assert_eq!(fit_preview(900, 1600), (168, 300));
     assert_eq!(fit_preview(10_000, 1), (400, 1));
 }
+
+#[test]
+fn marks_the_first_message_of_each_day() {
+    let guild = snapshot(Place::Guild(GuildId::new(2000)), Some(2101));
+    let days: Vec<bool> = guild
+        .channel
+        .unwrap()
+        .messages
+        .iter()
+        .map(|message| message.day.is_some())
+        .collect();
+    assert_eq!(days, [true, false, false, false, false]);
+}

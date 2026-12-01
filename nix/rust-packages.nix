@@ -174,7 +174,12 @@
         passthru = lib.optionalAttrs (dependenciesCommand != null) {inherit dependencies;};
       };
 
-    testChecks = lib.genAttrs' memberNames (name: lib.nameValuePair "test-${name}" (debugCrates.withTests name {}));
+    testChecks = lib.genAttrs' memberNames (name:
+      lib.nameValuePair "test-${name}" (debugCrates.withTests name {
+        testPreRun = ''
+          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+        '';
+      }));
     discidium = let
       crate = releaseCrates.crates.discidium;
     in
@@ -184,7 +189,8 @@
         meta.mainProgram = "discidium";
       } ''
         mkdir -p "$out/bin"
-        makeWrapper ${crate}/bin/discidium "$out/bin/discidium" ${
+        makeWrapper ${crate}/bin/discidium "$out/bin/discidium" \
+          --set-default SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${
           lib.optionalString (runtimeLibraries != []) "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}"
         }
       '';

@@ -7,7 +7,7 @@ use discidium_core::model::{
 use discidium_core::{Cache, MessageState};
 use jiff::ZonedDateTime;
 
-use crate::format::{initials, parse_timestamp_ms, render_content, time_label};
+use crate::format::{day_label, initials, parse_timestamp_ms, render_content, time_label};
 use crate::markdown::{self, Rendered};
 
 const GROUP_GAP_MS: u64 = 7 * 60 * 1000;
@@ -144,6 +144,7 @@ pub struct EmbedItem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageItem {
     pub id: MessageId,
+    pub day: Option<String>,
     pub avatar: Option<String>,
     pub raw: String,
     pub own: bool,
@@ -355,13 +356,18 @@ fn channel_view(
         .unwrap_or_default();
     let mut messages = Vec::with_capacity(entries.len());
     let mut previous: Option<(UserId, u64)> = None;
+    let mut previous_day: Option<String> = None;
     for entry in entries {
         let message = &entry.message;
         let sent_at =
             parse_timestamp_ms(&message.timestamp).unwrap_or_else(|| message.id.timestamp_ms());
-        let header = previous.is_none_or(|(author, at)| {
-            author != message.author.id || sent_at.saturating_sub(at) > GROUP_GAP_MS
-        });
+        let day_label = day_label(sent_at, today);
+        let day = (previous_day.as_ref() != Some(&day_label)).then(|| day_label.clone());
+        previous_day = Some(day_label);
+        let header = day.is_some()
+            || previous.is_none_or(|(author, at)| {
+                author != message.author.id || sent_at.saturating_sub(at) > GROUP_GAP_MS
+            });
         previous = Some((message.author.id, sent_at));
         let delivery = match &entry.state {
             MessageState::Sent => Delivery::Sent,
@@ -390,6 +396,7 @@ fn channel_view(
         let mut hasher = DefaultHasher::new();
         (
             &content,
+            &day,
             &formatted,
             &embeds,
             &delivery,
@@ -403,6 +410,7 @@ fn channel_view(
             .hash(&mut hasher);
         messages.push(MessageItem {
             id: message.id,
+            day,
             avatar: header
                 .then(|| {
                     cache

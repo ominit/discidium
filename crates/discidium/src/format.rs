@@ -34,6 +34,18 @@ pub fn time_label(unix_ms: u64, now: &ZonedDateTime) -> String {
     }
 }
 
+pub fn day_label(unix_ms: u64, now: &ZonedDateTime) -> String {
+    i64::try_from(unix_ms)
+        .ok()
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        .map(|at| {
+            at.to_zoned_datetime(now.time_zone().clone())
+                .strftime("%B %-d, %Y")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 pub fn parse_timestamp_ms(text: &str) -> Option<u64> {
     let at: Timestamp = text.parse().ok()?;
     u64::try_from(at.as_millisecond()).ok()

@@ -303,8 +303,7 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         el().w(40.0)
     };
     let id = message.id;
-    row()
-        .key(message.key.as_str())
+    let line = row()
         .w_full()
         .px(16.0)
         .pt(if message.header { 16.0 } else { 2.0 })
@@ -320,7 +319,22 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
             s.toggle_message_menu(id);
         })
         .child(gutter)
-        .child(body)
+        .child(body);
+    let mut entry = col().key(message.key.as_str()).w_full();
+    if let Some(day) = &message.day {
+        entry = entry.child(
+            row()
+                .w_full()
+                .px(16.0)
+                .pt(20.0)
+                .gap(8.0)
+                .center_y()
+                .child(el().h(1.0).grow(1.0).fill(p.separator_line))
+                .child(text(day.as_str()).font(LABEL).color(p.faint))
+                .child(el().h(1.0).grow(1.0).fill(p.separator_line)),
+        );
+    }
+    entry.child(line)
 }
 
 fn action(key: String, label: &str, color: Color, p: &Palette) -> El {
