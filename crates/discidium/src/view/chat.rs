@@ -1,12 +1,15 @@
 use std::borrow::Cow;
 
 use discidium_core::ConnectionState;
-use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, col, el, memo, row, text, text_input};
+use rune::{
+    Color, Cursor, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, memo, row, text,
+    text_input,
+};
 
 use super::{avatar, palette};
 use crate::palette::{BODY, NAME, Palette, SMALL, TITLE};
 use crate::snapshot::{ChannelView, Delivery, MessageItem};
-use crate::state::{ClientScreen, State};
+use crate::state::{ClientScreen, Draft, State};
 
 const TOP_ROW: &str = "history-top";
 
@@ -21,6 +24,29 @@ pub fn view(client: &ClientScreen, p: &Palette) -> El {
         .fill(p.chat);
     if let Some(banner) = banner(&client.connection, p) {
         pane = pane.child(banner);
+    }
+    if let Some(notice) = &client.notice {
+        pane = pane.child(
+            row()
+                .key("notice")
+                .w_full()
+                .h(28.0)
+                .px(16.0)
+                .gap(12.0)
+                .center_y()
+                .fill(p.danger)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Dismiss")
+                .on_press(|s: &mut State| s.dismiss_notice())
+                .child(
+                    text(notice.as_str())
+                        .font(SMALL)
+                        .color(Color::WHITE)
+                        .truncate(),
+                )
+                .child(text("Dismiss").font(SMALL).color(Color::WHITE)),
+        );
     }
     let Some(channel) = &client.snapshot.channel else {
         return pane.child(
@@ -111,11 +137,24 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                     return top_row(channel, palette());
                 }
                 let show_platforms = s.platform_indicators;
+                let client = s.client();
+                let menu = client.and_then(|client| client.menu);
+                let confirming = client.and_then(|client| client.confirm_delete);
                 channel.messages.get(index - 1).map_or_else(el, |message| {
+                    let view = RowView {
+                        show_platforms,
+                        menu_open: menu == Some(message.id),
+                        confirming: confirming == Some(message.id),
+                    };
                     memo(
                         message.key.as_str(),
-                        (message.version, show_platforms),
-                        || message_row(message, show_platforms, palette()),
+                        (
+                            message.version,
+                            show_platforms,
+                            view.menu_open,
+                            view.confirming,
+                        ),
+                        || message_row(message, &view, palette()),
                     )
                 })
             },
@@ -163,7 +202,14 @@ fn top_row(channel: &ChannelView, p: &Palette) -> El {
     )
 }
 
-fn message_row(message: &MessageItem, show_platforms: bool, p: &Palette) -> El {
+struct RowView {
+    show_platforms: bool,
+    menu_open: bool,
+    confirming: bool,
+}
+
+fn message_row(message: &MessageItem, view: &RowView, p: &Palette) -> El {
+    let show_platforms = view.show_platforms;
     let content_color = match message.delivery {
         Delivery::Sent => p.text,
         Delivery::Pending => p.muted,
@@ -217,11 +263,15 @@ fn message_row(message: &MessageItem, show_platforms: bool, p: &Palette) -> El {
                 .wrap(),
         );
     }
+    if view.menu_open {
+        body = body.child(actions(message, view.confirming, p));
+    }
     let gutter = if message.header {
         avatar(&message.initials, message.author_id.get(), 40.0)
     } else {
         el().w(40.0)
     };
+    let id = message.id;
     row()
         .key(message.key.as_str())
         .w_full()
@@ -229,9 +279,78 @@ fn message_row(message: &MessageItem, show_platforms: bool, p: &Palette) -> El {
         .pt(if message.header { 16.0 } else { 2.0 })
         .pb(2.0)
         .gap(16.0)
+        .fill(if view.menu_open {
+            p.hover
+        } else {
+            Color::TRANSPARENT
+        })
         .hover(p.hover)
+        .on_secondary_press(move |s: &mut State, _press: PointerPress, _tx: &mut Tx| {
+            s.toggle_message_menu(id);
+        })
         .child(gutter)
         .child(body)
+}
+
+fn action(key: String, label: &str, color: Color, p: &Palette) -> El {
+    row()
+        .key(key)
+        .h(26.0)
+        .px(10.0)
+        .center_y()
+        .radius(4.0)
+        .fill(p.input)
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .child(text(label.to_owned()).font(SMALL).color(color))
+}
+
+fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
+    let id = message.id;
+    let raw = message.raw.clone();
+    let mut bar = row()
+        .key("message-actions")
+        .pt(4.0)
+        .gap(6.0)
+        .child(
+            action(format!("reply-{id}"), "Reply", p.text, p)
+                .on_press(move |s: &mut State| s.reply_to(id)),
+        )
+        .child(
+            action(format!("copy-{id}"), "Copy text", p.text, p).on_press_tx(
+                move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(raw.clone());
+                    s.toggle_message_menu(id);
+                },
+            ),
+        );
+    if message.own {
+        bar = bar
+            .child(
+                action(format!("edit-{id}"), "Edit", p.text, p)
+                    .on_press(move |s: &mut State| s.start_edit(id)),
+            )
+            .child(
+                action(
+                    format!("delete-{id}"),
+                    if confirming {
+                        "Click again to delete"
+                    } else {
+                        "Delete"
+                    },
+                    p.danger,
+                    p,
+                )
+                .on_press(move |s: &mut State| s.delete(id)),
+            );
+    }
+    bar.child(
+        action(format!("close-{id}"), "Close", p.muted, p)
+            .on_press(move |s: &mut State| s.toggle_message_menu(id)),
+    )
 }
 
 fn typing(channel: &ChannelView, p: &Palette) -> El {
@@ -250,7 +369,42 @@ fn typing(channel: &ChannelView, p: &Palette) -> El {
 }
 
 fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
-    row().w_full().px(16.0).pb(16.0).child(
+    let mut area = col().w_full().px(16.0).pb(16.0);
+    let draft = match &client.draft {
+        Draft::Message => None,
+        Draft::Reply { author, .. } => Some(format!("Replying to {author}")),
+        Draft::Edit { .. } => Some("Editing message".to_owned()),
+    };
+    if let Some(label) = draft {
+        area = area.child(
+            row()
+                .key("draft-bar")
+                .w_full()
+                .h(32.0)
+                .px(12.0)
+                .center_y()
+                .justify_between()
+                .radius(8.0)
+                .fill(p.sidebar)
+                .child(text(label).font(SMALL).color(p.muted))
+                .child(
+                    row()
+                        .key("cancel-draft")
+                        .h(24.0)
+                        .px(8.0)
+                        .center_y()
+                        .radius(4.0)
+                        .hover(p.hover)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Cancel")
+                        .focusable(true)
+                        .on_press(|s: &mut State| s.cancel_draft())
+                        .child(text("Cancel").font(SMALL).color(p.text)),
+                ),
+        );
+    }
+    area.child(
         text_input(&client.composer, BODY)
             .key("composer")
             .placeholder(channel.placeholder.as_str(), p.faint)

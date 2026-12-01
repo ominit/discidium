@@ -42,11 +42,44 @@ struct Shared {
     live: broadcast::Sender<Value>,
     changed: Notify,
     next_id: std::sync::atomic::AtomicU64,
+    messages: Mutex<std::collections::HashMap<String, Value>>,
 }
 
 impl Shared {
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn me(&self) -> Value {
+        self.dispatches
+            .iter()
+            .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
+            .and_then(|ready| ready.pointer("/d/user"))
+            .cloned()
+            .unwrap_or_else(|| json!({"id": "0", "username": "you"}))
+    }
+
+    fn next_snowflake(&self) -> u64 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
+        (now.saturating_sub(1_420_070_400_000) << 22)
+            | (self
+                .next_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                & 0x3f_ffff)
+    }
+
+    fn remember(&self, message: &Value) {
+        if let Some(id) = message.get("id").and_then(Value::as_str) {
+            Self::lock(&self.messages).insert(id.to_owned(), message.clone());
+        }
+    }
+
+    fn broadcast(&self, name: &str, data: Value) {
+        let _ = self.live.send(json!({"op": 0, "t": name, "d": data}));
     }
 }
 
@@ -95,6 +128,7 @@ impl FakeDiscord {
             live,
             changed: Notify::new(),
             next_id: std::sync::atomic::AtomicU64::new(0),
+            messages: Mutex::new(known_messages(recording)),
         });
         let router = Router::new()
             .route("/gateway", get(gateway))
@@ -303,55 +337,77 @@ fn fallback(
     body: Option<&Value>,
 ) -> Option<(u16, Value)> {
     let route = path.split('?').next().unwrap_or_default();
-    let mut segments = route.trim_start_matches('/').split('/');
-    let (Some("channels"), Some(channel), Some(action), None) = (
-        segments.next(),
-        segments.next(),
-        segments.next(),
-        segments.next(),
-    ) else {
-        return None;
+    let segments: Vec<&str> = route.trim_start_matches('/').split('/').collect();
+    let field = |name: &str| {
+        body.and_then(|body| body.get(name))
+            .cloned()
+            .unwrap_or(Value::Null)
     };
-    match (method.as_str(), action) {
-        ("POST", "typing") => Some((204, Value::Null)),
-        ("GET", "messages") => Some((200, json!([]))),
-        ("POST", "messages") => {
-            let author = shared
-                .dispatches
-                .iter()
-                .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
-                .and_then(|ready| ready.pointer("/d/user"))
-                .cloned()
-                .unwrap_or_else(|| json!({"id": "0", "username": "you"}));
-            let field = |name: &str| {
-                body.and_then(|body| body.get(name))
-                    .cloned()
-                    .unwrap_or(Value::Null)
-            };
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| {
-                    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-                });
-            let id = (now.saturating_sub(1_420_070_400_000) << 22)
-                | (shared
-                    .next_id
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    & 0x3f_ffff);
-            let message = json!({
-                "id": id.to_string(),
+    match (method.as_str(), segments.as_slice()) {
+        ("POST", ["channels", _, "typing"]) => Some((204, Value::Null)),
+        ("POST", ["channels", _, "messages", _, "ack"]) => Some((200, json!({"token": null}))),
+        ("GET", ["channels", _, "messages"]) => Some((200, json!([]))),
+        ("POST", ["channels", channel, "messages"]) => {
+            let mut message = json!({
+                "id": shared.next_snowflake().to_string(),
                 "channel_id": channel,
-                "author": author,
+                "author": shared.me(),
                 "content": field("content"),
                 "nonce": field("nonce"),
-                "timestamp": "2026-12-01T00:00:00.000000+00:00",
+                "timestamp": now_iso(),
                 "type": 0,
             });
-            let _ = shared
-                .live
-                .send(json!({"op": 0, "t": "MESSAGE_CREATE", "d": message}));
+            if let Some(replied) = field("message_reference")
+                .get("message_id")
+                .and_then(Value::as_str)
+                .and_then(|id| Shared::lock(&shared.messages).get(id).cloned())
+                && let Some(object) = message.as_object_mut()
+            {
+                object.insert("referenced_message".to_owned(), replied);
+                object.insert("type".to_owned(), json!(19));
+            }
+            shared.remember(&message);
+            shared.broadcast("MESSAGE_CREATE", message.clone());
             Some((200, message))
+        }
+        ("PATCH", ["channels", _, "messages", id]) => {
+            let mut message = Shared::lock(&shared.messages).get(*id).cloned()?;
+            if let Some(object) = message.as_object_mut() {
+                object.insert("content".to_owned(), field("content"));
+                object.insert("edited_timestamp".to_owned(), json!(now_iso()));
+            }
+            shared.remember(&message);
+            shared.broadcast("MESSAGE_UPDATE", message.clone());
+            Some((200, message))
+        }
+        ("DELETE", ["channels", channel, "messages", id]) => {
+            Shared::lock(&shared.messages).remove(*id);
+            shared.broadcast("MESSAGE_DELETE", json!({"id": id, "channel_id": channel}));
+            Some((204, Value::Null))
         }
         _ => None,
     }
+}
+
+fn now_iso() -> String {
+    "2026-12-01T00:00:00.000000+00:00".to_owned()
+}
+
+fn known_messages(recording: &Recording) -> std::collections::HashMap<String, Value> {
+    recording
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Http { response, .. } => response.as_array(),
+            Entry::GatewayConnected { .. }
+            | Entry::GatewayReceived { .. }
+            | Entry::GatewaySent { .. } => None,
+        })
+        .flatten()
+        .filter_map(|message| {
+            let id = message.get("id")?.as_str()?;
+            message.get("author")?;
+            Some((id.to_owned(), message.clone()))
+        })
+        .collect()
 }

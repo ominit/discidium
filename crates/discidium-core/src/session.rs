@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGua
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use discidium_gateway::{Config as GatewayConfig, Gateway, GatewayEvent};
-use discidium_http::{Auth, Client, Config as HttpConfig, CreateMessage, Endpoint, Response};
+use discidium_http::{
+    Auth, Client, Config as HttpConfig, CreateMessage, Endpoint, MessageReference, Response,
+};
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
 use discidium_model::{ChannelId, Message, MessageId};
@@ -207,7 +209,12 @@ impl Session {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn send_message(&self, channel: ChannelId, content: String) -> Option<MessageId> {
+    pub fn send_message(
+        &self,
+        channel: ChannelId,
+        content: String,
+        reply_to: Option<MessageId>,
+    ) -> Option<MessageId> {
         let nonce = MessageId::from_timestamp_ms(now_ms());
         if !self
             .shared
@@ -225,6 +232,10 @@ impl Session {
                     nonce: Some(nonce.to_string()),
                     tts: false,
                     flags: 0,
+                    message_reference: reply_to.map(|message_id| MessageReference {
+                        message_id,
+                        channel_id: channel,
+                    }),
                 },
             };
             let sent = match shared.request(endpoint).await {
@@ -251,6 +262,43 @@ impl Session {
             }
         });
         Some(nonce)
+    }
+
+    pub fn edit_message(&self, channel: ChannelId, message: MessageId, content: String) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let endpoint = Endpoint::EditMessage {
+                channel,
+                message,
+                content,
+            };
+            match shared.request(endpoint).await {
+                Ok(response) => match response.json::<Message>() {
+                    Ok(edited) => shared.cache_mut().confirm_sent(edited),
+                    Err(error) => debug!(%error, "edited message did not parse"),
+                },
+                Err(error) => shared.publish(&ClientEvent::RequestFailed {
+                    action: "edit the message".to_owned(),
+                    error: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    pub fn delete_message(&self, channel: ChannelId, message: MessageId) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            match shared
+                .request(Endpoint::DeleteMessage { channel, message })
+                .await
+            {
+                Ok(_) => shared.cache_mut().remove_message(channel, message),
+                Err(error) => shared.publish(&ClientEvent::RequestFailed {
+                    action: "delete the message".to_owned(),
+                    error: error.to_string(),
+                }),
+            }
+        });
     }
 
     pub fn start_typing(&self, channel: ChannelId) {

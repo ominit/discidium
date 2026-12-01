@@ -116,6 +116,8 @@ pub enum Delivery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageItem {
     pub id: MessageId,
+    pub raw: String,
+    pub own: bool,
     pub key: String,
     pub author: String,
     pub author_id: UserId,
@@ -309,6 +311,7 @@ fn channel_view(
             .channel(id)
             .map(|channel| cache.channel_label(channel))
     };
+    let me = cache.me().map(|me| me.id);
     let entries = cache
         .messages(channel.id)
         .map(|messages| messages.entries())
@@ -362,6 +365,8 @@ fn channel_view(
             .hash(&mut hasher);
         messages.push(MessageItem {
             id: message.id,
+            raw: message.content.clone(),
+            own: me == Some(message.author.id),
             key: format!("msg-{}", message.id),
             author_id: message.author.id,
             initials: initials(&author),

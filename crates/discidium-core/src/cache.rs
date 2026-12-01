@@ -491,6 +491,13 @@ impl Cache {
         }
     }
 
+    pub fn remove_message(&mut self, channel: ChannelId, message: MessageId) {
+        if let Some(messages) = self.messages.get_mut(&channel) {
+            messages.remove(message);
+            self.version = self.version.wrapping_add(1);
+        }
+    }
+
     pub fn confirm_sent(&mut self, message: Message) {
         self.insert_message(message);
         self.version = self.version.wrapping_add(1);

@@ -113,7 +113,9 @@ async fn sends_a_message_and_confirms_it() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, mut events) = connected(&fake, AccountKind::User).await;
     let channel = ChannelId::new(2101);
-    let nonce = session.send_message(channel, "hello".to_owned()).unwrap();
+    let nonce = session
+        .send_message(channel, "hello".to_owned(), None)
+        .unwrap();
     let pending = session.cache().messages(channel).cloned().unwrap();
     assert_eq!(pending.entries().last().unwrap().message.id, nonce);
     wait_for(
@@ -146,7 +148,9 @@ async fn marks_a_rejected_message_as_failed() {
     );
     let (session, mut events) = connected(&fake, AccountKind::User).await;
     let channel = ChannelId::new(2101);
-    session.send_message(channel, "hello".to_owned()).unwrap();
+    session
+        .send_message(channel, "hello".to_owned(), None)
+        .unwrap();
     wait_for(&mut events, |event| {
         matches!(event, ClientEvent::SendFailed { .. })
     })
@@ -243,5 +247,96 @@ async fn acks_channels_for_users_only() {
         fake.requests()
             .iter()
             .all(|request| !request.path.ends_with("/ack"))
+    );
+}
+
+#[tokio::test]
+async fn replies_edits_and_deletes() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    let channel = ChannelId::new(2101);
+    session.load_history(channel);
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::HistoryLoaded { .. })
+    })
+    .await;
+
+    let nonce = session
+        .send_message(channel, "agreed".to_owned(), Some(MessageId::new(3005)))
+        .unwrap();
+    let ClientEvent::MessageSent { id, .. } = wait_for(
+        &mut events,
+        |event| matches!(event, ClientEvent::MessageSent { nonce: sent, .. } if *sent == nonce),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    let reply = fake
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "POST" && request.path.ends_with("/messages"))
+        .unwrap();
+    assert_eq!(
+        reply.body.unwrap()["message_reference"]["message_id"],
+        "3005"
+    );
+    let sent = session.cache().messages(channel).cloned().unwrap();
+    let entry = sent
+        .entries()
+        .iter()
+        .find(|entry| entry.message.id == id)
+        .unwrap();
+    assert_eq!(
+        entry
+            .message
+            .referenced_message
+            .as_ref()
+            .map(|m| m.content.as_str()),
+        Some("Ship it. The borrow checker already reviewed it.")
+    );
+
+    session.edit_message(channel, id, "agreed, mostly".to_owned());
+    wait_for(
+        &mut events,
+        |event| matches!(event, ClientEvent::Gateway(event) if event.name() == "MESSAGE_UPDATE"),
+    )
+    .await;
+    let edited = session.cache().messages(channel).cloned().unwrap();
+    let entry = edited
+        .entries()
+        .iter()
+        .find(|entry| entry.message.id == id)
+        .unwrap();
+    assert_eq!(entry.message.content, "agreed, mostly");
+    assert!(entry.message.edited_timestamp.is_some());
+
+    session.delete_message(channel, id);
+    wait_for(
+        &mut events,
+        |event| matches!(event, ClientEvent::Gateway(event) if event.name() == "MESSAGE_DELETE"),
+    )
+    .await;
+    let left = session.cache().messages(channel).cloned().unwrap();
+    assert!(left.entries().iter().all(|entry| entry.message.id != id));
+}
+
+#[tokio::test]
+async fn reports_failed_actions() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    fake.respond(
+        "DELETE",
+        "/channels/2101/messages/3004",
+        403,
+        json!({"message": "Missing Permissions", "code": 50013}),
+    );
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    session.delete_message(ChannelId::new(2101), MessageId::new(3004));
+    let event = wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::RequestFailed { .. })
+    })
+    .await;
+    assert!(
+        matches!(event, ClientEvent::RequestFailed { error, .. } if error.contains("Missing Permissions"))
     );
 }

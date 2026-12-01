@@ -32,4 +32,8 @@ pub enum ClientEvent {
         nonce: MessageId,
         error: String,
     },
+    RequestFailed {
+        action: String,
+        error: String,
+    },
 }

@@ -80,6 +80,7 @@
         defaultCrateOverrides =
           pkgs.defaultCrateOverrides
           // {
+            discidium = _: {buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.libxkbcommon];};
             xkbcommon = _: {buildInputs = [pkgs.libxkbcommon];};
           };
       };

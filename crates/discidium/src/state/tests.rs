@@ -237,3 +237,58 @@ fn mentions_light_up_until_the_channel_is_opened() {
     h.frames_until(|rt| guild_mentions(rt) == 0);
     assert!(help(&h.rt).is_some_and(|item| !item.unread));
 }
+
+#[test]
+fn right_click_opens_message_actions() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3002").is_some());
+
+    let (x, y) = h.rt.find("msg-3005").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    assert!(h.rt.find("reply-3005").is_some());
+    assert!(
+        h.rt.find("edit-3005").is_none(),
+        "only your own messages can be edited"
+    );
+    h.click("reply-3005");
+    assert!(h.rt.find("draft-bar").is_some());
+    h.click("cancel-draft");
+    assert!(h.rt.find("draft-bar").is_none());
+
+    let (x, y) = h.rt.find("msg-3002").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("edit-3002");
+    assert_eq!(
+        h.rt.state.client().unwrap().composer.text,
+        "Did the parser rewrite land?"
+    );
+    h.rt.key(KeyEvent {
+        key: Key::Text(" Yes.".into()),
+        mods: Mods::default(),
+    });
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .and_then(|client| client.message(discidium_core::model::MessageId::new(3002)))
+            .is_some_and(|message| message.edited && message.raw.ends_with("Yes."))
+    });
+
+    let (x, y) = h.rt.find("msg-3002").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("delete-3002");
+    assert!(h.rt.find("msg-3002").is_some());
+    h.click("delete-3002");
+    h.frames_until(|rt| rt.find("msg-3002").is_none());
+}

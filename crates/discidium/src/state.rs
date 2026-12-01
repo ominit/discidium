@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use discidium_core::model::gateway::Event;
-use discidium_core::model::{ChannelId, GuildId};
+use discidium_core::model::{ChannelId, GuildId, MessageId};
 use discidium_core::{
     Account, AccountKind, ClientEvent, ConnectionState, Session, SessionConfig, SessionId,
 };
@@ -51,6 +51,13 @@ impl LoginForm {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Draft {
+    Message,
+    Reply { id: MessageId, author: String },
+    Edit { id: MessageId },
+}
+
 pub struct ClientScreen {
     pub session: Session,
     pub connection: ConnectionState,
@@ -59,6 +66,10 @@ pub struct ClientScreen {
     pub composer: TextEdit,
     pub snapshot: Snapshot,
     pub settings_open: bool,
+    pub draft: Draft,
+    pub menu: Option<MessageId>,
+    pub confirm_delete: Option<MessageId>,
+    pub notice: Option<String>,
     seen_version: Option<u64>,
     last_draft: String,
     last_typing: Option<Instant>,
@@ -243,6 +254,9 @@ impl State {
         {
             notify::post(alert);
         }
+        if let ClientEvent::RequestFailed { action, error } = &event {
+            client.notice = Some(format!("Couldn't {action}: {error}"));
+        }
         let ClientEvent::Connection(connection) = event else {
             return;
         };
@@ -334,6 +348,10 @@ impl State {
             composer: TextEdit::new(""),
             snapshot: Snapshot::default(),
             settings_open: false,
+            draft: Draft::Message,
+            menu: None,
+            confirm_delete: None,
+            notice: None,
             seen_version: None,
             last_draft: String::new(),
             last_typing: None,
@@ -397,10 +415,92 @@ impl State {
         if content.is_empty() {
             return;
         }
-        if client.session.send_message(channel, content).is_none() {
+        let reply_to = match std::mem::replace(&mut client.draft, Draft::Message) {
+            Draft::Edit { id } => {
+                client.session.edit_message(channel, id, content);
+                client.refresh();
+                return;
+            }
+            Draft::Reply { id, .. } => Some(id),
+            Draft::Message => None,
+        };
+        if client
+            .session
+            .send_message(channel, content, reply_to)
+            .is_none()
+        {
             warn!("tried to send before the session was ready");
         }
         client.refresh();
+    }
+
+    pub fn toggle_message_menu(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.menu = (client.menu != Some(message)).then_some(message);
+            client.confirm_delete = None;
+        }
+    }
+
+    pub fn reply_to(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(author) = client.message(message).map(|item| item.author.clone()) else {
+            return;
+        };
+        client.menu = None;
+        client.draft = Draft::Reply {
+            id: message,
+            author,
+        };
+        client.composer.focused = true;
+    }
+
+    pub fn start_edit(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(raw) = client.message(message).map(|item| item.raw.clone()) else {
+            return;
+        };
+        client.menu = None;
+        client.draft = Draft::Edit { id: message };
+        client.composer = TextEdit::new(raw);
+        client.composer.focused = true;
+        client.last_draft.clone_from(&client.composer.text);
+    }
+
+    pub fn delete(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        if client.confirm_delete == Some(message) {
+            client.menu = None;
+            client.confirm_delete = None;
+            client.session.delete_message(channel, message);
+        } else {
+            client.confirm_delete = Some(message);
+        }
+    }
+
+    pub fn cancel_draft(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if matches!(client.draft, Draft::Edit { .. }) {
+            client.composer.clear();
+            client.last_draft.clear();
+        }
+        client.draft = Draft::Message;
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.notice = None;
+        }
     }
 
     pub fn load_older(&mut self) {
@@ -464,6 +564,15 @@ impl State {
 }
 
 impl ClientScreen {
+    pub fn message(&self, id: MessageId) -> Option<&crate::snapshot::MessageItem> {
+        self.snapshot
+            .channel
+            .as_ref()?
+            .messages
+            .iter()
+            .find(|message| message.id == id)
+    }
+
     fn is_watching(&self, channel: ChannelId) -> bool {
         self.channel == Some(channel)
             && rune::last_input().is_some_and(|at| at.elapsed() < WATCHING)
@@ -496,6 +605,9 @@ impl ClientScreen {
 
     fn open(&mut self, channel: ChannelId) {
         self.settings_open = false;
+        self.draft = Draft::Message;
+        self.menu = None;
+        self.confirm_delete = None;
         self.channel = Some(channel);
         self.composer = TextEdit::new("");
         self.composer.focused = true;

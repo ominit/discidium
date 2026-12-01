@@ -107,6 +107,7 @@ async fn retries_after_a_429() {
                 content: "hello".to_owned(),
                 nonce: Some("42".to_owned()),
                 tts: false,
+                message_reference: None,
                 flags: 0,
             },
         })

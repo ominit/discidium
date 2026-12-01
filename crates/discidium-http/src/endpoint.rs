@@ -24,6 +24,12 @@ impl Method {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageReference {
+    pub message_id: MessageId,
+    pub channel_id: ChannelId,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateMessage {
     pub content: String,
@@ -33,6 +39,8 @@ pub struct CreateMessage {
     pub tts: bool,
     #[serde(default)]
     pub flags: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_reference: Option<MessageReference>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +59,15 @@ pub enum Endpoint {
         channel: ChannelId,
     },
     AckMessage {
+        channel: ChannelId,
+        message: MessageId,
+    },
+    EditMessage {
+        channel: ChannelId,
+        message: MessageId,
+        content: String,
+    },
+    DeleteMessage {
         channel: ChannelId,
         message: MessageId,
     },
@@ -73,6 +90,8 @@ impl Endpoint {
             Self::CreateMessage { .. } | Self::TriggerTyping { .. } | Self::AckMessage { .. } => {
                 Method::Post
             }
+            Self::EditMessage { .. } => Method::Patch,
+            Self::DeleteMessage { .. } => Method::Delete,
             Self::Raw { method, .. } => *method,
         }
     }
@@ -96,6 +115,12 @@ impl Endpoint {
             Self::AckMessage { channel, message } => {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
+            Self::EditMessage {
+                channel, message, ..
+            }
+            | Self::DeleteMessage { channel, message } => {
+                format!("/channels/{channel}/messages/{message}")
+            }
             Self::GetGuildChannels { guild } => format!("/guilds/{guild}/channels"),
             Self::Raw { path, .. } => path.clone(),
         }
@@ -105,12 +130,16 @@ impl Endpoint {
         match self {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
             Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
+            Self::EditMessage { content, .. } => {
+                serde_json::to_string(&serde_json::json!({ "content": content })).map(Some)
+            }
             Self::Raw {
                 body: Some(body), ..
             } => serde_json::to_string(body).map(Some),
             Self::CurrentUser
             | Self::GetMessages { .. }
             | Self::TriggerTyping { .. }
+            | Self::DeleteMessage { .. }
             | Self::GetGuildChannels { .. }
             | Self::Raw { body: None, .. } => Ok(None),
         }

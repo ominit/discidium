@@ -37,6 +37,7 @@ fn message() -> Outbound {
             content: "hi".to_owned(),
             nonce: None,
             tts: false,
+            message_reference: None,
             flags: 0,
         },
     })
