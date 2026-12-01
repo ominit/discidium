@@ -71,6 +71,10 @@ pub enum Endpoint {
         channel: ChannelId,
         message: MessageId,
     },
+    OpenDm {
+        recipient: discidium_model::UserId,
+        as_bot: bool,
+    },
     AddReaction {
         channel: ChannelId,
         message: MessageId,
@@ -102,6 +106,7 @@ impl Endpoint {
             }
             Self::EditMessage { .. } => Method::Patch,
             Self::AddReaction { .. } => Method::Put,
+            Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. } | Self::RemoveReaction { .. } => Method::Delete,
             Self::Raw { method, .. } => *method,
         }
@@ -123,6 +128,7 @@ impl Endpoint {
             }
             Self::CreateMessage { channel, .. } => format!("/channels/{channel}/messages"),
             Self::TriggerTyping { channel } => format!("/channels/{channel}/typing"),
+            Self::OpenDm { .. } => "/users/@me/channels".to_owned(),
             Self::AckMessage { channel, message } => {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
@@ -154,6 +160,14 @@ impl Endpoint {
         match self {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
             Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
+            Self::OpenDm { recipient, as_bot } => {
+                let body = if *as_bot {
+                    serde_json::json!({ "recipient_id": recipient })
+                } else {
+                    serde_json::json!({ "recipients": [recipient] })
+                };
+                serde_json::to_string(&body).map(Some)
+            }
             Self::EditMessage { content, .. } => {
                 serde_json::to_string(&serde_json::json!({ "content": content })).map(Some)
             }

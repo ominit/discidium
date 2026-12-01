@@ -341,6 +341,32 @@ impl Session {
         });
     }
 
+    pub fn open_dm(&self, recipient: discidium_model::UserId) {
+        let shared = Arc::clone(&self.shared);
+        let as_bot = self.kind() == AccountKind::Bot;
+        self.runtime.spawn(async move {
+            let opened = match shared.request(Endpoint::OpenDm { recipient, as_bot }).await {
+                Ok(response) => response
+                    .json::<discidium_model::Channel>()
+                    .map_err(Error::from),
+                Err(error) => Err(error),
+            };
+            match opened {
+                Ok(channel) => {
+                    let id = channel.id;
+                    shared
+                        .cache_mut()
+                        .apply(&Event::ChannelCreate(Box::new(channel)));
+                    shared.publish(&ClientEvent::DmOpened { channel: id });
+                }
+                Err(error) => shared.publish(&ClientEvent::RequestFailed {
+                    action: "open the conversation".to_owned(),
+                    error: error.to_string(),
+                }),
+            }
+        });
+    }
+
     pub fn discard_failed(&self, channel: ChannelId, nonce: MessageId) {
         self.shared.cache_mut().remove_message(channel, nonce);
     }

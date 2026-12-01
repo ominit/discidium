@@ -109,6 +109,16 @@
 
     # dependenciesCommand must resolve the same features and profile as command, or cargo
     # rebuilds the dependencies anyway.
+    # Rune crates read files from their sibling crates by relative path, which vendoring each crate
+    # into its own directory breaks, so the vendor directory gets the checkout's crates as siblings.
+    runeHashes = lib.filterAttrs (key: _: lib.hasPrefix "git+https://github.com/anomalyco/rune?rev=" key) (lib.importJSON ../crate-hashes.json);
+    runeKey = lib.head (lib.attrNames runeHashes);
+    runeSource = pkgs.fetchgit {
+      url = "https://github.com/anomalyco/rune";
+      rev = lib.head (builtins.match ".*rev=([0-9a-f]+)#.*" runeKey);
+      sha256 = runeHashes.${runeKey};
+    };
+
     mkCargoCheck = {
       name,
       command,
@@ -143,6 +153,14 @@
               export NEXTEST_TEST_THREADS="$NIX_BUILD_CORES"
 
               ${lib.concatLines (lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") env)}
+
+              for crate in ${runeSource}/crates/*; do
+                sibling="$NIX_BUILD_TOP/cargo-vendor-dir/$(basename "$crate")"
+                mkdir -p "$sibling"
+                for entry in "$crate"/*; do
+                  [ "$(basename "$entry")" = Cargo.toml ] || ln -sfn "$entry" "$sibling/"
+                done
+              done
 
               runHook preBuild
               ${script}

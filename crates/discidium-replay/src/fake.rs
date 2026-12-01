@@ -345,6 +345,40 @@ fn fallback(
     };
     match (method.as_str(), segments.as_slice()) {
         ("POST", ["channels", _, "typing"]) => Some((204, Value::Null)),
+        ("POST", ["users", "@me", "channels"]) => {
+            let recipient = field("recipient_id")
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| {
+                    field("recipients")
+                        .get(0)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })?;
+            let existing = shared
+                .dispatches
+                .iter()
+                .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
+                .and_then(|ready| ready.pointer("/d/private_channels"))
+                .and_then(Value::as_array)
+                .and_then(|channels| {
+                    channels
+                        .iter()
+                        .find(|channel| {
+                            channel.get("type") == Some(&json!(1))
+                                && channel.get("recipient_ids") == Some(&json!([recipient]))
+                        })
+                        .cloned()
+                });
+            let channel = existing.unwrap_or_else(|| {
+                json!({
+                    "id": shared.next_snowflake().to_string(),
+                    "type": 1,
+                    "recipients": [{"id": recipient, "username": "someone"}],
+                })
+            });
+            Some((200, channel))
+        }
         ("POST", ["channels", _, "messages", _, "ack"]) => Some((200, json!({"token": null}))),
         ("GET", ["channels", _, "messages"]) => Some((200, json!([]))),
         ("POST", ["channels", channel, "messages"]) => {

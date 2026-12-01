@@ -370,6 +370,11 @@ impl State {
         {
             notify::post(alert);
         }
+        if let ClientEvent::DmOpened { channel } = &event {
+            let channel = *channel;
+            self.reveal_channel(channel);
+            return;
+        }
         if let ClientEvent::RequestFailed { action, error } = &event {
             client.notice = Some(format!("Couldn't {action}: {error}"));
         }
@@ -706,6 +711,13 @@ impl State {
         if let Some(channel) = client.channel {
             client.session.discard_failed(channel, message);
             client.refresh();
+        }
+    }
+
+    pub fn open_dm(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client_mut() {
+            client.menu = None;
+            client.session.open_dm(user);
         }
     }
 

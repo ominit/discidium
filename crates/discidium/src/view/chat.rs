@@ -437,6 +437,13 @@ fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
                 },
             ),
         );
+    if !message.own {
+        let author = message.author_id;
+        bar = bar.child(
+            action(format!("dm-{id}"), "Message", p.text, p)
+                .on_press(move |s: &mut State| s.open_dm(author)),
+        );
+    }
     if message.own {
         bar = bar
             .child(

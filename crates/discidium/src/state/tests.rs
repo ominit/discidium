@@ -576,3 +576,21 @@ fn failed_messages_can_be_retried_or_discarded() {
     });
     assert!(failed(&h.rt).is_none());
 }
+
+#[test]
+fn message_opens_a_direct_conversation() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3003").is_some());
+    let (x, y) = h.rt.find("msg-3003").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("dm-3003");
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.channel == Some(ChannelId::new(5000)) && client.snapshot.home_selected
+        })
+    });
+}
