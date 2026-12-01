@@ -16,8 +16,17 @@ pub struct Completion {
     pub index: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    Person,
+    Channel,
+    Emoji,
+    Everyone,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionItem {
+    pub kind: ItemKind,
     pub tag: String,
     pub label: String,
     pub detail: Option<String>,
@@ -52,9 +61,12 @@ pub fn token(edit: &TextEdit) -> Option<(usize, usize, char, String)> {
         .find(|(_, c)| c.is_whitespace())
         .map_or(0, |(index, c)| index + c.len_utf8());
     let token = before.get(token_start..)?;
-    let sigil = token.chars().next().filter(|c| matches!(c, '@' | '#'))?;
+    let sigil = token
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '@' | '#' | ':'))?;
     let query = token.get(sigil.len_utf8()..)?;
-    if query.contains(['@', '#', '<', '>']) {
+    if query.contains(['@', '#', ':', '<', '>']) || (sigil == ':' && query.chars().count() < 2) {
         return None;
     }
     if edit
@@ -71,6 +83,7 @@ pub fn complete(cache: &Cache, channel: &Channel, edit: &TextEdit) -> Option<Com
     let items = match sigil {
         '@' => people(cache, channel, &query),
         '#' => channels(cache, channel, &query),
+        ':' => emojis(cache, channel, &query),
         _ => Vec::new(),
     };
     (!items.is_empty()).then_some(Completion {
@@ -127,6 +140,7 @@ fn people(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
                 rank,
                 shown.to_lowercase(),
                 CompletionItem {
+                    kind: ItemKind::Person,
                     tag: format!("<@{}>", user.id),
                     label: format!("@{shown}"),
                     detail: Some(user.username.clone()),
@@ -146,6 +160,7 @@ fn people(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
                     2,
                     special.to_owned(),
                     CompletionItem {
+                        kind: ItemKind::Everyone,
                         tag: format!("@{special}"),
                         label: format!("@{special}"),
                         detail: Some(detail.to_owned()),
@@ -181,6 +196,7 @@ fn channels(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem
                 rank,
                 order,
                 CompletionItem {
+                    kind: ItemKind::Channel,
                     tag: format!("<#{}>", entry.channel.id),
                     label: format!("#{name}"),
                     detail: entry
@@ -202,6 +218,38 @@ fn channels(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem
         .collect()
 }
 
+fn emojis(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> {
+    let here = channel.guild_id;
+    let mut ranked: Vec<(bool, u8, String, CompletionItem)> = cache
+        .guilds()
+        .flat_map(|guild| guild.emojis.iter().map(move |emoji| (guild, emoji)))
+        .filter(|(_, emoji)| emoji.available && !emoji.name.is_empty())
+        .filter_map(|(guild, emoji)| {
+            let rank = rank(&[&emoji.name], query)?;
+            let elsewhere = Some(guild.id) != here;
+            Some((
+                elsewhere,
+                rank,
+                emoji.name.to_lowercase(),
+                CompletionItem {
+                    kind: ItemKind::Emoji,
+                    tag: emoji.tag(),
+                    label: format!(":{}:", emoji.name),
+                    detail: guild.name.clone(),
+                    avatar: Some(crate::markdown::Emoji::url_for(emoji.id.get())),
+                    seed: emoji.id.get(),
+                },
+            ))
+        })
+        .collect();
+    ranked.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    ranked
+        .into_iter()
+        .take(LIMIT)
+        .map(|(_, _, _, item)| item)
+        .collect()
+}
+
 pub fn with_pills(raw: &str, names: &Names<'_>) -> TextEdit {
     let mut tags = Vec::new();
     let mut offset = 0;
@@ -212,7 +260,10 @@ pub fn with_pills(raw: &str, names: &Names<'_>) -> TextEdit {
         };
         let end = start + close + 1;
         let inner = raw.get(start + 1..end - 1).unwrap_or_default();
-        if let Some(label) = names.mention(inner) {
+        let label = names.mention(inner).or_else(|| {
+            crate::markdown::Emoji::parse(inner).map(|emoji| format!(":{}:", emoji.name))
+        });
+        if let Some(label) = label {
             tags.push((start..end, raw.get(start..end).unwrap_or_default(), label));
             offset = end;
         } else {

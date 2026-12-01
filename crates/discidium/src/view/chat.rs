@@ -9,7 +9,7 @@ use super::switcher::switcher_panel;
 use crate::images::Images;
 use crate::palette::{BODY, Palette, SMALL, TITLE};
 use crate::snapshot::ChannelView;
-use crate::state::completion::Completion;
+use crate::state::completion::{Completion, ItemKind};
 
 use crate::state::{ClientScreen, Draft, State};
 
@@ -289,14 +289,24 @@ fn completion_list(completion: &Completion, images: &Images, p: &Palette) -> El 
                 .role("option")
                 .label(item.label.clone())
                 .on_press(move |s: &mut State| s.pick_completion(index));
-            if item.seed != 0 && item.label.starts_with('@') {
-                let image = item.avatar.as_deref().and_then(|url| images.get(url));
-                entry = entry.child(super::avatar(
-                    &crate::format::initials(item.label.trim_start_matches('@')),
-                    item.seed,
-                    24.0,
-                    image,
-                ));
+            let image = item.avatar.as_deref().and_then(|url| images.get(url));
+            match item.kind {
+                ItemKind::Person => {
+                    entry = entry.child(super::avatar(
+                        &crate::format::initials(item.label.trim_start_matches('@')),
+                        item.seed,
+                        24.0,
+                        image,
+                    ));
+                }
+                ItemKind::Emoji => {
+                    let face = image.map_or_else(
+                        || el().size(24.0, 24.0),
+                        |image| el().size(24.0, 24.0).pixels(image.pixels()),
+                    );
+                    entry = entry.child(face);
+                }
+                ItemKind::Channel | ItemKind::Everyone => {}
             }
             entry = entry.child(text(item.label.as_str()).font(BODY).color(p.text));
             if let Some(detail) = &item.detail {
@@ -367,6 +377,16 @@ fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &P
     if let Some(completion) = &client.completion {
         area = area.child(completion_list(completion, images, p).mb(8.0));
     }
+    let emoji: std::collections::HashMap<String, rune::Pixels> = client
+        .composer
+        .pills()
+        .filter_map(|(_, tag)| {
+            let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+            let url = crate::markdown::Emoji::parse(inner)?.url();
+            Some((tag.to_owned(), images.get(&url)?.pixels().clone()))
+        })
+        .collect();
+
     area.child(
         text_input(&client.composer, BODY)
             .key("composer")
@@ -384,6 +404,11 @@ fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &P
                     || (event.key == rune::Key::Up && s.edit_last())
                     || s.shortcut(event)
             })
-            .on_submit(|s: &mut State, _tx| s.send()),
+            .on_submit(|s: &mut State, _tx| s.send())
+            .pill_inline_image(move |tag| {
+                emoji
+                    .get(tag)
+                    .map(|pixels| rune::InlineImage::new(pixels.clone(), 20.0, 16.0, 4.0))
+            }),
     )
 }

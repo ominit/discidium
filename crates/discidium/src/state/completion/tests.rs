@@ -58,9 +58,23 @@ fn editing_turns_tags_back_into_pills() {
         role: &|_| None,
     };
     let edit = with_pills("hi <@1002> see <#2102> <not a tag> <:wave:4>", &names);
-    assert_eq!(edit.text, "hi @Grace see #help <not a tag> <:wave:4>");
+    assert_eq!(edit.text, "hi @Grace see #help <not a tag> :wave:");
     assert_eq!(
         expand_pills(&edit),
         "hi <@1002> see <#2102> <not a tag> <:wave:4>"
+    );
+}
+
+#[test]
+fn suggests_custom_emoji_after_two_letters() {
+    assert_eq!(labels(":fe", 2101), [":ferris:"]);
+    assert_eq!(labels(":pa", 4101), [":party_parrot:"]);
+    assert!(labels(":f", 2101).is_empty());
+    let cache = demo::cache(&Recording::demo());
+    let channel = cache.channel(ChannelId::new(2101)).unwrap();
+    let completion = complete(&cache, channel, &typed("look :part")).unwrap();
+    assert_eq!(
+        completion.items.first().unwrap().tag,
+        "<a:party_parrot:7001>"
     );
 }

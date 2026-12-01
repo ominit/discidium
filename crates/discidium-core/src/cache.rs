@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use discidium_model::gateway::{Event, ReactionChange, Ready};
 use discidium_model::{
-    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Member, Message, MessageId,
-    Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId,
+    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildEmoji, GuildId, Member, Message,
+    MessageId, Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId,
     UserSettings, Viewer,
 };
 use serde_json::value::RawValue;
@@ -20,6 +20,7 @@ pub struct GuildInfo {
     pub unavailable: bool,
     pub owner_id: Option<UserId>,
     pub roles: Vec<Role>,
+    pub emojis: Vec<GuildEmoji>,
     my_roles: Option<Vec<RoleId>>,
     channels: Vec<ChannelId>,
 }
@@ -229,6 +230,9 @@ impl Cache {
                     if !guild.roles.is_empty() {
                         info.roles.clone_from(&guild.roles);
                     }
+                    if !guild.emojis.is_empty() {
+                        info.emojis.clone_from(&guild.emojis);
+                    }
                 } else {
                     self.insert_guild(guild);
                 }
@@ -284,6 +288,11 @@ impl Cache {
                 }
             }
             Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
+            Event::GuildEmojisUpdate(update) => {
+                if let Some(info) = self.guilds.get_mut(&update.guild_id) {
+                    info.emojis.clone_from(&update.emojis);
+                }
+            }
             Event::UserSettingsProtoUpdate(update) => {
                 if update.settings.kind == 1
                     && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
@@ -573,6 +582,7 @@ impl Cache {
                 unavailable: guild.unavailable,
                 owner_id: guild.owner_id,
                 roles: guild.roles.clone(),
+                emojis: guild.emojis.clone(),
                 my_roles,
                 channels,
             },

@@ -324,6 +324,17 @@ impl State {
             .me
             .iter()
             .filter_map(|me| me.avatar.clone())
+            .chain(
+                client
+                    .completion
+                    .iter()
+                    .flat_map(|completion| &completion.items)
+                    .filter_map(|item| item.avatar.clone()),
+            )
+            .chain(client.composer.pills().filter_map(|(_, tag)| {
+                let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+                crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
+            }))
             .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
             .chain(snapshot.members.iter().filter_map(|row| match row {
                 crate::snapshot::MemberRow::Member { avatar, .. } => avatar.clone(),

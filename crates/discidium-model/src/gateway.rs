@@ -1,8 +1,9 @@
 mod event;
 
 pub use event::{
-    Event, GuildMemberUpdate, GuildRole, GuildRoleDelete, MessageDelete, ReactionChange, Ready,
-    SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate, TypingStart,
+    Event, GuildEmojisUpdate, GuildMemberUpdate, GuildRole, GuildRoleDelete, MessageDelete,
+    ReactionChange, Ready, SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate,
+    TypingStart,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;

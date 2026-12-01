@@ -49,6 +49,7 @@ fn start() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| format!("could not start the async runtime: {error}"))?;
+    let demo = options.replay.as_deref() == Some(std::path::Path::new("demo"));
     let replay = options
         .replay
         .as_deref()
@@ -80,7 +81,8 @@ fn start() -> Result<(), String> {
         keychain: replay.is_none(),
         notifications: true,
         activity: Activity::system(),
-        fetch_images: true,
+        fetch_images: !demo,
+
         settings: crate::settings::Store::system(),
         replay,
         recorder,

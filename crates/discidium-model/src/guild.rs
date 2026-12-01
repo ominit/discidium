@@ -12,7 +12,30 @@ pub struct Guild {
     pub roles: Vec<Role>,
     pub owner_id: Option<UserId>,
     pub members: Vec<Member>,
+    pub emojis: Vec<GuildEmoji>,
     pub unavailable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildEmoji {
+    pub id: crate::Id<GuildEmoji>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub animated: bool,
+    #[serde(default = "available")]
+    pub available: bool,
+}
+
+const fn available() -> bool {
+    true
+}
+
+impl GuildEmoji {
+    pub fn tag(&self) -> String {
+        let prefix = if self.animated { "a" } else { "" };
+        format!("<{prefix}:{}:{}>", self.name, self.id)
+    }
 }
 
 impl Guild {
@@ -54,6 +77,8 @@ struct Wire {
     owner_id: Option<UserId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     members: Vec<Member>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    emojis: Vec<GuildEmoji>,
     #[serde(default)]
     unavailable: bool,
 }
@@ -83,6 +108,7 @@ impl<'de> Deserialize<'de> for Guild {
             roles: wire.roles,
             owner_id,
             members: wire.members,
+            emojis: wire.emojis,
             unavailable: wire.unavailable,
         })
     }

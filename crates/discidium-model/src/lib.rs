@@ -14,7 +14,7 @@ pub mod traffic;
 mod user;
 
 pub use channel::{Channel, ChannelKind, ThreadMember, ThreadMetadata};
-pub use guild::Guild;
+pub use guild::{Guild, GuildEmoji};
 pub use id::{ChannelId, GuildId, Id, MessageId, RoleId, UserId};
 pub use member_list::{ListGroup, ListItem, ListMember, ListOp, ListPresence, MemberListUpdate};
 pub use message::{Attachment, Message, MessageUpdate, Reaction, ReactionEmoji, StickerItem};

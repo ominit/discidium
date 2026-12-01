@@ -445,6 +445,7 @@ impl Connection<'_> {
             | Event::ThreadMemberUpdate(_)
             | Event::ThreadMembersUpdate(_)
             | Event::UserSettingsProtoUpdate(_)
+            | Event::GuildEmojisUpdate(_)
             | Event::MessageCreate(_)
             | Event::MessageUpdate(_)
             | Event::MessageDelete(_)

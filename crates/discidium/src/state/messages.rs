@@ -59,6 +59,7 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.notice_draft();
         }
+        self.request_images();
     }
 
     pub fn pick_completion(&mut self, index: usize) {

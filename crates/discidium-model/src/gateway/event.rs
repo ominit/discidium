@@ -2,9 +2,9 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, LegacyUserSettings, Member,
-    MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, Presence, ReactionEmoji,
-    ReadState, Role, RoleId, Status, ThreadMember, User, UserId, UserSettings,
+    Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, LegacyUserSettings,
+    Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, Presence,
+    ReactionEmoji, ReadState, Role, RoleId, Status, ThreadMember, User, UserId, UserSettings,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -133,6 +133,13 @@ pub struct ThreadListSync {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildEmojisUpdate {
+    pub guild_id: GuildId,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub emojis: Vec<GuildEmoji>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ThreadMembersUpdate {
     pub id: ChannelId,
     #[serde(default)]
@@ -164,6 +171,7 @@ pub enum Event {
     ThreadMemberUpdate(ThreadMember),
     ThreadMembersUpdate(Box<ThreadMembersUpdate>),
     UserSettingsProtoUpdate(Box<SettingsProtoUpdate>),
+    GuildEmojisUpdate(Box<GuildEmojisUpdate>),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -205,6 +213,7 @@ impl Event {
             "THREAD_LIST_SYNC" => Self::ThreadListSync(serde_json::from_str(json)?),
             "THREAD_MEMBER_UPDATE" => Self::ThreadMemberUpdate(serde_json::from_str(json)?),
             "THREAD_MEMBERS_UPDATE" => Self::ThreadMembersUpdate(serde_json::from_str(json)?),
+            "GUILD_EMOJIS_UPDATE" => Self::GuildEmojisUpdate(serde_json::from_str(json)?),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 Self::UserSettingsProtoUpdate(serde_json::from_str(json)?)
             }
@@ -252,6 +261,7 @@ impl Event {
             Self::ThreadMemberUpdate(_) => "THREAD_MEMBER_UPDATE",
             Self::ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
             Self::UserSettingsProtoUpdate(_) => "USER_SETTINGS_PROTO_UPDATE",
+            Self::GuildEmojisUpdate(_) => "GUILD_EMOJIS_UPDATE",
 
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
