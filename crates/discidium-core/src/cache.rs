@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use discidium_model::gateway::{Event, Ready};
+use discidium_model::gateway::{Event, ReactionChange, Ready};
 use discidium_model::{
     Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Member, Message, MessageId,
-    Permissions, Presence, PresenceUser, Role, RoleId, Status, User, UserId, Viewer,
+    Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId, Viewer,
 };
 use serde_json::value::RawValue;
 
@@ -396,6 +396,19 @@ impl Cache {
                     update.as_ref().clone().apply(&mut entry.message);
                 }
             }
+            Event::ReactionAdd(change) => self.react(change, true),
+            Event::ReactionRemove(change) => self.react(change, false),
+            Event::ReactionRemoveAll(change) => {
+                if let Some(entry) = self.message_mut(change.channel_id, change.message_id) {
+                    match &change.emoji {
+                        Some(emoji) => entry
+                            .message
+                            .reactions
+                            .retain(|reaction| !reaction.emoji.same(emoji)),
+                        None => entry.message.reactions.clear(),
+                    }
+                }
+            }
             Event::MessageAck(ack) => {
                 self.read.insert(
                     ack.channel_id,
@@ -472,6 +485,7 @@ impl Cache {
             nonce: Some(serde_json::Value::String(nonce.to_string())),
             referenced_message: None,
             flags: 0,
+            reactions: Vec::new(),
         };
         self.messages
             .entry(channel)
@@ -692,6 +706,52 @@ impl Cache {
             messages.take_pending(&nonce);
         }
         messages.upsert(message, MessageState::Sent);
+    }
+
+    fn message_mut(&mut self, channel: ChannelId, message: MessageId) -> Option<&mut MessageEntry> {
+        let messages = self.messages.get_mut(&channel)?;
+        let index = messages.position(message).ok()?;
+        messages.entries.get_mut(index)
+    }
+
+    fn react(&mut self, change: &ReactionChange, added: bool) {
+        let mine = self
+            .me
+            .as_ref()
+            .is_some_and(|me| Some(me.id) == change.user_id);
+        let Some(emoji) = change.emoji.clone() else {
+            return;
+        };
+        let Some(entry) = self.message_mut(change.channel_id, change.message_id) else {
+            return;
+        };
+        let reactions = &mut entry.message.reactions;
+        match reactions
+            .iter()
+            .position(|reaction| reaction.emoji.same(&emoji))
+        {
+            Some(index) => {
+                if let Some(reaction) = reactions.get_mut(index) {
+                    reaction.count = if added {
+                        reaction.count.saturating_add(1)
+                    } else {
+                        reaction.count.saturating_sub(1)
+                    };
+                    if mine {
+                        reaction.me = added;
+                    }
+                    if reaction.count == 0 {
+                        reactions.remove(index);
+                    }
+                }
+            }
+            None if added => reactions.push(Reaction {
+                count: 1,
+                me: mine,
+                emoji,
+            }),
+            None => {}
+        }
     }
 
     fn note_read_state(&mut self, message: &Message) {

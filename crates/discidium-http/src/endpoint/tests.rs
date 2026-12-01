@@ -24,3 +24,26 @@ fn builds_message_history_paths() {
     assert_eq!(endpoint.method(), Method::Get);
     assert_eq!(endpoint.body().unwrap(), None);
 }
+
+#[test]
+fn encodes_reaction_emoji() {
+    let endpoint = Endpoint::AddReaction {
+        channel: ChannelId::new(1),
+        message: MessageId::new(2),
+        emoji: "👍".to_owned(),
+    };
+    assert_eq!(
+        endpoint.path(),
+        "/channels/1/messages/2/reactions/%F0%9F%91%8D/@me"
+    );
+    let custom = Endpoint::RemoveReaction {
+        channel: ChannelId::new(1),
+        message: MessageId::new(2),
+        emoji: "blob:123".to_owned(),
+    };
+    assert_eq!(
+        custom.path(),
+        "/channels/1/messages/2/reactions/blob:123/@me"
+    );
+    assert_eq!(custom.method(), Method::Delete);
+}

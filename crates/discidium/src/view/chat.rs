@@ -290,6 +290,47 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 .truncate(),
         });
     }
+    if !message.reactions.is_empty() {
+        let id = message.id;
+        body =
+            body.child(
+                row().pt(4.0).gap(4.0).flex_wrap().children(
+                    message
+                        .reactions
+                        .iter()
+                        .enumerate()
+                        .map(|(index, reaction)| {
+                            row()
+                                .key(format!("reaction-{id}-{index}"))
+                                .h(24.0)
+                                .px(8.0)
+                                .gap(6.0)
+                                .center_y()
+                                .radius(8.0)
+                                .fill(if reaction.me {
+                                    p.accent.alpha(0.25)
+                                } else {
+                                    p.sidebar
+                                })
+                                .border(
+                                    1.0,
+                                    if reaction.me {
+                                        p.accent
+                                    } else {
+                                        Color::TRANSPARENT
+                                    },
+                                )
+                                .hover(p.hover)
+                                .cursor(Cursor::Pointer)
+                                .role("button")
+                                .label(format!("{} {}", reaction.label, reaction.count))
+                                .on_press(move |s: &mut State| s.toggle_reaction(id, index))
+                                .child(text(reaction.label.as_str()).font(SMALL).color(p.text))
+                                .child(text(reaction.count.to_string()).font(SMALL).color(p.text))
+                        }),
+                ),
+            );
+    }
     if let Delivery::Failed(error) = &message.delivery {
         body = body.child(
             text(format!("Not sent: {error}"))

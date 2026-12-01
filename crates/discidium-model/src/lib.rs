@@ -14,7 +14,7 @@ mod user;
 pub use channel::{Channel, ChannelKind};
 pub use guild::Guild;
 pub use id::{ChannelId, GuildId, Id, MessageId, RoleId, UserId};
-pub use message::{Attachment, Message, MessageUpdate};
+pub use message::{Attachment, Message, MessageUpdate, Reaction, ReactionEmoji};
 pub use permissions::{Overwrite, Permissions, Viewer};
 pub use presence::{ClientStatus, Presence, PresenceUser, Status};
 pub use read_state::{ChannelOverride, Entries, GuildSettings, MessageAck, ReadState};

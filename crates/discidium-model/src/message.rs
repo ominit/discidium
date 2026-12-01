@@ -47,6 +47,44 @@ pub struct Message {
     pub referenced_message: Option<Box<Message>>,
     #[serde(default)]
     pub flags: u64,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub reactions: Vec<Reaction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ReactionEmoji {
+    #[serde(default)]
+    pub id: Option<crate::Id<ReactionEmoji>>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl ReactionEmoji {
+    pub fn same(&self, other: &Self) -> bool {
+        match (self.id, other.id) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.name == other.name,
+            (Some(_), None) | (None, Some(_)) => false,
+        }
+    }
+
+    pub fn route(&self) -> String {
+        match (&self.name, self.id) {
+            (Some(name), Some(id)) => format!("{name}:{id}"),
+            (Some(name), None) => name.clone(),
+            (None, Some(id)) => format!("_:{id}"),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub me: bool,
+    pub emoji: ReactionEmoji,
 }
 
 impl Message {

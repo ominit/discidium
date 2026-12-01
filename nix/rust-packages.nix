@@ -129,9 +129,10 @@
                 pkgs.pkg-config
               ]
               ++ nativeBuildInputs;
-            inherit buildInputs;
+            buildInputs = [pkgs.aws-lc] ++ buildInputs;
             cargoDeps = pkgs.rustPlatform.importCargoLock {
               lockFile = ../Cargo.lock;
+              allowBuiltinFetchGit = true;
             };
             buildPhase = ''
               export HOME="$TMPDIR/home"

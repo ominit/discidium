@@ -119,6 +119,14 @@ pub enum Delivery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ReactionItem {
+    pub label: String,
+    pub count: u32,
+    pub me: bool,
+    pub emoji: discidium_core::model::ReactionEmoji,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Preview {
     pub url: String,
     pub width: u32,
@@ -157,6 +165,7 @@ pub struct MessageItem {
     pub content: String,
     pub formatted: Rendered,
     pub embeds: Vec<EmbedItem>,
+    pub reactions: Vec<ReactionItem>,
     pub header: bool,
     pub edited: bool,
     pub delivery: Delivery,
@@ -380,6 +389,20 @@ fn channel_view(
         let content = render_content(&message.content, user_name, channel_name);
         let formatted = markdown::render(&content);
         let embeds: Vec<EmbedItem> = message.embeds.iter().filter_map(embed_item).collect();
+        let reactions: Vec<ReactionItem> = message
+            .reactions
+            .iter()
+            .map(|reaction| ReactionItem {
+                label: match (&reaction.emoji.name, reaction.emoji.id) {
+                    (Some(name), Some(_)) => format!(":{name}:"),
+                    (Some(name), None) => name.clone(),
+                    (None, _) => "?".to_owned(),
+                },
+                count: reaction.count,
+                me: reaction.me,
+                emoji: reaction.emoji.clone(),
+            })
+            .collect();
         let attachments: Vec<AttachmentItem> =
             message.attachments.iter().map(attachment_item).collect();
         let reply = message.referenced_message.as_ref().map(|replied| {
@@ -401,6 +424,7 @@ fn channel_view(
             &day,
             &formatted,
             &embeds,
+            &reactions,
             &delivery,
             header,
             edited,
@@ -431,6 +455,7 @@ fn channel_view(
             content,
             formatted,
             embeds,
+            reactions,
             header,
             edited,
             delivery,

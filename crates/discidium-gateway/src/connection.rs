@@ -442,6 +442,9 @@ impl Connection<'_> {
             | Event::MessageUpdate(_)
             | Event::MessageDelete(_)
             | Event::MessageAck(_)
+            | Event::ReactionAdd(_)
+            | Event::ReactionRemove(_)
+            | Event::ReactionRemoveAll(_)
             | Event::TypingStart(_)
             | Event::PresenceUpdate(_)
             | Event::Unknown { .. } => {}

@@ -71,6 +71,16 @@ pub enum Endpoint {
         channel: ChannelId,
         message: MessageId,
     },
+    AddReaction {
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+    },
+    RemoveReaction {
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+    },
     GetGuildChannels {
         guild: GuildId,
     },
@@ -91,7 +101,8 @@ impl Endpoint {
                 Method::Post
             }
             Self::EditMessage { .. } => Method::Patch,
-            Self::DeleteMessage { .. } => Method::Delete,
+            Self::AddReaction { .. } => Method::Put,
+            Self::DeleteMessage { .. } | Self::RemoveReaction { .. } => Method::Delete,
             Self::Raw { method, .. } => *method,
         }
     }
@@ -121,6 +132,19 @@ impl Endpoint {
             | Self::DeleteMessage { channel, message } => {
                 format!("/channels/{channel}/messages/{message}")
             }
+            Self::AddReaction {
+                channel,
+                message,
+                emoji,
+            }
+            | Self::RemoveReaction {
+                channel,
+                message,
+                emoji,
+            } => format!(
+                "/channels/{channel}/messages/{message}/reactions/{}/@me",
+                percent_encode(emoji)
+            ),
             Self::GetGuildChannels { guild } => format!("/guilds/{guild}/channels"),
             Self::Raw { path, .. } => path.clone(),
         }
@@ -140,10 +164,24 @@ impl Endpoint {
             | Self::GetMessages { .. }
             | Self::TriggerTyping { .. }
             | Self::DeleteMessage { .. }
+            | Self::AddReaction { .. }
+            | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }
             | Self::Raw { body: None, .. } => Ok(None),
         }
     }
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b':') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 pub fn route_key(method: Method, path: &str) -> String {

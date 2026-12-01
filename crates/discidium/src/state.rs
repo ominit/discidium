@@ -632,6 +632,24 @@ impl State {
         true
     }
 
+    pub fn toggle_reaction(&mut self, message: MessageId, index: usize) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        let Some(reaction) = client
+            .message(message)
+            .and_then(|item| item.reactions.get(index))
+        else {
+            return;
+        };
+        client
+            .session
+            .toggle_reaction(channel, message, &reaction.emoji, reaction.me);
+    }
+
     pub fn toggle_status_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.status_menu = !client.status_menu;

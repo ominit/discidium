@@ -3,7 +3,8 @@ use serde_json::value::RawValue;
 
 use crate::{
     Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, Message, MessageAck,
-    MessageId, MessageUpdate, Presence, ReadState, Role, RoleId, Status, User, UserId,
+    MessageId, MessageUpdate, Presence, ReactionEmoji, ReadState, Role, RoleId, Status, User,
+    UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -55,6 +56,16 @@ pub struct TypingStart {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ReactionChange {
+    pub channel_id: ChannelId,
+    pub message_id: MessageId,
+    #[serde(default)]
+    pub user_id: Option<UserId>,
+    #[serde(default)]
+    pub emoji: Option<ReactionEmoji>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct GuildMemberUpdate {
     pub guild_id: GuildId,
     pub user: User,
@@ -101,6 +112,9 @@ pub enum Event {
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
     MessageAck(MessageAck),
+    ReactionAdd(ReactionChange),
+    ReactionRemove(ReactionChange),
+    ReactionRemoveAll(ReactionChange),
     TypingStart(TypingStart),
     PresenceUpdate(Box<Presence>),
     Unknown { name: String, data: Box<RawValue> },
@@ -131,6 +145,11 @@ impl Event {
             "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
             "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
             "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
+            "MESSAGE_REACTION_ADD" => Self::ReactionAdd(serde_json::from_str(json)?),
+            "MESSAGE_REACTION_REMOVE" => Self::ReactionRemove(serde_json::from_str(json)?),
+            "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => {
+                Self::ReactionRemoveAll(serde_json::from_str(json)?)
+            }
             "MESSAGE_ACK" => Self::MessageAck(serde_json::from_str(json)?),
             "TYPING_START" => Self::TypingStart(serde_json::from_str(json)?),
             "PRESENCE_UPDATE" => Self::PresenceUpdate(serde_json::from_str(json)?),
@@ -163,6 +182,9 @@ impl Event {
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
             Self::MessageDelete(_) => "MESSAGE_DELETE",
             Self::MessageAck(_) => "MESSAGE_ACK",
+            Self::ReactionAdd(_) => "MESSAGE_REACTION_ADD",
+            Self::ReactionRemove(_) => "MESSAGE_REACTION_REMOVE",
+            Self::ReactionRemoveAll(_) => "MESSAGE_REACTION_REMOVE_ALL",
             Self::TypingStart(_) => "TYPING_START",
             Self::PresenceUpdate(_) => "PRESENCE_UPDATE",
             Self::Unknown { name, .. } => name,

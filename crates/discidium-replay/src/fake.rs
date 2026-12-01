@@ -380,6 +380,30 @@ fn fallback(
             shared.broadcast("MESSAGE_UPDATE", message.clone());
             Some((200, message))
         }
+        (
+            verb @ ("PUT" | "DELETE"),
+            [
+                "channels",
+                channel,
+                "messages",
+                id,
+                "reactions",
+                emoji,
+                "@me",
+            ],
+        ) => {
+            let emoji = percent_decode(emoji);
+            let emoji = match emoji.split_once(':') {
+                Some((name, emoji_id)) => json!({"name": name, "id": emoji_id}),
+                None => json!({"name": emoji, "id": null}),
+            };
+            let user_id = shared.me().get("id").cloned().unwrap_or(Value::Null);
+            shared.broadcast(
+                if verb == "PUT" { "MESSAGE_REACTION_ADD" } else { "MESSAGE_REACTION_REMOVE" },
+                json!({"channel_id": channel, "message_id": id, "user_id": user_id, "emoji": emoji}),
+            );
+            Some((204, Value::Null))
+        }
         ("DELETE", ["channels", channel, "messages", id]) => {
             Shared::lock(&shared.messages).remove(*id);
             shared.broadcast("MESSAGE_DELETE", json!({"id": id, "channel_id": channel}));
@@ -410,4 +434,23 @@ fn known_messages(recording: &Recording) -> std::collections::HashMap<String, Va
             Some((id.to_owned(), message.clone()))
         })
         .collect()
+}
+
+fn percent_decode(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%'
+            && let Some(hex) = tail.get(..2)
+            && let Ok(hex) = std::str::from_utf8(hex)
+            && let Ok(decoded) = u8::from_str_radix(hex, 16)
+        {
+            bytes.push(decoded);
+            rest = tail.get(2..).unwrap_or_default();
+            continue;
+        }
+        bytes.push(byte);
+        rest = tail;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }

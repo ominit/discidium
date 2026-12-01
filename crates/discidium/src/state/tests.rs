@@ -462,3 +462,32 @@ fn the_switcher_jumps_to_a_channel() {
     });
     h.frames_until(|rt| rt.find("msg-3203").is_some());
 }
+
+#[test]
+fn clicking_a_reaction_toggles_yours() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("reaction-3005-0").is_some());
+    let reactions = |rt: &Runtime<State>| -> Vec<(String, u32, bool)> {
+        rt.state
+            .client()
+            .and_then(|client| client.message(discidium_core::model::MessageId::new(3005)))
+            .map(|message| {
+                message
+                    .reactions
+                    .iter()
+                    .map(|reaction| (reaction.label.clone(), reaction.count, reaction.me))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        reactions(&h.rt),
+        [("🚀".to_owned(), 2, false), ("😂".to_owned(), 1, true)]
+    );
+    h.click("reaction-3005-0");
+    h.frames_until(|rt| reactions(rt).first() == Some(&("🚀".to_owned(), 3, true)));
+    h.click("reaction-3005-1");
+    h.frames_until(|rt| reactions(rt).len() == 1);
+}

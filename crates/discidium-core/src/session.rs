@@ -9,7 +9,7 @@ use discidium_http::{
 };
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
-use discidium_model::{ChannelId, Message, MessageId};
+use discidium_model::{ChannelId, Message, MessageId, ReactionEmoji};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
@@ -305,6 +305,38 @@ impl Session {
                     action: "delete the message".to_owned(),
                     error: error.to_string(),
                 }),
+            }
+        });
+    }
+
+    pub fn toggle_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &ReactionEmoji,
+        remove: bool,
+    ) {
+        let emoji = emoji.route();
+        let endpoint = if remove {
+            Endpoint::RemoveReaction {
+                channel,
+                message,
+                emoji,
+            }
+        } else {
+            Endpoint::AddReaction {
+                channel,
+                message,
+                emoji,
+            }
+        };
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            if let Err(error) = shared.request(endpoint).await {
+                shared.publish(&ClientEvent::RequestFailed {
+                    action: "react".to_owned(),
+                    error: error.to_string(),
+                });
             }
         });
     }
