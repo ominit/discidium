@@ -553,6 +553,12 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
     while let Some(event) = events.recv().await {
         match event {
             GatewayEvent::Dispatch { event, .. } => {
+                if matches!(&event, Event::Unknown { name, .. } if name == "READY") {
+                    shared.publish(&ClientEvent::Connection(ConnectionState::Failed {
+                        reason: "Discord sent a READY this version can't read. Record the session with --record and report it.".to_owned(),
+                    }));
+                    continue;
+                }
                 let ready = matches!(event, Event::Ready(_) | Event::Resumed);
                 if let Event::Ready(details) = &event
                     && let Some(current) = details

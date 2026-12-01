@@ -369,3 +369,25 @@ async fn uploads_files_as_multipart() {
         Some("notes.txt")
     );
 }
+
+#[tokio::test]
+async fn reports_a_ready_it_cannot_read() {
+    let recording = Recording {
+        entries: vec![discidium_replay::Entry::GatewayReceived {
+            payload: json!({"op": 0, "t": "READY", "d": {"user": "not a user"}}),
+        }],
+    };
+    let fake = FakeDiscord::start(&recording).await.unwrap();
+    let session = Session::start(config(&fake, AccountKind::User)).unwrap();
+    let mut events = session.subscribe();
+    let event = wait_for(&mut events, |event| {
+        matches!(
+            event,
+            ClientEvent::Connection(ConnectionState::Failed { .. })
+        )
+    })
+    .await;
+    assert!(
+        matches!(event, ClientEvent::Connection(ConnectionState::Failed { reason }) if reason.contains("READY"))
+    );
+}

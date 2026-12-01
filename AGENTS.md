@@ -22,6 +22,9 @@ Most of the repo is written by agents, so existing code is not proof of a delibe
 - The UI talks to the core only through its public interface: events, commands, and cache queries. It never reaches into gateway or HTTP internals.
 - Every REST request and gateway command the client chooses to send passes through the outbound middleware, so plugins can filter or rewrite it. Heartbeats and resumes are protocol upkeep and skip it.
 - Sessions are values, not globals. Several accounts, including bot accounts, can run at once.
+- Discord's wire types live in `discidium-model`. Parse lists leniently, so one entry Discord changed doesn't drop the whole event.
+- Plugins are their own crates and use only `discidium-core`'s public API, the same API the app uses.
+- Views read the snapshot that `crates/discidium/src/snapshot.rs` builds from the cache, never the cache itself.
 
 ## Discord
 
