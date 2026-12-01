@@ -928,6 +928,7 @@ dependencies = [
  "discidium-replay",
  "discidium-silent-typing",
  "jiff",
+ "reqwest",
  "rune",
  "rune-notify",
  "serde_json",

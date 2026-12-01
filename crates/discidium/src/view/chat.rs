@@ -141,10 +141,12 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                 let menu = client.and_then(|client| client.menu);
                 let confirming = client.and_then(|client| client.confirm_delete);
                 channel.messages.get(index - 1).map_or_else(el, |message| {
+                    let image = message.avatar.as_deref().and_then(|url| s.avatars.get(url));
                     let view = RowView {
                         show_platforms,
                         menu_open: menu == Some(message.id),
                         confirming: confirming == Some(message.id),
+                        image,
                     };
                     memo(
                         message.key.as_str(),
@@ -153,6 +155,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             show_platforms,
                             view.menu_open,
                             view.confirming,
+                            view.image.is_some(),
                         ),
                         || message_row(message, &view, palette()),
                     )
@@ -202,13 +205,14 @@ fn top_row(channel: &ChannelView, p: &Palette) -> El {
     )
 }
 
-struct RowView {
+struct RowView<'a> {
     show_platforms: bool,
     menu_open: bool,
     confirming: bool,
+    image: Option<&'a rune::image::Image>,
 }
 
-fn message_row(message: &MessageItem, view: &RowView, p: &Palette) -> El {
+fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let show_platforms = view.show_platforms;
     let content_color = match message.delivery {
         Delivery::Sent => p.text,
@@ -267,7 +271,7 @@ fn message_row(message: &MessageItem, view: &RowView, p: &Palette) -> El {
         body = body.child(actions(message, view.confirming, p));
     }
     let gutter = if message.header {
-        avatar(&message.initials, message.author_id.get(), 40.0)
+        avatar(&message.initials, message.author_id.get(), 40.0, view.image)
     } else {
         el().w(40.0)
     };

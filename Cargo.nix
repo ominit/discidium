@@ -3093,6 +3093,10 @@ rec {
             packageId = "jiff";
           }
           {
+            name = "reqwest";
+            packageId = "reqwest";
+          }
+          {
             name = "rune";
             packageId = "rune";
           }

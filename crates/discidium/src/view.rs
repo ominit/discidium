@@ -31,7 +31,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             .h_full()
             .fill(p.chat)
             .child(rail::view(&client.snapshot, p))
-            .child(sidebar::view(client, s.platform_indicators, p))
+            .child(sidebar::view(client, s.platform_indicators, &s.avatars, p))
             .child(if client.settings_open {
                 settings::view(s, p)
             } else {
@@ -64,7 +64,13 @@ fn badge(count: u32, p: &crate::palette::Palette) -> El {
         .child(text(label).font(crate::palette::BADGE).color(Color::WHITE))
 }
 
-fn avatar(initials: &str, seed: u64, size: f32) -> El {
+fn avatar(initials: &str, seed: u64, size: f32, image: Option<&rune::image::Image>) -> El {
+    if let Some(image) = image {
+        return el()
+            .size(size, size)
+            .radius(size / 2.0)
+            .pixels(image.pixels());
+    }
     el().size(size, size)
         .radius(size / 2.0)
         .fill(avatar_color(seed))

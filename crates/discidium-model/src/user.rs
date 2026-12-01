@@ -23,9 +23,8 @@ impl User {
 
     pub fn avatar_url(&self, size: u16) -> Option<String> {
         let hash = self.avatar.as_deref()?;
-        let ext = if hash.starts_with("a_") { "gif" } else { "png" };
         Some(format!(
-            "https://cdn.discordapp.com/avatars/{}/{hash}.{ext}?size={size}",
+            "https://cdn.discordapp.com/avatars/{}/{hash}.png?size={size}",
             self.id
         ))
     }

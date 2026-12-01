@@ -35,6 +35,12 @@
     mkBuildRustCrate = cratePkgs: let
       buildRustCrate = cratePkgs.buildRustCrate.override {
         stdenv = withMold cratePkgs.stdenv;
+        defaultCrateOverrides =
+          cratePkgs.defaultCrateOverrides
+          // {
+            discidium = _: {buildInputs = lib.optionals cratePkgs.stdenv.hostPlatform.isLinux [cratePkgs.libxkbcommon];};
+            xkbcommon = _: {buildInputs = [cratePkgs.libxkbcommon];};
+          };
         cargo = rustToolchain;
         rustc = rustToolchain;
       };
@@ -77,12 +83,6 @@
     mkCargoNix = release:
       pkgs.callPackage ../Cargo.nix {
         inherit release buildRustCrateForPkgs;
-        defaultCrateOverrides =
-          pkgs.defaultCrateOverrides
-          // {
-            discidium = _: {buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.libxkbcommon];};
-            xkbcommon = _: {buildInputs = [pkgs.libxkbcommon];};
-          };
       };
 
     unifiedCrates = import ./unified-crates.nix {

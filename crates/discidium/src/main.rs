@@ -1,4 +1,5 @@
 mod activity;
+mod avatars;
 #[cfg(test)]
 mod demo;
 mod format;
@@ -75,6 +76,7 @@ fn start() -> Result<(), String> {
         keychain: replay.is_none(),
         notifications: true,
         activity: Activity::system(),
+        avatars: true,
         replay,
         recorder,
     };

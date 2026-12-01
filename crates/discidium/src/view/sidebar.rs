@@ -2,11 +2,17 @@ use discidium_core::ConnectionState;
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::{avatar, badge};
+use crate::avatars::Avatars;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
 use crate::snapshot::{ChannelItem, ChannelLook, Platform};
 use crate::state::{ClientScreen, State};
 
-pub fn view(client: &ClientScreen, platform_indicators: bool, p: &Palette) -> El {
+pub fn view(
+    client: &ClientScreen,
+    platform_indicators: bool,
+    avatars: &Avatars,
+    p: &Palette,
+) -> El {
     let snapshot = &client.snapshot;
     let header = row()
         .key("sidebar-header")
@@ -34,7 +40,7 @@ pub fn view(client: &ClientScreen, platform_indicators: bool, p: &Palette) -> El
             snapshot
                 .channels
                 .iter()
-                .map(|item| channel_row(item, platform_indicators, p)),
+                .map(|item| channel_row(item, platform_indicators, avatars, p)),
         );
     col()
         .key("sidebar")
@@ -44,10 +50,15 @@ pub fn view(client: &ClientScreen, platform_indicators: bool, p: &Palette) -> El
         .fill(p.sidebar)
         .child(header)
         .child(channels)
-        .child(user_panel(client, p))
+        .child(user_panel(client, avatars, p))
 }
 
-fn channel_row(item: &ChannelItem, platform_indicators: bool, p: &Palette) -> El {
+fn channel_row(
+    item: &ChannelItem,
+    platform_indicators: bool,
+    avatars: &Avatars,
+    p: &Palette,
+) -> El {
     let id = item.id;
     if item.look == ChannelLook::Category {
         return row()
@@ -71,10 +82,12 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, p: &Palette) -> El
     let font = if item.unread { CHANNEL_UNREAD } else { CHANNEL };
     let leading = match item.look {
         ChannelLook::Person | ChannelLook::Group => {
+            let image = item.avatar.as_deref().and_then(|url| avatars.get(url));
             let mut picture = el().size(32.0, 32.0).child(avatar(
                 &crate::format::initials(&item.label),
                 id.get(),
                 32.0,
+                image,
             ));
             if let Some(status) = item.status {
                 picture = picture.child(
@@ -137,7 +150,7 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, p: &Palette) -> El
     entry
 }
 
-fn user_panel(client: &ClientScreen, p: &Palette) -> El {
+fn user_panel(client: &ClientScreen, avatars: &Avatars, p: &Palette) -> El {
     let (name, initials, status, seed) = client.snapshot.me.as_ref().map_or_else(
         || ("Connecting".to_owned(), "?".to_owned(), None, 0),
         |me| (me.name.clone(), me.initials.clone(), me.status, me.id.get()),
@@ -148,7 +161,15 @@ fn user_panel(client: &ClientScreen, p: &Palette) -> El {
         ConnectionState::Reconnecting { .. } => "Reconnecting...".to_owned(),
         ConnectionState::Failed { reason } => reason.clone(),
     };
-    let mut picture = el().size(32.0, 32.0).child(avatar(&initials, seed, 32.0));
+    let image = client
+        .snapshot
+        .me
+        .as_ref()
+        .and_then(|me| me.avatar.as_deref())
+        .and_then(|url| avatars.get(url));
+    let mut picture = el()
+        .size(32.0, 32.0)
+        .child(avatar(&initials, seed, 32.0, image));
     if let Some(status) = status {
         picture = picture.child(
             el().size(12.0, 12.0)

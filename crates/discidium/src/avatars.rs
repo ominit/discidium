@@ -1,0 +1,101 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use rune::image::{Image, ImageCache};
+use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
+use tracing::debug;
+
+use crate::state::{Inbox, Wake};
+
+const PARALLEL_FETCHES: usize = 6;
+const SIZE_PT: f32 = 48.0;
+const SCALE: f32 = 2.0;
+
+pub struct Avatars {
+    fetch: Option<Fetch>,
+    cache: ImageCache,
+    images: HashMap<String, Image>,
+    requested: HashSet<String>,
+}
+
+struct Fetch {
+    http: reqwest::Client,
+    runtime: Handle,
+    inbox: Sender<Inbox>,
+    wake: Wake,
+    limit: Arc<Semaphore>,
+}
+
+impl Avatars {
+    pub fn new(runtime: Handle, inbox: Sender<Inbox>, wake: Wake, enabled: bool) -> Self {
+        let redraw = Arc::clone(&wake);
+        let fetch = enabled
+            .then(|| reqwest::Client::builder().build().ok())
+            .flatten()
+            .map(|http| Fetch {
+                http,
+                runtime,
+                inbox,
+                wake,
+                limit: Arc::new(Semaphore::new(PARALLEL_FETCHES)),
+            });
+        Self {
+            fetch,
+            cache: ImageCache::new(Arc::new(move || redraw())),
+            images: HashMap::new(),
+            requested: HashSet::new(),
+        }
+    }
+
+    pub fn get(&self, url: &str) -> Option<&Image> {
+        self.images.get(url)
+    }
+
+    pub fn request(&mut self, url: &str) {
+        let Some(fetch) = &self.fetch else {
+            return;
+        };
+        if !self.requested.insert(url.to_owned()) {
+            return;
+        }
+        let url = url.to_owned();
+        let http = fetch.http.clone();
+        let inbox = fetch.inbox.clone();
+        let wake = Arc::clone(&fetch.wake);
+        let limit = Arc::clone(&fetch.limit);
+        fetch.runtime.spawn(async move {
+            let Ok(_permit) = limit.acquire().await else {
+                return;
+            };
+            let bytes = match http.get(&url).send().await {
+                Ok(response) if response.status().is_success() => response.bytes().await,
+                Ok(response) => {
+                    debug!(status = %response.status(), %url, "avatar not found");
+                    return;
+                }
+                Err(error) => Err(error),
+            };
+            match bytes {
+                Ok(bytes) => {
+                    if inbox
+                        .send(Inbox::Avatar {
+                            url,
+                            bytes: bytes.to_vec(),
+                        })
+                        .is_ok()
+                    {
+                        wake();
+                    }
+                }
+                Err(error) => debug!(%error, "avatar download failed"),
+            }
+        });
+    }
+
+    pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
+        let image = self.cache.load_scaled(bytes, SIZE_PT, SCALE);
+        self.images.insert(url, image);
+    }
+}

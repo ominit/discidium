@@ -10,6 +10,7 @@ use jiff::ZonedDateTime;
 use crate::format::{initials, parse_timestamp_ms, render_content, time_label};
 
 const GROUP_GAP_MS: u64 = 7 * 60 * 1000;
+const AVATAR_SIZE: u16 = 96;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -20,6 +21,7 @@ pub enum Place {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
     pub id: UserId,
+    pub avatar: Option<String>,
     pub name: String,
     pub initials: String,
     pub status: Option<Status>,
@@ -95,6 +97,7 @@ pub enum ChannelLook {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelItem {
     pub id: ChannelId,
+    pub avatar: Option<String>,
     pub label: String,
     pub look: ChannelLook,
     pub depth: u8,
@@ -116,6 +119,7 @@ pub enum Delivery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageItem {
     pub id: MessageId,
+    pub avatar: Option<String>,
     pub raw: String,
     pub own: bool,
     pub key: String,
@@ -165,6 +169,7 @@ pub fn build(
 ) -> Snapshot {
     let me = cache.me().map(|me| Person {
         id: me.id,
+        avatar: me.avatar_url(AVATAR_SIZE),
         name: me.display_name().to_owned(),
         initials: initials(me.display_name()),
         status: cache.presence(me.id).map(|presence| presence.status),
@@ -242,6 +247,10 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
     };
     ChannelItem {
         id: channel.id,
+        avatar: match recipients.as_slice() {
+            [only] => only.avatar_url(AVATAR_SIZE),
+            _ => None,
+        },
         label: cache.channel_label(channel),
         look: if channel.kind == ChannelKind::GroupDm {
             ChannelLook::Group
@@ -281,6 +290,7 @@ fn guild_item(
     };
     ChannelItem {
         id: channel.id,
+        avatar: None,
         label: channel.name.clone().unwrap_or_default(),
         look,
         depth,
@@ -365,6 +375,14 @@ fn channel_view(
             .hash(&mut hasher);
         messages.push(MessageItem {
             id: message.id,
+            avatar: header
+                .then(|| {
+                    cache
+                        .user(message.author.id)
+                        .unwrap_or(&message.author)
+                        .avatar_url(AVATAR_SIZE)
+                })
+                .flatten(),
             raw: message.content.clone(),
             own: me == Some(message.author.id),
             key: format!("msg-{}", message.id),

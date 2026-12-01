@@ -16,6 +16,7 @@ use tokio::runtime::Handle;
 use tracing::warn;
 
 use crate::activity::Activity;
+use crate::avatars::Avatars;
 use crate::snapshot::{self, Place, Snapshot};
 use crate::{keychain, notify};
 
@@ -32,6 +33,10 @@ pub enum Inbox {
     },
     StoredAccount(Option<Account>),
     OpenChannel(ChannelId),
+    Avatar {
+        url: String,
+        bytes: Vec<u8>,
+    },
 }
 
 pub struct LoginForm {
@@ -91,6 +96,7 @@ pub struct Backend {
     pub keychain: bool,
     pub notifications: bool,
     pub activity: Activity,
+    pub avatars: bool,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
 }
@@ -103,6 +109,7 @@ pub struct State {
     pub silent_typing: Arc<SilentTyping>,
     pub dnd_idle: Arc<DndIdle>,
     pub platform_indicators: bool,
+    pub avatars: Avatars,
     started: Instant,
     scratch: TextEdit,
 }
@@ -110,6 +117,12 @@ pub struct State {
 impl State {
     pub fn new(backend: Backend) -> Self {
         let (inbox_tx, inbox) = channel();
+        let avatars = Avatars::new(
+            backend.runtime.clone(),
+            inbox_tx.clone(),
+            Arc::clone(&backend.wake),
+            backend.avatars,
+        );
         let mut state = Self {
             backend,
             inbox_tx,
@@ -118,6 +131,7 @@ impl State {
             silent_typing: Arc::new(SilentTyping::new(false)),
             dnd_idle: Arc::new(DndIdle::new(DndIdleSettings::default())),
             platform_indicators: true,
+            avatars,
             started: Instant::now(),
             scratch: TextEdit::new(""),
         };
@@ -223,7 +237,38 @@ impl State {
         {
             tx.wake_after(Duration::from_secs(1));
         }
+        if changed {
+            self.request_avatars();
+        }
         changed
+    }
+
+    fn request_avatars(&mut self) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let snapshot = &client.snapshot;
+        let urls: Vec<String> = snapshot
+            .me
+            .iter()
+            .filter_map(|me| me.avatar.clone())
+            .chain(
+                snapshot
+                    .channels
+                    .iter()
+                    .filter_map(|item| item.avatar.clone()),
+            )
+            .chain(
+                snapshot
+                    .channel
+                    .iter()
+                    .flat_map(|channel| &channel.messages)
+                    .filter_map(|message| message.avatar.clone()),
+            )
+            .collect();
+        for url in urls {
+            self.avatars.request(&url);
+        }
     }
 
     fn receive(&mut self, message: Inbox) {
@@ -236,6 +281,7 @@ impl State {
             }
             Inbox::Client { session, event } => self.client_event(session, event),
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
+            Inbox::Avatar { url, bytes } => self.avatars.loaded(url, bytes),
         }
     }
 
