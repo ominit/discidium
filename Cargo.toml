@@ -116,6 +116,7 @@ axum = { default-features = false, features = [
 reqwest = "0.13.5"
 
 base64 = "0.23.1"
+directories = "6.0.0"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }

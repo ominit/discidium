@@ -10,6 +10,7 @@ version.workspace = true
 workspace = true
 
 [dependencies]
+directories = { workspace = true }
 discidium-core = { workspace = true }
 discidium-dnd-idle = { workspace = true }
 discidium-game-activity = { workspace = true }
@@ -19,6 +20,7 @@ jiff = { workspace = true }
 reqwest = { workspace = true }
 rune = { workspace = true }
 rune-notify = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -27,3 +29,6 @@ tracing-subscriber = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

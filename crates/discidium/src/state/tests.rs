@@ -30,6 +30,7 @@ impl Harness {
                     notifications: false,
                     activity: crate::activity::Activity::default(),
                     fetch_images: false,
+                    settings: crate::settings::Store::default(),
                     replay: Some(replay),
                     recorder: None,
                 })
@@ -190,6 +191,7 @@ fn login_needs_a_token() {
                 notifications: false,
                 activity: crate::activity::Activity::default(),
                 fetch_images: false,
+                settings: crate::settings::Store::default(),
                 replay: None,
                 recorder: None,
             })
@@ -341,4 +343,38 @@ fn shares_the_running_game_until_turned_off() {
     assert_eq!(h.rt.state.games.playing(), Some("Test Game"));
     h.click("game-activity");
     h.frames_until(|rt| playing(rt, false));
+}
+
+#[test]
+fn plugin_settings_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let tokio = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let start = || {
+        State::new(Backend {
+            runtime: tokio.handle().clone(),
+            wake: Arc::new(|| {}),
+            keychain: false,
+            notifications: false,
+            activity: crate::activity::Activity::default(),
+            fetch_images: false,
+            settings: crate::settings::Store::at(path.clone()),
+            replay: None,
+            recorder: None,
+        })
+    };
+    let mut first = start();
+    first.toggle_silent_typing();
+    first.toggle_dnd_idle();
+    first.cycle_idle_timeout();
+    first.toggle_game_activity();
+    let second = start();
+    assert!(second.silent_typing.is_enabled());
+    let dnd = second.dnd_idle.settings();
+    assert!(dnd.enabled);
+    assert_eq!(dnd.idle_after, Duration::from_mins(15));
+    assert!(!second.games.sharing);
 }

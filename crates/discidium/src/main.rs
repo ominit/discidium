@@ -9,6 +9,7 @@ mod markdown;
 mod notify;
 mod options;
 mod palette;
+mod settings;
 mod snapshot;
 mod state;
 mod view;
@@ -79,6 +80,7 @@ fn start() -> Result<(), String> {
         notifications: true,
         activity: Activity::system(),
         fetch_images: true,
+        settings: crate::settings::Store::system(),
         replay,
         recorder,
     };

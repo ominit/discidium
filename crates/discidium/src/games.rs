@@ -24,8 +24,14 @@ pub struct Games {
 
 impl Default for Games {
     fn default() -> Self {
+        Self::new(true)
+    }
+}
+
+impl Games {
+    pub const fn new(sharing: bool) -> Self {
         Self {
-            sharing: true,
+            sharing,
             detectable: Vec::new(),
             playing: None,
             requested: false,

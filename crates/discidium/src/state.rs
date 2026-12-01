@@ -18,6 +18,7 @@ use tracing::warn;
 use crate::activity::Activity;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
+use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Place, Snapshot};
 use crate::{keychain, notify};
 
@@ -100,6 +101,7 @@ pub struct Backend {
     pub notifications: bool,
     pub activity: Activity,
     pub fetch_images: bool,
+    pub settings: Store,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
 }
@@ -127,16 +129,21 @@ impl State {
             Arc::clone(&backend.wake),
             backend.fetch_images,
         );
+        let saved = backend.settings.load();
         let mut state = Self {
             backend,
             inbox_tx,
             inbox,
             screen: Screen::Starting,
-            silent_typing: Arc::new(SilentTyping::new(false)),
-            dnd_idle: Arc::new(DndIdle::new(DndIdleSettings::default())),
-            platform_indicators: true,
+            silent_typing: Arc::new(SilentTyping::new(saved.silent_typing)),
+            dnd_idle: Arc::new(DndIdle::new(DndIdleSettings {
+                enabled: saved.dnd_idle,
+                idle_after: saved.idle_after(),
+                push_while_idle: saved.push_while_idle,
+            })),
+            platform_indicators: saved.platform_indicators,
             images,
-            games: Games::default(),
+            games: Games::new(saved.share_games),
             started: Instant::now(),
             scratch: TextEdit::new(""),
         };
@@ -610,6 +617,7 @@ impl State {
     pub fn toggle_silent_typing(&mut self) {
         self.silent_typing
             .set_enabled(!self.silent_typing.is_enabled());
+        self.save_settings();
     }
 
     pub fn toggle_settings(&mut self) {
@@ -618,12 +626,14 @@ impl State {
         }
     }
 
-    pub const fn toggle_platform_indicators(&mut self) {
+    pub fn toggle_platform_indicators(&mut self) {
         self.platform_indicators = !self.platform_indicators;
+        self.save_settings();
     }
 
     pub fn toggle_game_activity(&mut self) {
         self.games.sharing = !self.games.sharing;
+        self.save_settings();
         self.push_activities();
     }
 
@@ -641,11 +651,13 @@ impl State {
     pub fn toggle_dnd_idle(&mut self) {
         self.dnd_idle
             .update_settings(|settings| settings.enabled = !settings.enabled);
+        self.save_settings();
     }
 
     pub fn toggle_idle_pushes(&mut self) {
         self.dnd_idle
             .update_settings(|settings| settings.push_while_idle = !settings.push_while_idle);
+        self.save_settings();
     }
 
     pub fn cycle_idle_timeout(&mut self) {
@@ -657,6 +669,19 @@ impl State {
                 .find(|choice| *choice > minutes)
                 .unwrap_or(IDLE_CHOICES[0]);
             settings.idle_after = Duration::from_mins(next);
+        });
+        self.save_settings();
+    }
+
+    fn save_settings(&self) {
+        let dnd = self.dnd_idle.settings();
+        self.backend.settings.save(&Settings {
+            silent_typing: self.silent_typing.is_enabled(),
+            platform_indicators: self.platform_indicators,
+            share_games: self.games.sharing,
+            dnd_idle: dnd.enabled,
+            idle_minutes: dnd.idle_after.as_secs() / 60,
+            push_while_idle: dnd.push_while_idle,
         });
     }
 
