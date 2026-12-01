@@ -3,8 +3,8 @@ use std::borrow::Cow;
 use discidium_core::ConnectionState;
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, El, GrowthSpec, PointerPress, ScrollSpec, Span, Tx, col, el, memo, rich, row,
-    text, text_input,
+    Color, Cursor, El, GrowthSpec, Link, PointerPress, ScrollSpec, Span, Tx, col, el, memo, rich,
+    row, text, text_input,
 };
 
 use super::{avatar, palette};
@@ -464,10 +464,27 @@ fn styled(rendered: &Rendered, font: TextStyle, color: Color, p: &Palette) -> El
             }
         })
         .collect();
-    rich(rendered.text.clone(), spans)
+    let mut element = rich(rendered.text.clone(), spans)
         .font(font)
         .color(color)
-        .wrap()
+        .wrap();
+    let mut linked = false;
+    for &(start, end, style) in &rendered.styles {
+        if style == Style::Link
+            && let Some(url) = rendered.text.get(start..end)
+        {
+            element = element.link(Link::new(start..end, url));
+            linked = true;
+        }
+    }
+    if linked {
+        element = element.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
+            if let Err(error) = tx.open_url(url) {
+                tracing::warn!(%error, "could not open the link");
+            }
+        });
+    }
+    element
 }
 
 fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
