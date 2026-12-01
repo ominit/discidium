@@ -185,6 +185,7 @@ pub struct ChannelView {
     pub history_loaded: bool,
     pub reached_start: bool,
     pub typing: Option<String>,
+    pub can_send: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -472,6 +473,9 @@ fn channel_view(
         title,
         topic: channel.topic.clone().filter(|topic| !topic.is_empty()),
         placeholder,
+        can_send: cache
+            .permissions(channel)
+            .contains(discidium_core::model::Permissions::SEND_MESSAGES),
         messages,
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),

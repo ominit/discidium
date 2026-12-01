@@ -177,3 +177,52 @@ fn marks_the_first_message_of_each_day() {
         .collect();
     assert_eq!(days, [true, false, false, false, false]);
 }
+
+#[test]
+fn read_only_channels_block_the_composer() {
+    let mut cache = demo::cache(&Recording::demo());
+    let raw = serde_json::value::RawValue::from_string(
+        serde_json::json!({
+            "id": "2103", "type": 5, "name": "announcements", "guild_id": "2000", "parent_id": "2100",
+            "permission_overwrites": [{"id": "2000", "type": 0, "allow": "0", "deny": (1u64 << 11).to_string()}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    cache.apply(&discidium_core::model::gateway::Event::parse("CHANNEL_UPDATE", &raw).unwrap());
+    cache.apply(
+        &discidium_core::model::gateway::Event::parse(
+            "GUILD_ROLE_CREATE",
+            &serde_json::value::RawValue::from_string(
+                r#"{"guild_id":"2000","role":{"id":"2000","permissions":"3072"}}"#.to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    cache.apply(
+        &discidium_core::model::gateway::Event::parse(
+            "GUILD_MEMBER_UPDATE",
+            &serde_json::value::RawValue::from_string(
+                r#"{"guild_id":"2000","user":{"id":"1000","username":"you"},"roles":[]}"#
+                    .to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    let view = |id: u64| {
+        build(
+            &cache,
+            Place::Guild(GuildId::new(2000)),
+            Some(ChannelId::new(id)),
+            Instant::now(),
+            &ZonedDateTime::now(),
+        )
+        .channel
+        .unwrap()
+        .can_send
+    };
+    assert!(!view(2103));
+    assert!(view(2101));
+}

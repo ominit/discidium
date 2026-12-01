@@ -460,6 +460,21 @@ fn typing(channel: &ChannelView, p: &Palette) -> El {
 
 fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let mut area = col().w_full().px(16.0).pb(16.0);
+    if !channel.can_send {
+        return area.child(
+            row()
+                .key("read-only")
+                .w_full()
+                .padding(12.0)
+                .radius(8.0)
+                .fill(p.sidebar)
+                .child(
+                    text("You don't have permission to send messages in this channel.")
+                        .font(BODY)
+                        .color(p.muted),
+                ),
+        );
+    }
     let draft = match &client.draft {
         Draft::Message => None,
         Draft::Reply { author, .. } => Some(format!("Replying to {author}")),
@@ -504,7 +519,9 @@ fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             .radius(8.0)
             .fill(p.input)
             .on_edit(|s: &mut State| s.composer_field())
-            .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| s.shortcut(event))
+            .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
+                (event.key == rune::Key::Up && s.edit_last()) || s.shortcut(event)
+            })
             .on_submit(|s: &mut State, _tx| s.send()),
     )
 }

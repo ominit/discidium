@@ -650,6 +650,26 @@ impl State {
             .toggle_reaction(channel, message, &reaction.emoji, reaction.me);
     }
 
+    pub fn edit_last(&mut self) -> bool {
+        let Some(client) = self.client() else {
+            return false;
+        };
+        if !client.composer.text.is_empty() || client.draft != Draft::Message {
+            return false;
+        }
+        let Some(last) = client
+            .snapshot
+            .channel
+            .as_ref()
+            .and_then(|channel| channel.messages.iter().rev().find(|message| message.own))
+            .map(|message| message.id)
+        else {
+            return false;
+        };
+        self.start_edit(last);
+        true
+    }
+
     pub fn toggle_status_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.status_menu = !client.status_menu;

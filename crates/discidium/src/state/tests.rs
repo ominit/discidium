@@ -491,3 +491,25 @@ fn clicking_a_reaction_toggles_yours() {
     h.click("reaction-3005-1");
     h.frames_until(|rt| reactions(rt).len() == 1);
 }
+
+#[test]
+fn up_in_an_empty_composer_edits_your_last_message() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3002").is_some());
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Up,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    let client = h.rt.state.client().unwrap();
+    assert_eq!(
+        client.draft,
+        Draft::Edit {
+            id: discidium_core::model::MessageId::new(3002)
+        }
+    );
+    assert_eq!(client.composer.text, "Did the parser rewrite land?");
+}
