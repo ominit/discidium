@@ -81,6 +81,7 @@ pub struct ClientScreen {
     pub menu: Option<MessageId>,
     pub status_menu: bool,
     pub switcher: Option<Switcher>,
+    pub revealed: std::collections::BTreeSet<MessageId>,
     pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
     seen_version: Option<u64>,
@@ -467,6 +468,7 @@ impl State {
             menu: None,
             status_menu: false,
             switcher: None,
+            revealed: std::collections::BTreeSet::new(),
             confirm_delete: None,
             notice: None,
             seen_version: None,
@@ -668,6 +670,12 @@ impl State {
         };
         self.start_edit(last);
         true
+    }
+
+    pub fn reveal_spoilers(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.revealed.insert(message);
+        }
     }
 
     pub fn toggle_status_menu(&mut self) {

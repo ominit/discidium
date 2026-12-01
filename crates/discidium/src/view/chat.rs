@@ -13,6 +13,7 @@ use crate::palette::{BODY, LABEL, NAME, Palette, SMALL, TITLE};
 use crate::snapshot::{ChannelView, Delivery, EmbedItem, MessageItem};
 use crate::state::{ClientScreen, Draft, State};
 use crate::switcher::Switcher;
+use discidium_core::model::MessageId;
 
 const TOP_ROW: &str = "history-top";
 
@@ -153,6 +154,8 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                         menu_open: menu == Some(message.id),
                         confirming: confirming == Some(message.id),
                         image,
+                        revealed: client
+                            .is_some_and(|client| client.revealed.contains(&message.id)),
                         previews: message
                             .attachments
                             .iter()
@@ -172,6 +175,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             view.menu_open,
                             view.confirming,
                             view.image.is_some(),
+                            view.revealed,
                             view.previews.iter().filter(|image| image.is_some()).count(),
                         ),
                         || message_row(message, &view, palette()),
@@ -228,6 +232,7 @@ struct RowView<'a> {
     confirming: bool,
     image: Option<&'a rune::image::Image>,
     previews: Vec<Option<&'a rune::image::Image>>,
+    revealed: bool,
 }
 
 fn preview_size(points: u32) -> f32 {
@@ -269,7 +274,8 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 .styles
                 .push((start, formatted.text.len(), Style::Strike));
         }
-        body = body.child(styled(&formatted, BODY, content_color, p).selectable(true));
+        let hide = (!view.revealed).then_some(message.id);
+        body = body.child(styled(&formatted, BODY, content_color, hide, p).selectable(true));
     }
     for embed in &message.embeds {
         body = body.child(embed_card(embed, p));
@@ -526,7 +532,13 @@ fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     )
 }
 
-fn styled(rendered: &Rendered, font: TextStyle, color: Color, p: &Palette) -> El {
+fn styled(
+    rendered: &Rendered,
+    font: TextStyle,
+    color: Color,
+    hide_spoilers: Option<MessageId>,
+    p: &Palette,
+) -> El {
     let spans = rendered
         .styles
         .iter()
@@ -555,6 +567,7 @@ fn styled(rendered: &Rendered, font: TextStyle, color: Color, p: &Palette) -> El
                 Style::Spoiler => Span {
                     bg: Some(p.rail),
                     bg_pad: 1.0,
+                    color: hide_spoilers.map(|_| p.rail),
                     ..span
                 },
                 Style::Link => Span {
@@ -577,10 +590,18 @@ fn styled(rendered: &Rendered, font: TextStyle, color: Color, p: &Palette) -> El
             element = element.link(Link::new(start..end, url));
             linked = true;
         }
+        if style == Style::Spoiler
+            && let Some(message) = hide_spoilers
+        {
+            element = element.link(Link::new(start..end, format!("spoiler:{message}")));
+            linked = true;
+        }
     }
     if linked {
-        element = element.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
-            if let Err(error) = tx.open_url(url) {
+        element = element.on_link(|s: &mut State, url: &str, tx: &mut Tx| {
+            if let Some(message) = url.strip_prefix("spoiler:").and_then(|id| id.parse().ok()) {
+                s.reveal_spoilers(message);
+            } else if let Err(error) = tx.open_url(url) {
                 tracing::warn!(%error, "could not open the link");
             }
         });
@@ -610,7 +631,7 @@ fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
         }
     }
     if let Some(description) = &embed.description {
-        card = card.child(styled(description, SMALL, p.text, p));
+        card = card.child(styled(description, SMALL, p.text, None, p));
     }
     for (name, value) in &embed.fields {
         card = card.child(
@@ -618,7 +639,7 @@ fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
                 .pt(4.0)
                 .gap(2.0)
                 .child(text(name.as_str()).font(LABEL).color(p.text).wrap())
-                .child(styled(value, SMALL, p.text, p)),
+                .child(styled(value, SMALL, p.text, None, p)),
         );
     }
     if let Some(footer) = &embed.footer {
