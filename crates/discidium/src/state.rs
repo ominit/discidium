@@ -291,6 +291,12 @@ impl State {
             .filter_map(|me| me.avatar.clone())
             .chain(
                 snapshot
+                    .guilds
+                    .iter()
+                    .filter_map(|guild| guild.icon.clone()),
+            )
+            .chain(
+                snapshot
                     .channels
                     .iter()
                     .filter_map(|item| item.avatar.clone()),

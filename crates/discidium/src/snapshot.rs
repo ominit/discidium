@@ -31,6 +31,7 @@ pub struct Person {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuildItem {
     pub id: GuildId,
+    pub icon: Option<String>,
     pub name: String,
     pub initials: String,
     pub selected: bool,
@@ -212,6 +213,7 @@ pub fn build(
             let (unread, mentions) = cache.guild_activity(guild.id);
             GuildItem {
                 id: guild.id,
+                icon: guild.icon_url(AVATAR_SIZE),
                 initials: initials(&name),
                 name,
                 selected: place == Place::Guild(guild.id),
