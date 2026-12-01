@@ -1,5 +1,6 @@
 mod chat;
 mod login;
+mod members;
 mod message;
 mod rail;
 mod settings;
@@ -38,7 +39,13 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                 settings::view(s, p)
             } else {
                 chat::view(client, p)
-            }),
+            })
+            .children(
+                (!client.settings_open
+                    && client.channel.is_some()
+                    && !client.snapshot.members.is_empty())
+                .then(|| members::view(&client.snapshot.members, &s.images, p)),
+            ),
     }
 }
 

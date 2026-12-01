@@ -2,9 +2,9 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, Message, MessageAck,
-    MessageId, MessageUpdate, Presence, ReactionEmoji, ReadState, Role, RoleId, Status, User,
-    UserId,
+    Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, MemberListUpdate, Message,
+    MessageAck, MessageId, MessageUpdate, Presence, ReactionEmoji, ReadState, Role, RoleId, Status,
+    User, UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -112,6 +112,7 @@ pub enum Event {
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
     MessageAck(MessageAck),
+    MemberListUpdate(Box<MemberListUpdate>),
     ReactionAdd(ReactionChange),
     ReactionRemove(ReactionChange),
     ReactionRemoveAll(ReactionChange),
@@ -150,6 +151,7 @@ impl Event {
             "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => {
                 Self::ReactionRemoveAll(serde_json::from_str(json)?)
             }
+            "GUILD_MEMBER_LIST_UPDATE" => Self::MemberListUpdate(serde_json::from_str(json)?),
             "MESSAGE_ACK" => Self::MessageAck(serde_json::from_str(json)?),
             "TYPING_START" => Self::TypingStart(serde_json::from_str(json)?),
             "PRESENCE_UPDATE" => Self::PresenceUpdate(serde_json::from_str(json)?),
@@ -182,6 +184,7 @@ impl Event {
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
             Self::MessageDelete(_) => "MESSAGE_DELETE",
             Self::MessageAck(_) => "MESSAGE_ACK",
+            Self::MemberListUpdate(_) => "GUILD_MEMBER_LIST_UPDATE",
             Self::ReactionAdd(_) => "MESSAGE_REACTION_ADD",
             Self::ReactionRemove(_) => "MESSAGE_REACTION_REMOVE",
             Self::ReactionRemoveAll(_) => "MESSAGE_REACTION_REMOVE_ALL",

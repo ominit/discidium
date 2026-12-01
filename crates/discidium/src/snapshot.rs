@@ -188,8 +188,24 @@ pub struct ChannelView {
     pub can_send: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemberRow {
+    Group {
+        key: String,
+        label: String,
+    },
+    Member {
+        id: UserId,
+        name: String,
+        initials: String,
+        status: Status,
+        avatar: Option<String>,
+    },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
+    pub members: Vec<MemberRow>,
     pub me: Option<Person>,
     pub home_selected: bool,
     pub home_mentions: u32,
@@ -256,6 +272,10 @@ pub fn build(
     let channel = selected
         .and_then(|id| cache.channel(id))
         .map(|channel| channel_view(cache, channel, now, today));
+    let members = match place {
+        Place::Guild(guild) => member_rows(cache, guild),
+        Place::Home => Vec::new(),
+    };
     let home_mentions = cache
         .private_channels()
         .into_iter()
@@ -265,6 +285,7 @@ pub fn build(
         me,
         home_selected: place == Place::Home,
         home_mentions,
+        members,
         guilds,
         sidebar_title,
         channels,
@@ -570,6 +591,49 @@ fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
         && item.author.is_none()
         && item.fields.is_empty();
     (!empty).then_some(item)
+}
+
+fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
+    let roles = cache
+        .guild(guild)
+        .map(|info| info.roles.as_slice())
+        .unwrap_or_default();
+    cache
+        .member_list(guild)
+        .into_iter()
+        .map(|item| match item {
+            discidium_core::model::ListItem::Group(group) => {
+                let name = match group.id.as_str() {
+                    "online" => "Online".to_owned(),
+                    "offline" => "Offline".to_owned(),
+                    "members" => "Members".to_owned(),
+                    other => roles
+                        .iter()
+                        .find(|role| role.id.to_string() == other)
+                        .map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
+                };
+                MemberRow::Group {
+                    key: format!("group-{}", group.id),
+                    label: format!("{} — {}", name.to_uppercase(), group.count),
+                }
+            }
+            discidium_core::model::ListItem::Member(member) => {
+                let name = member
+                    .nick
+                    .clone()
+                    .unwrap_or_else(|| member.user.display_name().to_owned());
+                MemberRow::Member {
+                    id: member.user.id,
+                    initials: initials(&name),
+                    name,
+                    status: cache
+                        .presence(member.user.id)
+                        .map_or(Status::Offline, |presence| presence.status),
+                    avatar: member.user.avatar_url(AVATAR_SIZE),
+                }
+            }
+        })
+        .collect()
 }
 
 fn author_name(cache: &Cache, author: &User) -> String {

@@ -126,6 +126,7 @@ pub struct Cache {
     messages: BTreeMap<ChannelId, Messages>,
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
     read: BTreeMap<ChannelId, ReadMark>,
+    member_lists: BTreeMap<GuildId, members::MemberList>,
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     version: u64,
@@ -281,6 +282,7 @@ impl Cache {
                     }
                 }
             }
+            Event::MemberListUpdate(update) => self.apply_member_list(update),
             Event::MessageAck(ack) => {
                 self.read.insert(
                     ack.channel_id,
@@ -523,6 +525,9 @@ impl Cache {
             channel.guild_id = Some(guild.id);
             self.channels.insert(channel.id, channel);
         }
+        if guild.members.len() > 1 && !self.has_lazy_member_list(guild.id) {
+            self.list_from_members(guild.id, &guild.members);
+        }
     }
 
     fn remove_guild(&mut self, id: GuildId) {
@@ -589,6 +594,7 @@ fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
 }
 
 mod layout;
+mod members;
 mod reactions;
 mod read_state;
 #[cfg(test)]

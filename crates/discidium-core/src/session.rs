@@ -544,6 +544,31 @@ impl Session {
         }
     }
 
+    pub fn subscribe_members(&self, guild: discidium_model::GuildId, channel: ChannelId) {
+        if self.kind() != AccountKind::User {
+            return;
+        }
+        let mut channels = serde_json::Map::new();
+        channels.insert(channel.to_string(), serde_json::json!([[0, 99]]));
+        let mut subscriptions = serde_json::Map::new();
+        subscriptions.insert(
+            guild.to_string(),
+            serde_json::json!({
+                "typing": true,
+                "activities": true,
+                "threads": true,
+                "channels": channels,
+            }),
+        );
+        let command = Command::Raw {
+            op: 37,
+            d: serde_json::json!({ "subscriptions": subscriptions }),
+        };
+        if let Err(error) = self.send_command(command) {
+            debug!(%error, "member list subscription not sent");
+        }
+    }
+
     pub async fn request(&self, endpoint: Endpoint) -> Result<Response, Error> {
         self.shared.request(endpoint).await
     }

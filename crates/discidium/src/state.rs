@@ -326,6 +326,10 @@ impl State {
                     .iter()
                     .filter_map(|guild| guild.icon.clone()),
             )
+            .chain(snapshot.members.iter().filter_map(|row| match row {
+                crate::snapshot::MemberRow::Member { avatar, .. } => avatar.clone(),
+                crate::snapshot::MemberRow::Group { .. } => None,
+            }))
             .chain(
                 snapshot
                     .channels
@@ -570,6 +574,9 @@ impl ClientScreen {
         self.last_typing = None;
         self.refresh();
         self.session.ack(channel);
+        if let Place::Guild(guild) = self.place {
+            self.session.subscribe_members(guild, channel);
+        }
         let needs_history = self
             .snapshot
             .channel

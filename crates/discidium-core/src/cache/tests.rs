@@ -383,3 +383,60 @@ fn your_own_messages_mark_the_channel_read() {
     ));
     assert!(!cache.is_unread(cache.channel(ChannelId::new(111)).unwrap()));
 }
+
+#[test]
+fn keeps_the_lazy_member_list_in_sync() {
+    let mut cache = ready_cache();
+    let member = |id: &str, status: &str| json!({"member": {"user": user(id, &format!("user{id}")), "roles": [], "presence": {"status": status}}});
+    cache.apply(&event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        &json!({"guild_id": "100", "id": "everyone", "ops": [
+            {"op": "SYNC", "range": [0, 99], "items": [
+                {"group": {"id": "online", "count": 2}},
+                member("2", "online"),
+                member("3", "dnd"),
+            ]},
+        ]}),
+    ));
+    let names = |cache: &Cache| -> Vec<String> {
+        cache
+            .member_list(GuildId::new(100))
+            .into_iter()
+            .map(|item| match item {
+                discidium_model::ListItem::Group(group) => format!("[{}]", group.id),
+                discidium_model::ListItem::Member(member) => member.user.username.clone(),
+            })
+            .collect()
+    };
+    assert_eq!(names(&cache), ["[online]", "user2", "user3"]);
+    assert_eq!(cache.presence(UserId::new(3)).unwrap().status, Status::Dnd);
+
+    cache.apply(&event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        &json!({"guild_id": "100", "id": "everyone", "ops": [
+            {"op": "DELETE", "index": 1},
+            {"op": "INSERT", "index": 2, "item": {"group": {"id": "offline", "count": 1}}},
+            {"op": "INSERT", "index": 3, "item": member("4", "offline")},
+            {"op": "UPDATE", "index": 1, "item": member("3", "idle")},
+        ]}),
+    ));
+    assert_eq!(names(&cache), ["[online]", "user3", "[offline]", "user4"]);
+    assert_eq!(cache.presence(UserId::new(3)).unwrap().status, Status::Idle);
+}
+
+#[test]
+fn bots_build_the_list_from_guild_members() {
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({"user": user("1", "bot"), "session_id": "s", "guilds": [{"id": "100", "unavailable": true}]}),
+    ));
+    cache.apply(&event(
+        "GUILD_CREATE",
+        &json!({"id": "100", "name": "Guild", "channels": [], "members": [
+            {"user": user("1", "bot"), "roles": []},
+            {"user": user("2", "friend"), "roles": []},
+        ]}),
+    ));
+    assert_eq!(cache.member_list(GuildId::new(100)).len(), 3);
+}

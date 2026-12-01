@@ -621,3 +621,29 @@ fn dropping_a_file_uploads_it() {
         })
     });
 }
+
+#[test]
+fn guild_channels_show_the_member_list() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    assert!(
+        h.rt.find("members").is_none(),
+        "direct messages have no member list"
+    );
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("member-1001").is_some());
+    assert!(h.rt.find("group-offline").is_some());
+    let subscribed =
+        h.rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .sent()
+            .iter()
+            .any(|payload| {
+                payload["op"] == 37
+                    && payload["d"]["subscriptions"]["2000"]["channels"]["2101"].is_array()
+            });
+    assert!(subscribed);
+}

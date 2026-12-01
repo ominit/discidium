@@ -129,3 +129,31 @@ fn skips_entries_that_do_not_parse() {
     assert_eq!(ready.users.len(), 1);
     assert_eq!(ready.read_state.0.len(), 1);
 }
+
+#[test]
+fn reads_member_list_operations() {
+    let data = RawValue::from_string(
+        r#"{"guild_id":"1","id":"everyone","member_count":3,"online_count":2,"groups":[{"id":"online","count":2}],
+        "ops":[
+          {"op":"SYNC","range":[0,99],"items":[
+            {"group":{"id":"online","count":2}},
+            {"member":{"user":{"id":"5","username":"a"},"roles":[],"presence":{"status":"online"}}},
+            {"member":{"broken":true}}
+          ]},
+          {"op":"INSERT","index":2,"item":{"group":{"id":"offline","count":1}}},
+          {"op":"DELETE","index":4},
+          {"op":"SOMETHING_NEW"}
+        ]}"#
+            .to_owned(),
+    )
+    .unwrap();
+    let Event::MemberListUpdate(update) = Event::parse("GUILD_MEMBER_LIST_UPDATE", &data).unwrap()
+    else {
+        panic!("wrong event");
+    };
+    assert_eq!(update.ops.len(), 3);
+    let Some(crate::ListOp::Sync { items, .. }) = update.ops.first() else {
+        panic!("first op is a sync");
+    };
+    assert_eq!(items.len(), 2);
+}
