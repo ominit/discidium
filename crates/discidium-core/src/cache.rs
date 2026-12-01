@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use discidium_model::gateway::{Event, Ready};
@@ -109,6 +109,12 @@ pub struct ChannelEntry<'a> {
     pub depth: u8,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ReadMark {
+    last_read: Option<MessageId>,
+    mentions: u32,
+}
+
 #[derive(Default)]
 pub struct Cache {
     me: Option<User>,
@@ -119,6 +125,9 @@ pub struct Cache {
     presences: BTreeMap<UserId, Presence>,
     messages: BTreeMap<ChannelId, Messages>,
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
+    read: BTreeMap<ChannelId, ReadMark>,
+    muted_guilds: BTreeSet<GuildId>,
+    muted_channels: BTreeSet<ChannelId>,
     version: u64,
 }
 
@@ -387,6 +396,15 @@ impl Cache {
                     update.as_ref().clone().apply(&mut entry.message);
                 }
             }
+            Event::MessageAck(ack) => {
+                self.read.insert(
+                    ack.channel_id,
+                    ReadMark {
+                        last_read: Some(ack.message_id),
+                        mentions: ack.mention_count.unwrap_or_default(),
+                    },
+                );
+            }
             Event::MessageDelete(delete) => {
                 if let Some(messages) = self.messages.get_mut(&delete.channel_id) {
                     messages.remove(delete.id);
@@ -504,6 +522,29 @@ impl Cache {
         }
         for presence in &ready.presences {
             self.presences.insert(presence.user.id, presence.clone());
+        }
+        for entry in &ready.read_state.0 {
+            if let Some(channel) = entry.channel() {
+                self.read.insert(
+                    channel,
+                    ReadMark {
+                        last_read: entry.last_message_id,
+                        mentions: entry.mention_count.unwrap_or_default(),
+                    },
+                );
+            }
+        }
+        for settings in &ready.user_guild_settings.0 {
+            if let Some(guild) = settings.guild_id
+                && settings.muted
+            {
+                self.muted_guilds.insert(guild);
+            }
+            for channel in &settings.channel_overrides {
+                if channel.muted {
+                    self.muted_channels.insert(channel.channel_id);
+                }
+            }
         }
     }
 
@@ -628,6 +669,7 @@ impl Cache {
 
     fn insert_message(&mut self, message: Message) {
         self.users.insert(message.author.id, message.author.clone());
+        self.note_read_state(&message);
         if let Some(channel) = self.channels.get_mut(&message.channel_id) {
             channel.last_message_id = Some(
                 channel
@@ -643,6 +685,87 @@ impl Cache {
             messages.take_pending(&nonce);
         }
         messages.upsert(message, MessageState::Sent);
+    }
+
+    fn note_read_state(&mut self, message: &Message) {
+        let Some(me) = self.me.as_ref().map(|me| me.id) else {
+            return;
+        };
+        if message.author.id == me {
+            self.read.insert(
+                message.channel_id,
+                ReadMark {
+                    last_read: Some(message.id),
+                    mentions: 0,
+                },
+            );
+            return;
+        }
+        let Some(channel) = self.channels.get(&message.channel_id) else {
+            return;
+        };
+        let mentioned = channel.kind.is_private()
+            || message.mention_everyone
+            || message.mentions.iter().any(|user| user.id == me);
+        let previous = channel.last_message_id;
+        let mark = self.read.entry(message.channel_id).or_insert(ReadMark {
+            last_read: previous,
+            mentions: 0,
+        });
+        if mentioned && mark.last_read.is_none_or(|read| read < message.id) {
+            mark.mentions = mark.mentions.saturating_add(1);
+        }
+    }
+
+    pub fn is_unread(&self, channel: &Channel) -> bool {
+        let Some(last) = channel.last_message_id else {
+            return false;
+        };
+        self.read
+            .get(&channel.id)
+            .is_some_and(|mark| mark.last_read.is_none_or(|read| read < last))
+    }
+
+    pub fn mentions(&self, channel: ChannelId) -> u32 {
+        self.read.get(&channel).map_or(0, |mark| mark.mentions)
+    }
+
+    pub fn is_muted(&self, channel: &Channel) -> bool {
+        self.muted_channels.contains(&channel.id)
+            || channel
+                .parent_id
+                .is_some_and(|parent| self.muted_channels.contains(&parent))
+            || channel
+                .guild_id
+                .is_some_and(|guild| self.muted_guilds.contains(&guild))
+    }
+
+    pub fn guild_activity(&self, guild: GuildId) -> (bool, u32) {
+        let Some(info) = self.guilds.get(&guild) else {
+            return (false, 0);
+        };
+        info.channels
+            .iter()
+            .filter_map(|id| self.channels.get(id))
+            .filter(|channel| channel.kind.has_text() && self.can_view(channel))
+            .fold((false, 0), |(unread, mentions), channel| {
+                (
+                    unread || (!self.is_muted(channel) && self.is_unread(channel)),
+                    mentions.saturating_add(self.mentions(channel.id)),
+                )
+            })
+    }
+
+    pub fn mark_read(&mut self, channel: ChannelId) -> Option<MessageId> {
+        let last = self.channels.get(&channel)?.last_message_id?;
+        let mark = self.read.entry(channel).or_default();
+        let changed = mark.last_read.is_none_or(|read| read < last) || mark.mentions > 0;
+        mark.last_read = Some(last);
+        mark.mentions = 0;
+        if changed {
+            self.version = self.version.wrapping_add(1);
+        }
+        changed.then_some(last)
     }
 }
 

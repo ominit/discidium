@@ -78,3 +78,27 @@ fn serializes_commands() {
         r#"{"op":1,"d":5}"#
     );
 }
+
+#[test]
+fn reads_read_state_in_both_shapes() {
+    let wrapped: Ready = serde_json::from_str(
+        r#"{"user":{"id":"1","username":"me"},"session_id":"s",
+        "read_state":{"version":3,"partial":false,"entries":[
+          {"id":"10","last_message_id":"99","mention_count":2},
+          {"id":"11","last_message_id":0,"read_state_type":1}
+        ]},
+        "user_guild_settings":{"entries":[{"guild_id":"5","muted":true,"channel_overrides":[{"channel_id":"10","muted":true}]}]}}"#,
+    )
+    .unwrap();
+    let entries = &wrapped.read_state.0;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.first().unwrap().mention_count, Some(2));
+    assert!(entries.last().unwrap().channel().is_none());
+    assert!(wrapped.user_guild_settings.0.first().unwrap().muted);
+
+    let listed: Ready = serde_json::from_str(
+        r#"{"user":{"id":"1","username":"me"},"session_id":"s","read_state":[{"id":"10","last_message_id":"5"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(listed.read_state.0.len(), 1);
+}

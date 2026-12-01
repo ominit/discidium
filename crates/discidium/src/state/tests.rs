@@ -196,3 +196,44 @@ fn login_needs_a_token() {
     rt.frame(0.0);
     assert!(rt.find("login-error").is_some());
 }
+
+#[test]
+fn mentions_light_up_until_the_channel_is_opened() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "3100", "channel_id": "2102", "content": "help <@1000>", "timestamp": "",
+            "author": {"id": "1001", "username": "ada"},
+            "mentions": [{"id": "1000", "username": "you"}],
+        }),
+    );
+    let guild_mentions = |rt: &Runtime<State>| {
+        rt.state.client().map_or(0, |client| {
+            client
+                .snapshot
+                .guilds
+                .iter()
+                .find(|guild| guild.id == GuildId::new(2000))
+                .map_or(0, |guild| guild.mentions)
+        })
+    };
+    h.frames_until(|rt| guild_mentions(rt) == 1);
+    h.click("guild-2000");
+    let help = |rt: &Runtime<State>| {
+        rt.state.client().and_then(|client| {
+            client
+                .snapshot
+                .channels
+                .iter()
+                .find(|item| item.id == ChannelId::new(2102))
+                .cloned()
+        })
+    };
+    assert!(help(&h.rt).is_some_and(|item| item.unread && item.mentions == 1));
+    h.click("channel-2102");
+    h.frames_until(|rt| guild_mentions(rt) == 0);
+    assert!(help(&h.rt).is_some_and(|item| !item.unread));
+}

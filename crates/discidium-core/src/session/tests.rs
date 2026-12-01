@@ -190,3 +190,58 @@ fn refuses_to_start_outside_a_runtime() {
     });
     assert!(matches!(Session::start(config), Err(Error::NoRuntime)));
 }
+
+#[tokio::test]
+async fn acks_channels_for_users_only() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    fake.respond(
+        "POST",
+        "/channels/2101/messages/3005/ack",
+        200,
+        json!({"token": null}),
+    );
+    let (session, _events) = connected(&fake, AccountKind::User).await;
+    let channel = ChannelId::new(2101);
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        json!({"id": "3006", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "new", "timestamp": "t"}),
+    );
+    tokio::time::timeout(WAIT, async {
+        while !session
+            .cache()
+            .channel(channel)
+            .is_some_and(|channel| session.cache().is_unread(channel))
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    session.ack(channel);
+    assert!(
+        fake.wait_until(WAIT, |fake| fake
+            .requests()
+            .iter()
+            .any(|request| request.path == "/channels/2101/messages/3006/ack"))
+            .await
+    );
+    assert!(
+        !session
+            .cache()
+            .is_unread(session.cache().channel(channel).unwrap())
+    );
+
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (bot, _events) = connected(&fake, AccountKind::Bot).await;
+    bot.ack(channel);
+    bot.load_history(channel);
+    assert!(
+        fake.wait_until(WAIT, |fake| !fake.requests().is_empty())
+            .await
+    );
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|request| !request.path.ends_with("/ack"))
+    );
+}

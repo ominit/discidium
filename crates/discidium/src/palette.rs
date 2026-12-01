@@ -65,3 +65,5 @@ pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0);
 pub const SMALL: TextStyle = TextStyle::new(12.0, 400.0);
 pub const LABEL: TextStyle = TextStyle::new(12.0, 600.0);
 pub const CHANNEL: TextStyle = TextStyle::new(15.0, 500.0);
+pub const BADGE: TextStyle = TextStyle::new(11.0, 700.0);
+pub const CHANNEL_UNREAD: TextStyle = TextStyle::new(15.0, 650.0);

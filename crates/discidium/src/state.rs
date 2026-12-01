@@ -174,6 +174,11 @@ impl State {
             return changed;
         };
         client.notice_draft();
+        if let Some(channel) = client.channel
+            && client.is_watching(channel)
+        {
+            client.session.ack(channel);
+        }
         if client.connection == ConnectionState::Connected {
             let now = Instant::now();
             let last_input = rune::last_input().map_or(started, |at| at.max(started));
@@ -497,6 +502,7 @@ impl ClientScreen {
         self.last_draft.clear();
         self.last_typing = None;
         self.refresh();
+        self.session.ack(channel);
         let needs_history = self
             .snapshot
             .channel

@@ -50,6 +50,10 @@ pub enum Endpoint {
     TriggerTyping {
         channel: ChannelId,
     },
+    AckMessage {
+        channel: ChannelId,
+        message: MessageId,
+    },
     GetGuildChannels {
         guild: GuildId,
     },
@@ -66,7 +70,9 @@ impl Endpoint {
             Self::CurrentUser | Self::GetMessages { .. } | Self::GetGuildChannels { .. } => {
                 Method::Get
             }
-            Self::CreateMessage { .. } | Self::TriggerTyping { .. } => Method::Post,
+            Self::CreateMessage { .. } | Self::TriggerTyping { .. } | Self::AckMessage { .. } => {
+                Method::Post
+            }
             Self::Raw { method, .. } => *method,
         }
     }
@@ -87,6 +93,9 @@ impl Endpoint {
             }
             Self::CreateMessage { channel, .. } => format!("/channels/{channel}/messages"),
             Self::TriggerTyping { channel } => format!("/channels/{channel}/typing"),
+            Self::AckMessage { channel, message } => {
+                format!("/channels/{channel}/messages/{message}/ack")
+            }
             Self::GetGuildChannels { guild } => format!("/guilds/{guild}/channels"),
             Self::Raw { path, .. } => path.clone(),
         }
@@ -95,6 +104,7 @@ impl Endpoint {
     pub fn body(&self) -> serde_json::Result<Option<String>> {
         match self {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
+            Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
             Self::Raw {
                 body: Some(body), ..
             } => serde_json::to_string(body).map(Some),

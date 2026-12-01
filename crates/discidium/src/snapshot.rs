@@ -31,6 +31,8 @@ pub struct GuildItem {
     pub name: String,
     pub initials: String,
     pub selected: bool,
+    pub unread: bool,
+    pub mentions: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,6 +102,8 @@ pub struct ChannelItem {
     pub openable: bool,
     pub status: Option<Status>,
     pub platforms: Vec<Platform>,
+    pub unread: bool,
+    pub mentions: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -143,6 +147,7 @@ pub struct ChannelView {
 pub struct Snapshot {
     pub me: Option<Person>,
     pub home_selected: bool,
+    pub home_mentions: u32,
     pub guilds: Vec<GuildItem>,
     pub sidebar_title: String,
     pub channels: Vec<ChannelItem>,
@@ -169,11 +174,14 @@ pub fn build(
                 .name
                 .clone()
                 .unwrap_or_else(|| "Unavailable server".to_owned());
+            let (unread, mentions) = cache.guild_activity(guild.id);
             GuildItem {
                 id: guild.id,
                 initials: initials(&name),
                 name,
                 selected: place == Place::Guild(guild.id),
+                unread,
+                mentions,
             }
         })
         .collect();
@@ -194,16 +202,22 @@ pub fn build(
             cache
                 .channel_entries(guild)
                 .into_iter()
-                .map(|entry| guild_item(entry.channel, entry.depth, selected))
+                .map(|entry| guild_item(cache, entry.channel, entry.depth, selected))
                 .collect(),
         ),
     };
     let channel = selected
         .and_then(|id| cache.channel(id))
         .map(|channel| channel_view(cache, channel, now, today));
+    let home_mentions = cache
+        .private_channels()
+        .into_iter()
+        .map(|channel| cache.mentions(channel.id))
+        .sum();
     Snapshot {
         me,
         home_selected: place == Place::Home,
+        home_mentions,
         guilds,
         sidebar_title,
         channels,
@@ -237,10 +251,17 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         openable: true,
         status,
         platforms,
+        unread: cache.is_unread(channel),
+        mentions: cache.mentions(channel.id),
     }
 }
 
-fn guild_item(channel: &Channel, depth: u8, selected: Option<ChannelId>) -> ChannelItem {
+fn guild_item(
+    cache: &Cache,
+    channel: &Channel,
+    depth: u8,
+    selected: Option<ChannelId>,
+) -> ChannelItem {
     let look = match channel.kind {
         ChannelKind::Category => ChannelLook::Category,
         ChannelKind::Voice | ChannelKind::Stage => ChannelLook::Voice,
@@ -265,6 +286,8 @@ fn guild_item(channel: &Channel, depth: u8, selected: Option<ChannelId>) -> Chan
         openable: channel.kind.has_text(),
         status: None,
         platforms: Vec::new(),
+        unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
+        mentions: cache.mentions(channel.id),
     }
 }
 

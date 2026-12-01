@@ -46,6 +46,24 @@ fn avatar_color(seed: u64) -> Color {
     oklch(0.62, 0.13, hues.get(index).copied().unwrap_or(260.0))
 }
 
+fn badge(count: u32, p: &crate::palette::Palette) -> El {
+    let label = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+    rune::row()
+        .h(16.0)
+        .min_w(16.0)
+        .px(4.0)
+        .radius(8.0)
+        .center()
+        .fill(p.danger)
+        .role("status")
+        .label(format!("{count} mentions"))
+        .child(text(label).font(crate::palette::BADGE).color(Color::WHITE))
+}
+
 fn avatar(initials: &str, seed: u64, size: f32) -> El {
     el().size(size, size)
         .radius(size / 2.0)

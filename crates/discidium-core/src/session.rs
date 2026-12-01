@@ -262,6 +262,24 @@ impl Session {
         });
     }
 
+    pub fn ack(&self, channel: ChannelId) {
+        let Some(message) = self.shared.cache_mut().mark_read(channel) else {
+            return;
+        };
+        if !self.capabilities().server_read_state {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            if let Err(error) = shared
+                .request(Endpoint::AckMessage { channel, message })
+                .await
+            {
+                debug!(%error, "read state not sent");
+            }
+        });
+    }
+
     pub fn load_history(&self, channel: ChannelId) {
         let (before, reached_start) =
             self.cache()

@@ -2,8 +2,8 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Guild, GuildId, Member, Message, MessageId, MessageUpdate, Presence, Role,
-    RoleId, User, UserId,
+    Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, Message, MessageAck,
+    MessageId, MessageUpdate, Presence, ReadState, Role, RoleId, User, UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -22,6 +22,10 @@ pub struct Ready {
     pub presences: Vec<Presence>,
     #[serde(default)]
     pub merged_members: Vec<Vec<Member>>,
+    #[serde(default)]
+    pub read_state: Entries<ReadState>,
+    #[serde(default)]
+    pub user_guild_settings: Entries<GuildSettings>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -87,6 +91,7 @@ pub enum Event {
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
+    MessageAck(MessageAck),
     TypingStart(TypingStart),
     PresenceUpdate(Box<Presence>),
     Unknown { name: String, data: Box<RawValue> },
@@ -117,6 +122,7 @@ impl Event {
             "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
             "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
             "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
+            "MESSAGE_ACK" => Self::MessageAck(serde_json::from_str(json)?),
             "TYPING_START" => Self::TypingStart(serde_json::from_str(json)?),
             "PRESENCE_UPDATE" => Self::PresenceUpdate(serde_json::from_str(json)?),
             other => Self::unknown(other, data),
@@ -147,6 +153,7 @@ impl Event {
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
             Self::MessageDelete(_) => "MESSAGE_DELETE",
+            Self::MessageAck(_) => "MESSAGE_ACK",
             Self::TypingStart(_) => "TYPING_START",
             Self::PresenceUpdate(_) => "PRESENCE_UPDATE",
             Self::Unknown { name, .. } => name,

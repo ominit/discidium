@@ -1,8 +1,8 @@
 use discidium_core::ConnectionState;
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
-use super::avatar;
-use crate::palette::{CHANNEL, LABEL, NAME, Palette, SMALL};
+use super::{avatar, badge};
+use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
 use crate::snapshot::{ChannelItem, ChannelLook, Platform};
 use crate::state::{ClientScreen, State};
 
@@ -63,7 +63,12 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, p: &Palette) -> El
                     .truncate(),
             );
     }
-    let color = if item.selected { p.text } else { p.muted };
+    let color = if item.selected || item.unread {
+        p.text
+    } else {
+        p.muted
+    };
+    let font = if item.unread { CHANNEL_UNREAD } else { CHANNEL };
     let leading = match item.look {
         ChannelLook::Person | ChannelLook::Group => {
             let mut picture = el().size(32.0, 32.0).child(avatar(
@@ -109,12 +114,18 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, p: &Palette) -> El
         .child(leading)
         .child(
             text(item.label.as_str())
-                .font(CHANNEL)
+                .font(font)
                 .color(color)
-                .truncate(),
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
         );
     if platform_indicators && !item.platforms.is_empty() {
         entry = entry.child(platform_badges(&item.platforms, p));
+    }
+    if item.mentions > 0 {
+        entry = entry.child(badge(item.mentions, p));
     }
     if item.openable {
         entry = entry

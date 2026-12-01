@@ -318,3 +318,68 @@ fn hides_channels_you_cannot_view() {
     ));
     assert_eq!(names(&cache), ["general", "mods-only"]);
 }
+
+#[test]
+fn tracks_unread_channels_and_mentions() {
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({
+            "user": user("1", "me"),
+            "session_id": "s",
+            "guilds": [{"id": "100", "name": "Guild", "channels": [
+                {"id": "111", "type": 0, "name": "general", "last_message_id": "50"},
+                {"id": "112", "type": 0, "name": "quiet", "last_message_id": "40"},
+                {"id": "113", "type": 0, "name": "muted", "last_message_id": "60"},
+            ]}],
+            "private_channels": [{"id": "200", "type": 1, "recipient_ids": ["2"], "last_message_id": "10"}],
+            "users": [user("2", "friend")],
+            "read_state": {"entries": [
+                {"id": "111", "last_message_id": "30", "mention_count": 1},
+                {"id": "112", "last_message_id": "40"},
+                {"id": "113", "last_message_id": "10"},
+            ]},
+            "user_guild_settings": {"entries": [{"guild_id": "100", "channel_overrides": [{"channel_id": "113", "muted": true}]}]},
+        }),
+    ));
+    let channel = |cache: &Cache, id: u64| cache.channel(ChannelId::new(id)).unwrap().clone();
+    assert!(cache.is_unread(&channel(&cache, 111)));
+    assert!(!cache.is_unread(&channel(&cache, 112)));
+    assert!(cache.is_muted(&channel(&cache, 113)));
+    assert_eq!(cache.guild_activity(GuildId::new(100)), (true, 1));
+
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("70", "200", &user("2", "friend"), "hey"),
+    ));
+    assert!(cache.is_unread(&channel(&cache, 200)));
+    assert_eq!(cache.mentions(ChannelId::new(200)), 1);
+
+    assert_eq!(
+        cache.mark_read(ChannelId::new(111)),
+        Some(MessageId::new(50))
+    );
+    assert_eq!(cache.mark_read(ChannelId::new(111)), None);
+    assert_eq!(cache.guild_activity(GuildId::new(100)), (false, 0));
+
+    cache.apply(&event(
+        "MESSAGE_ACK",
+        &json!({"channel_id": "200", "message_id": "70", "mention_count": 0}),
+    ));
+    assert!(!cache.is_unread(&channel(&cache, 200)));
+}
+
+#[test]
+fn your_own_messages_mark_the_channel_read() {
+    let mut cache = ready_cache();
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("80", "111", &user("2", "friend"), "a"),
+    ));
+    assert!(cache.is_unread(cache.channel(ChannelId::new(111)).unwrap()));
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("81", "111", &user("1", "me"), "b"),
+    ));
+    assert!(!cache.is_unread(cache.channel(ChannelId::new(111)).unwrap()));
+}
