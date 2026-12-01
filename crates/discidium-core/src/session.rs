@@ -398,6 +398,14 @@ impl Session {
         });
     }
 
+    pub fn presence(&self) -> PresenceUpdate {
+        self.shared
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn update_presence(&self, change: impl FnOnce(&mut PresenceUpdate)) -> Result<(), Error> {
         let presence = {
             let mut presence = self

@@ -78,6 +78,7 @@ pub struct ClientScreen {
     pub settings_open: bool,
     pub draft: Draft,
     pub menu: Option<MessageId>,
+    pub status_menu: bool,
     pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
     seen_version: Option<u64>,
@@ -459,6 +460,7 @@ impl State {
             settings_open: false,
             draft: Draft::Message,
             menu: None,
+            status_menu: false,
             confirm_delete: None,
             notice: None,
             seen_version: None,
@@ -619,6 +621,25 @@ impl State {
         }
         self.cancel_draft();
         true
+    }
+
+    pub fn toggle_status_menu(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.status_menu = !client.status_menu;
+        }
+    }
+
+    pub fn set_status(&mut self, status: discidium_core::model::Status) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.status_menu = false;
+        if let Err(error) = client
+            .session
+            .update_presence(|presence| presence.status = status)
+        {
+            warn!(%error, "could not change the status");
+        }
     }
 
     pub fn dismiss_notice(&mut self) {

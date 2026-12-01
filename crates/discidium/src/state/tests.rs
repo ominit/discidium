@@ -411,3 +411,23 @@ fn escape_cancels_a_reply() {
         "escape in the composer cancels the reply"
     );
 }
+
+#[test]
+fn the_status_picker_updates_presence() {
+    let mut h = Harness::demo();
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.connection == ConnectionState::Connected)
+    });
+    h.click("status-picker");
+    h.click("status-Idle");
+    assert!(h.rt.find("status-menu").is_none());
+    h.frames_until(|rt| {
+        rt.state.backend.replay.as_ref().is_some_and(|fake| {
+            fake.sent()
+                .iter()
+                .any(|payload| payload["op"] == 3 && payload["d"]["status"] == "idle")
+        })
+    });
+}

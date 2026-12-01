@@ -1,4 +1,5 @@
 use discidium_core::ConnectionState;
+use discidium_core::model::Status;
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::{avatar, badge};
@@ -47,6 +48,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .fill(p.sidebar)
         .child(header)
         .child(channels)
+        .children(client.status_menu.then(|| status_menu(s, p)))
         .child(user_panel(s, client, p))
 }
 
@@ -163,8 +165,15 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .as_ref()
         .and_then(|me| me.avatar.as_deref())
         .and_then(|url| images.get(url));
+    let status = Some(client.session.presence().status).or(status);
     let mut picture = el()
+        .key("status-picker")
         .size(32.0, 32.0)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label("Set status")
+        .focusable(true)
+        .on_press(|s: &mut State| s.toggle_status_menu())
         .child(avatar(&initials, seed, 32.0, image));
     if let Some(status) = status {
         picture = picture.child(
@@ -263,4 +272,48 @@ pub fn platform_badges(platforms: &[Platform], p: &Palette) -> El {
                 .iter()
                 .map(|platform| text(platform.glyph()).font(SMALL).color(p.muted)),
         )
+}
+
+fn status_menu(s: &State, p: &Palette) -> El {
+    let mut menu = col()
+        .key("status-menu")
+        .w_full()
+        .padding(8.0)
+        .gap(2.0)
+        .fill(p.rail)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.separator);
+    if s.dnd_idle.settings().enabled {
+        return menu.child(
+            text("Do not disturb, idle when away is managing your status.")
+                .font(SMALL)
+                .color(p.muted)
+                .wrap(),
+        );
+    }
+    for (status, label) in [
+        (Status::Online, "Online"),
+        (Status::Idle, "Idle"),
+        (Status::Dnd, "Do Not Disturb"),
+        (Status::Invisible, "Invisible"),
+    ] {
+        menu = menu.child(
+            row()
+                .key(format!("status-{label}"))
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .radius(4.0)
+                .hover(p.hover)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .on_press(move |s: &mut State| s.set_status(status))
+                .child(el().size(10.0, 10.0).radius(5.0).fill(p.status(status)))
+                .child(text(label).font(SMALL).color(p.text)),
+        );
+    }
+    menu
 }
