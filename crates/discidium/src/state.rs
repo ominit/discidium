@@ -2,10 +2,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use discidium_core::model::gateway::Event;
 use discidium_core::model::{ChannelId, GuildId};
 use discidium_core::{
     Account, AccountKind, ClientEvent, ConnectionState, Session, SessionConfig, SessionId,
 };
+use discidium_dnd_idle::{DndIdle, Settings as DndIdleSettings};
 use discidium_replay::{FakeDiscord, Recorder};
 use discidium_silent_typing::SilentTyping;
 use jiff::ZonedDateTime;
@@ -13,10 +15,12 @@ use rune::{TextEdit, Tx};
 use tokio::runtime::Handle;
 use tracing::warn;
 
-use crate::keychain;
 use crate::snapshot::{self, Place, Snapshot};
+use crate::{keychain, notify};
 
 const TYPING_REPEAT: Duration = Duration::from_secs(8);
+const WATCHING: Duration = Duration::from_mins(2);
+const IDLE_CHOICES: [u64; 5] = [1, 5, 10, 15, 30];
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -26,6 +30,7 @@ pub enum Inbox {
         event: ClientEvent,
     },
     StoredAccount(Option<Account>),
+    OpenChannel(ChannelId),
 }
 
 pub struct LoginForm {
@@ -53,6 +58,7 @@ pub struct ClientScreen {
     pub channel: Option<ChannelId>,
     pub composer: TextEdit,
     pub snapshot: Snapshot,
+    pub settings_open: bool,
     seen_version: Option<u64>,
     last_draft: String,
     last_typing: Option<Instant>,
@@ -71,6 +77,7 @@ pub struct Backend {
     pub runtime: Handle,
     pub wake: Wake,
     pub keychain: bool,
+    pub notifications: bool,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
 }
@@ -81,6 +88,9 @@ pub struct State {
     inbox: Receiver<Inbox>,
     pub screen: Screen,
     pub silent_typing: Arc<SilentTyping>,
+    pub dnd_idle: Arc<DndIdle>,
+    pub platform_indicators: bool,
+    started: Instant,
     scratch: TextEdit,
 }
 
@@ -93,8 +103,14 @@ impl State {
             inbox,
             screen: Screen::Starting,
             silent_typing: Arc::new(SilentTyping::new(false)),
+            dnd_idle: Arc::new(DndIdle::new(DndIdleSettings::default())),
+            platform_indicators: true,
+            started: Instant::now(),
             scratch: TextEdit::new(""),
         };
+        if state.backend.notifications {
+            notify::on_click(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
+        }
         if state.backend.replay.is_some() {
             state.start_session(
                 Account {
@@ -152,10 +168,24 @@ impl State {
             changed = true;
             self.receive(message);
         }
+        let dnd_idle = Arc::clone(&self.dnd_idle);
+        let started = self.started;
         let Some(client) = self.client_mut() else {
             return changed;
         };
         client.notice_draft();
+        if client.connection == ConnectionState::Connected {
+            let now = Instant::now();
+            let last_input = rune::last_input().map_or(started, |at| at.max(started));
+            if let Some(presence) = dnd_idle.tick(now, last_input, unix_ms())
+                && let Err(error) = client.session.set_presence(presence)
+            {
+                warn!(%error, "could not update the presence");
+            }
+        }
+        if dnd_idle.settings().enabled {
+            tx.wake_after(Duration::from_secs(15));
+        }
         let stale = client.seen_version != Some(client.session.cache().version());
         let typing = client
             .snapshot
@@ -186,16 +216,27 @@ impl State {
                 }
             }
             Inbox::Client { session, event } => self.client_event(session, event),
+            Inbox::OpenChannel(channel) => self.reveal_channel(channel),
         }
     }
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
         let keychain = self.backend.keychain;
+        let notifications = self.backend.notifications && !self.dnd_idle.suppresses_notifications();
+        let dnd_idle = Arc::clone(&self.dnd_idle);
         let Some(client) = self.client_mut() else {
             return;
         };
         if client.session.id() != session {
             return;
+        }
+        if let ClientEvent::Gateway(gateway) = &event
+            && let Event::MessageCreate(message) = gateway.as_ref()
+            && notifications
+            && !client.is_watching(message.channel_id)
+            && let Some(alert) = notify::alert_for(&client.session.cache(), message)
+        {
+            notify::post(alert);
         }
         let ClientEvent::Connection(connection) = event else {
             return;
@@ -203,6 +244,7 @@ impl State {
         match &connection {
             ConnectionState::Connected => {
                 client.connected_once = true;
+                dnd_idle.reset_sent();
                 if client.save_on_connect && keychain {
                     client.save_on_connect = false;
                     keychain::save(client.session.kind(), client.session_token());
@@ -247,6 +289,7 @@ impl State {
         let token = account.token.clone();
         let mut config = SessionConfig::new(account);
         config.middleware.push(Arc::clone(&self.silent_typing) as _);
+        config.middleware.push(Arc::clone(&self.dnd_idle) as _);
         if let Some(recorder) = &self.backend.recorder {
             config.tap = Some(Arc::clone(recorder) as _);
         }
@@ -285,6 +328,7 @@ impl State {
             channel: None,
             composer: TextEdit::new(""),
             snapshot: Snapshot::default(),
+            settings_open: false,
             seen_version: None,
             last_draft: String::new(),
             last_typing: None,
@@ -366,9 +410,60 @@ impl State {
         self.silent_typing
             .set_enabled(!self.silent_typing.is_enabled());
     }
+
+    pub fn toggle_settings(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.settings_open = !client.settings_open;
+        }
+    }
+
+    pub const fn toggle_platform_indicators(&mut self) {
+        self.platform_indicators = !self.platform_indicators;
+    }
+
+    pub fn toggle_dnd_idle(&mut self) {
+        self.dnd_idle
+            .update_settings(|settings| settings.enabled = !settings.enabled);
+    }
+
+    pub fn toggle_idle_pushes(&mut self) {
+        self.dnd_idle
+            .update_settings(|settings| settings.push_while_idle = !settings.push_while_idle);
+    }
+
+    pub fn cycle_idle_timeout(&mut self) {
+        self.dnd_idle.update_settings(|settings| {
+            let minutes = settings.idle_after.as_secs() / 60;
+            let next = IDLE_CHOICES
+                .iter()
+                .copied()
+                .find(|choice| *choice > minutes)
+                .unwrap_or(IDLE_CHOICES[0]);
+            settings.idle_after = Duration::from_mins(next);
+        });
+    }
+
+    fn reveal_channel(&mut self, channel: ChannelId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let guild = client
+            .session
+            .cache()
+            .channel(channel)
+            .and_then(|channel| channel.guild_id);
+        client.place = guild.map_or(Place::Home, Place::Guild);
+        client.open(channel);
+        rune_notify::bring_to_front();
+    }
 }
 
 impl ClientScreen {
+    fn is_watching(&self, channel: ChannelId) -> bool {
+        self.channel == Some(channel)
+            && rune::last_input().is_some_and(|at| at.elapsed() < WATCHING)
+    }
+
     fn session_token(&self) -> String {
         self.token.clone()
     }
@@ -395,6 +490,7 @@ impl ClientScreen {
     }
 
     fn open(&mut self, channel: ChannelId) {
+        self.settings_open = false;
         self.channel = Some(channel);
         self.composer = TextEdit::new("");
         self.composer.focused = true;
@@ -432,6 +528,14 @@ impl ClientScreen {
         self.last_typing = Some(now);
         self.session.start_typing(channel);
     }
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 #[cfg(test)]

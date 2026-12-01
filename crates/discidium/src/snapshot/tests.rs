@@ -115,3 +115,18 @@ fn direct_messages_are_titled_by_recipient() {
     assert_eq!(channel.placeholder, "Message @Ada");
     assert_eq!(channel.messages.len(), 2);
 }
+
+#[test]
+fn reports_where_people_are_online() {
+    let home = snapshot(Place::Home, None);
+    let ada = home
+        .channels
+        .iter()
+        .find(|item| item.label == "Ada")
+        .unwrap();
+    assert_eq!(ada.platforms, [Platform::Desktop]);
+    let cache = demo::cache(&Recording::demo());
+    assert_eq!(platforms(&cache, UserId::new(1002)), [Platform::Mobile]);
+    assert_eq!(platforms(&cache, UserId::new(1003)), [Platform::Web]);
+    assert!(platforms(&cache, UserId::new(1004)).is_empty());
+}

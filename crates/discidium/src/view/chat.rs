@@ -110,10 +110,13 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                 if index == 0 {
                     return top_row(channel, palette());
                 }
+                let show_platforms = s.platform_indicators;
                 channel.messages.get(index - 1).map_or_else(el, |message| {
-                    memo(message.key.as_str(), message.version, || {
-                        message_row(message, palette())
-                    })
+                    memo(
+                        message.key.as_str(),
+                        (message.version, show_platforms),
+                        || message_row(message, show_platforms, palette()),
+                    )
                 })
             },
         );
@@ -160,7 +163,7 @@ fn top_row(channel: &ChannelView, p: &Palette) -> El {
     )
 }
 
-fn message_row(message: &MessageItem, p: &Palette) -> El {
+fn message_row(message: &MessageItem, show_platforms: bool, p: &Palette) -> El {
     let content_color = match message.delivery {
         Delivery::Sent => p.text,
         Delivery::Pending => p.muted,
@@ -168,13 +171,14 @@ fn message_row(message: &MessageItem, p: &Palette) -> El {
     };
     let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
     if message.header {
-        body = body.child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(text(message.author.as_str()).font(NAME).color(p.text))
-                .child(text(message.time.as_str()).font(SMALL).color(p.faint)),
-        );
+        let mut heading = row()
+            .gap(8.0)
+            .center_y()
+            .child(text(message.author.as_str()).font(NAME).color(p.text));
+        if show_platforms && !message.platforms.is_empty() {
+            heading = heading.child(super::sidebar::platform_badges(&message.platforms, p));
+        }
+        body = body.child(heading.child(text(message.time.as_str()).font(SMALL).color(p.faint)));
     }
     if let Some(reply) = &message.reply {
         body = body.child(

@@ -33,6 +33,54 @@ pub struct GuildItem {
     pub selected: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Platform {
+    Desktop,
+    Mobile,
+    Web,
+    Console,
+}
+
+impl Platform {
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::Desktop => "🖥",
+            Self::Mobile => "📱",
+            Self::Web => "🌐",
+            Self::Console => "🎮",
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Mobile => "mobile",
+            Self::Web => "web",
+            Self::Console => "console",
+        }
+    }
+}
+
+pub fn platforms(cache: &Cache, user: UserId) -> Vec<Platform> {
+    let Some(presence) = cache.presence(user) else {
+        return Vec::new();
+    };
+    let online = |status: Option<Status>| {
+        status.is_some_and(|status| !matches!(status, Status::Offline | Status::Invisible))
+    };
+    let client = &presence.client_status;
+    [
+        (client.desktop, Platform::Desktop),
+        (client.mobile, Platform::Mobile),
+        (client.web, Platform::Web),
+        (client.embedded, Platform::Console),
+    ]
+    .into_iter()
+    .filter(|(status, _)| online(*status))
+    .map(|(_, platform)| platform)
+    .collect()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelLook {
     Text,
@@ -51,6 +99,7 @@ pub struct ChannelItem {
     pub selected: bool,
     pub openable: bool,
     pub status: Option<Status>,
+    pub platforms: Vec<Platform>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -74,6 +123,7 @@ pub struct MessageItem {
     pub delivery: Delivery,
     pub attachments: Vec<String>,
     pub reply: Option<String>,
+    pub platforms: Vec<Platform>,
     pub version: u64,
 }
 
@@ -163,13 +213,16 @@ pub fn build(
 
 fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> ChannelItem {
     let recipients = cache.recipients(channel);
-    let status = match recipients.as_slice() {
-        [only] => Some(
-            cache
-                .presence(only.id)
-                .map_or(Status::Offline, |presence| presence.status),
+    let (status, platforms) = match recipients.as_slice() {
+        [only] => (
+            Some(
+                cache
+                    .presence(only.id)
+                    .map_or(Status::Offline, |presence| presence.status),
+            ),
+            platforms(cache, only.id),
         ),
-        _ => None,
+        _ => (None, Vec::new()),
     };
     ChannelItem {
         id: channel.id,
@@ -183,6 +236,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         selected: selected == Some(channel.id),
         openable: true,
         status,
+        platforms,
     }
 }
 
@@ -210,6 +264,7 @@ fn guild_item(channel: &Channel, depth: u8, selected: Option<ChannelId>) -> Chan
         selected: selected == Some(channel.id),
         openable: channel.kind.has_text(),
         status: None,
+        platforms: Vec::new(),
     }
 }
 
@@ -265,6 +320,11 @@ fn channel_view(
             )
         });
         let edited = message.edited_timestamp.is_some();
+        let author_platforms = if header {
+            platforms(cache, message.author.id)
+        } else {
+            Vec::new()
+        };
         let mut hasher = DefaultHasher::new();
         (
             &content,
@@ -274,6 +334,7 @@ fn channel_view(
             &attachments,
             &reply,
             &author,
+            &author_platforms,
         )
             .hash(&mut hasher);
         messages.push(MessageItem {
@@ -289,6 +350,7 @@ fn channel_view(
             delivery,
             attachments,
             reply,
+            platforms: author_platforms,
             version: hasher.finish(),
         });
     }

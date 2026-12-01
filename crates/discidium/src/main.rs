@@ -2,6 +2,7 @@
 mod demo;
 mod format;
 mod keychain;
+mod notify;
 mod options;
 mod palette;
 mod snapshot;
@@ -70,6 +71,7 @@ fn start() -> Result<(), String> {
         runtime: runtime.handle().clone(),
         wake,
         keychain: replay.is_none(),
+        notifications: true,
         replay,
         recorder,
     };

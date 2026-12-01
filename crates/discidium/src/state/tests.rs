@@ -25,6 +25,7 @@ impl Harness {
                     runtime: handle,
                     wake: Arc::new(|| {}),
                     keychain: false,
+                    notifications: false,
                     replay: Some(replay),
                     recorder: None,
                 })
@@ -45,6 +46,7 @@ impl Harness {
     }
 
     fn click(&mut self, key: &str) {
+        self.rt.frame(0.5);
         let (x, y) = self
             .rt
             .find(key)
@@ -123,12 +125,49 @@ fn opens_direct_messages_from_home() {
 }
 
 #[test]
-fn toggles_silent_typing() {
+fn the_plugins_panel_toggles_plugins() {
     let mut h = Harness::demo();
     h.frames_until(connected);
+    h.click("open-plugins");
     assert!(!h.rt.state.silent_typing.is_enabled());
     h.click("silent-typing");
     assert!(h.rt.state.silent_typing.is_enabled());
+
+    assert!(h.rt.find("idle-timeout").is_none());
+    h.click("dnd-idle");
+    assert!(h.rt.state.dnd_idle.settings().enabled);
+    h.click("idle-timeout");
+    assert_eq!(
+        h.rt.state.dnd_idle.settings().idle_after,
+        Duration::from_mins(15)
+    );
+    h.click("idle-pushes");
+    assert!(!h.rt.state.dnd_idle.settings().push_while_idle);
+
+    h.click("platform-indicators");
+    assert!(!h.rt.state.platform_indicators);
+    h.click("close-settings");
+    assert!(h.rt.find("settings").is_none());
+}
+
+#[test]
+fn dnd_idle_sets_do_not_disturb_once_connected() {
+    let mut h = Harness::demo();
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.connection == ConnectionState::Connected)
+    });
+    h.rt.state
+        .dnd_idle
+        .update_settings(|settings| settings.enabled = true);
+    h.frames_until(|rt| {
+        rt.state.backend.replay.as_ref().is_some_and(|fake| {
+            fake.sent()
+                .iter()
+                .any(|payload| payload["op"] == 3 && payload["d"]["status"] == "dnd")
+        })
+    });
 }
 
 #[test]
@@ -144,6 +183,7 @@ fn login_needs_a_token() {
                 runtime: handle,
                 wake: Arc::new(|| {}),
                 keychain: false,
+                notifications: false,
                 replay: None,
                 recorder: None,
             })

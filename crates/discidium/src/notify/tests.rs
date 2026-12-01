@@ -1,0 +1,43 @@
+use discidium_replay::Recording;
+use serde_json::json;
+
+use super::*;
+use crate::demo;
+
+fn message(value: serde_json::Value) -> Message {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn alerts_for_direct_messages() {
+    let cache = demo::cache(&Recording::demo());
+    let alert = alert_for(
+        &cache,
+        &message(json!({"id": "9000", "channel_id": "5000", "author": {"id": "1001", "username": "ada"}, "content": "ping <@1000>", "timestamp": ""})),
+    )
+    .unwrap();
+    assert_eq!(alert.title, "Ada");
+    assert_eq!(alert.body, "ping @You");
+}
+
+#[test]
+fn guild_messages_need_a_mention() {
+    let cache = demo::cache(&Recording::demo());
+    let plain = message(
+        json!({"id": "9001", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "hi", "timestamp": ""}),
+    );
+    assert_eq!(alert_for(&cache, &plain), None);
+    let mention = message(
+        json!({"id": "9002", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "hi <@1000>", "timestamp": "", "mentions": [{"id": "1000", "username": "you"}]}),
+    );
+    assert_eq!(alert_for(&cache, &mention).unwrap().title, "Ada in general");
+}
+
+#[test]
+fn never_alerts_for_your_own_messages() {
+    let cache = demo::cache(&Recording::demo());
+    let own = message(
+        json!({"id": "9003", "channel_id": "5000", "author": {"id": "1000", "username": "you"}, "content": "hi", "timestamp": ""}),
+    );
+    assert_eq!(alert_for(&cache, &own), None);
+}

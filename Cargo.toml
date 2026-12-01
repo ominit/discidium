@@ -2,6 +2,7 @@
 members = [
   "crates/discidium",
   "crates/discidium-core",
+  "crates/discidium-dnd-idle",
   "crates/discidium-gateway",
   "crates/discidium-http",
   "crates/discidium-model",
@@ -96,12 +97,14 @@ opt-level = 3
 
 [workspace.dependencies]
 discidium-core = { path = "crates/discidium-core" }
+discidium-dnd-idle = { path = "crates/discidium-dnd-idle" }
 discidium-gateway = { path = "crates/discidium-gateway" }
 discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
 discidium-replay = { path = "crates/discidium-replay" }
 discidium-silent-typing = { path = "crates/discidium-silent-typing" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 
 axum = { default-features = false, features = [
   "http1",

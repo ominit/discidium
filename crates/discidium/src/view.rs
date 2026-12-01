@@ -1,6 +1,7 @@
 mod chat;
 mod login;
 mod rail;
+mod settings;
 mod sidebar;
 
 use std::sync::OnceLock;
@@ -30,8 +31,12 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             .h_full()
             .fill(p.chat)
             .child(rail::view(&client.snapshot, p))
-            .child(sidebar::view(client, s.silent_typing.is_enabled(), p))
-            .child(chat::view(client, p)),
+            .child(sidebar::view(client, s.platform_indicators, p))
+            .child(if client.settings_open {
+                settings::view(s, p)
+            } else {
+                chat::view(client, p)
+            }),
     }
 }
 

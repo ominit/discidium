@@ -3,10 +3,10 @@ use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::avatar;
 use crate::palette::{CHANNEL, LABEL, NAME, Palette, SMALL};
-use crate::snapshot::{ChannelItem, ChannelLook};
+use crate::snapshot::{ChannelItem, ChannelLook, Platform};
 use crate::state::{ClientScreen, State};
 
-pub fn view(client: &ClientScreen, silent_typing: bool, p: &Palette) -> El {
+pub fn view(client: &ClientScreen, platform_indicators: bool, p: &Palette) -> El {
     let snapshot = &client.snapshot;
     let header = row()
         .key("sidebar-header")
@@ -30,7 +30,12 @@ pub fn view(client: &ClientScreen, silent_typing: bool, p: &Palette) -> El {
         .padding(8.0)
         .gap(2.0)
         .scroll(ScrollSpec::default())
-        .children(snapshot.channels.iter().map(|item| channel_row(item, p)));
+        .children(
+            snapshot
+                .channels
+                .iter()
+                .map(|item| channel_row(item, platform_indicators, p)),
+        );
     col()
         .key("sidebar")
         .w(240.0)
@@ -39,11 +44,10 @@ pub fn view(client: &ClientScreen, silent_typing: bool, p: &Palette) -> El {
         .fill(p.sidebar)
         .child(header)
         .child(channels)
-        .child(plugins(silent_typing, p))
         .child(user_panel(client, p))
 }
 
-fn channel_row(item: &ChannelItem, p: &Palette) -> El {
+fn channel_row(item: &ChannelItem, platform_indicators: bool, p: &Palette) -> El {
     let id = item.id;
     if item.look == ChannelLook::Category {
         return row()
@@ -109,6 +113,9 @@ fn channel_row(item: &ChannelItem, p: &Palette) -> El {
                 .color(color)
                 .truncate(),
         );
+    if platform_indicators && !item.platforms.is_empty() {
+        entry = entry.child(platform_badges(&item.platforms, p));
+    }
     if item.openable {
         entry = entry
             .hover(p.hover)
@@ -117,34 +124,6 @@ fn channel_row(item: &ChannelItem, p: &Palette) -> El {
             .on_press(move |s: &mut State| s.select_channel(id));
     }
     entry
-}
-
-fn plugins(silent_typing: bool, p: &Palette) -> El {
-    let pill = row()
-        .key("silent-typing")
-        .h(28.0)
-        .px(10.0)
-        .center_y()
-        .gap(6.0)
-        .radius(14.0)
-        .fill(if silent_typing { p.accent } else { p.input })
-        .hover(p.hover)
-        .cursor(Cursor::Pointer)
-        .role("switch")
-        .label("Silent typing")
-        .checked(silent_typing)
-        .focusable(true)
-        .on_press(|s: &mut State| s.toggle_silent_typing())
-        .child(
-            text(if silent_typing {
-                "Silent typing on"
-            } else {
-                "Silent typing off"
-            })
-            .font(SMALL)
-            .color(p.text),
-        );
-    row().w_full().px(8.0).py(6.0).child(pill)
 }
 
 fn user_panel(client: &ClientScreen, p: &Palette) -> El {
@@ -168,6 +147,19 @@ fn user_panel(client: &ClientScreen, p: &Palette) -> El {
                 .absolute(22.0, 22.0),
         );
     }
+    let plugins = row()
+        .key("open-plugins")
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .radius(4.0)
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label("Plugins")
+        .focusable(true)
+        .on_press(|s: &mut State| s.toggle_settings())
+        .child(text("Plugins").font(SMALL).color(p.muted));
     let logout = row()
         .key("logout")
         .h(28.0)
@@ -204,5 +196,20 @@ fn user_panel(client: &ClientScreen, p: &Palette) -> El {
                         .truncate(),
                 ),
         )
+        .child(plugins)
         .child(logout)
+}
+
+pub fn platform_badges(platforms: &[Platform], p: &Palette) -> El {
+    let names: Vec<&str> = platforms.iter().map(|platform| platform.name()).collect();
+    row()
+        .gap(2.0)
+        .center_y()
+        .role("img")
+        .label(format!("Online on {}", names.join(", ")))
+        .children(
+            platforms
+                .iter()
+                .map(|platform| text(platform.glyph()).font(SMALL).color(p.muted)),
+        )
 }
