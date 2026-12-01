@@ -84,6 +84,7 @@ struct Shared {
     cache: RwLock<Cache>,
     subscribers: Mutex<Vec<UnboundedSender<ClientEvent>>>,
     loading_history: Mutex<BTreeSet<ChannelId>>,
+    presence: Mutex<PresenceUpdate>,
 }
 
 impl Shared {
@@ -124,6 +125,12 @@ impl Session {
         let runtime = Handle::try_current().map_err(|_outside| Error::NoRuntime)?;
         let kind = config.account.kind;
         let version = kind.api_version();
+        let presence = config.presence.clone().unwrap_or(PresenceUpdate {
+            since: None,
+            activities: Vec::new(),
+            status: discidium_model::Status::Online,
+            afk: false,
+        });
         let mut identify = Outbound::Gateway(Command::Identify(Box::new(
             config
                 .properties
@@ -169,6 +176,7 @@ impl Session {
             cache: RwLock::new(Cache::default()),
             subscribers: Mutex::new(Vec::new()),
             loading_history: Mutex::new(BTreeSet::new()),
+            presence: Mutex::new(presence),
         });
         runtime.spawn(pump(events, Arc::clone(&shared)));
         Ok(Self {
@@ -383,7 +391,16 @@ impl Session {
         });
     }
 
-    pub fn set_presence(&self, presence: PresenceUpdate) -> Result<(), Error> {
+    pub fn update_presence(&self, change: impl FnOnce(&mut PresenceUpdate)) -> Result<(), Error> {
+        let presence = {
+            let mut presence = self
+                .shared
+                .presence
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            change(&mut presence);
+            presence.clone()
+        };
         self.send_command(Command::PresenceUpdate(presence))
     }
 
@@ -415,6 +432,21 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
         match event {
             GatewayEvent::Dispatch { event, .. } => {
                 let ready = matches!(event, Event::Ready(_) | Event::Resumed);
+                if let Event::Ready(details) = &event
+                    && let Some(current) = details
+                        .sessions
+                        .iter()
+                        .find(|session| {
+                            session.session_id.as_deref() == Some(details.session_id.as_str())
+                        })
+                        .or_else(|| details.sessions.first())
+                {
+                    shared
+                        .presence
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .status = current.status;
+                }
                 shared.cache_mut().apply(&event);
                 shared.publish(&ClientEvent::Gateway(Arc::new(event)));
                 if ready {

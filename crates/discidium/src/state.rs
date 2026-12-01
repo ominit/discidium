@@ -17,6 +17,7 @@ use tracing::warn;
 
 use crate::activity::Activity;
 use crate::avatars::Avatars;
+use crate::games::{self, Games};
 use crate::snapshot::{self, Place, Snapshot};
 use crate::{keychain, notify};
 
@@ -37,6 +38,8 @@ pub enum Inbox {
         url: String,
         bytes: Vec<u8>,
     },
+    Detectable(Vec<discidium_game_activity::Game>),
+    Processes(std::collections::BTreeSet<String>),
 }
 
 pub struct LoginForm {
@@ -110,6 +113,7 @@ pub struct State {
     pub dnd_idle: Arc<DndIdle>,
     pub platform_indicators: bool,
     pub avatars: Avatars,
+    pub games: Games,
     started: Instant,
     scratch: TextEdit,
 }
@@ -132,6 +136,7 @@ impl State {
             dnd_idle: Arc::new(DndIdle::new(DndIdleSettings::default())),
             platform_indicators: true,
             avatars,
+            games: Games::default(),
             started: Instant::now(),
             scratch: TextEdit::new(""),
         };
@@ -195,6 +200,23 @@ impl State {
             changed = true;
             self.receive(message);
         }
+        if let Screen::Client(client) = &self.screen
+            && client.connection == ConnectionState::Connected
+        {
+            self.games.fetch_detectable(
+                &client.session,
+                &self.backend.runtime,
+                self.inbox_tx.clone(),
+                Arc::clone(&self.backend.wake),
+            );
+            self.games.scan_if_due(
+                &self.backend.runtime,
+                &self.inbox_tx,
+                &self.backend.wake,
+                Instant::now(),
+            );
+            tx.wake_after(games::SCAN_EVERY);
+        }
         let dnd_idle = Arc::clone(&self.dnd_idle);
         let started = self.started;
         let activity = self.backend.activity.clone();
@@ -210,8 +232,12 @@ impl State {
         if client.connection == ConnectionState::Connected {
             let now = Instant::now();
             let last_input = activity.last_activity(rune::last_input(), started, now);
-            if let Some(presence) = dnd_idle.tick(now, last_input, unix_ms())
-                && let Err(error) = client.session.set_presence(presence)
+            if let Some(wanted) = dnd_idle.tick(now, last_input, unix_ms())
+                && let Err(error) = client.session.update_presence(|presence| {
+                    presence.status = wanted.status;
+                    presence.afk = wanted.afk;
+                    presence.since = wanted.since;
+                })
             {
                 warn!(%error, "could not update the presence");
             }
@@ -282,6 +308,12 @@ impl State {
             Inbox::Client { session, event } => self.client_event(session, event),
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
             Inbox::Avatar { url, bytes } => self.avatars.loaded(url, bytes),
+            Inbox::Detectable(list) => self.games.detectable(list),
+            Inbox::Processes(processes) => {
+                if self.games.observe(&processes, unix_ms()) {
+                    self.push_activities();
+                }
+            }
         }
     }
 
@@ -573,6 +605,22 @@ impl State {
 
     pub const fn toggle_platform_indicators(&mut self) {
         self.platform_indicators = !self.platform_indicators;
+    }
+
+    pub fn toggle_game_activity(&mut self) {
+        self.games.sharing = !self.games.sharing;
+        self.push_activities();
+    }
+
+    fn push_activities(&mut self) {
+        let activities = self.games.activities();
+        if let Some(client) = self.client()
+            && let Err(error) = client
+                .session
+                .update_presence(|presence| presence.activities = activities)
+        {
+            warn!(%error, "could not update the game activity");
+        }
     }
 
     pub fn toggle_dnd_idle(&mut self) {

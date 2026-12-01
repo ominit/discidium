@@ -3,7 +3,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, Message, MessageAck,
-    MessageId, MessageUpdate, Presence, ReadState, Role, RoleId, User, UserId,
+    MessageId, MessageUpdate, Presence, ReadState, Role, RoleId, Status, User, UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -26,6 +26,15 @@ pub struct Ready {
     pub read_state: Entries<ReadState>,
     #[serde(default)]
     pub user_guild_settings: Entries<GuildSettings>,
+    #[serde(default)]
+    pub sessions: Vec<SessionInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SessionInfo {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub status: Status,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

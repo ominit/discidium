@@ -69,6 +69,14 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(dnd_card)
         .child(card(
             p,
+            "share-game",
+            "Share game activity",
+            "Shows the game you're playing on your profile. The controller button next to your name turns it off.",
+            s.games.sharing,
+            |s: &mut State| s.toggle_game_activity(),
+        ))
+        .child(card(
+            p,
             "platform-indicators",
             "Platform indicators",
             "Shows whether someone is on desktop, mobile, or web next to their name.",

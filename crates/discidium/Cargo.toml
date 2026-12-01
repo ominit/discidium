@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 discidium-core = { workspace = true }
 discidium-dnd-idle = { workspace = true }
+discidium-game-activity = { workspace = true }
 discidium-replay = { workspace = true }
 discidium-silent-typing = { workspace = true }
 jiff = { workspace = true }

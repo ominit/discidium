@@ -7,12 +7,9 @@ use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
 use crate::snapshot::{ChannelItem, ChannelLook, Platform};
 use crate::state::{ClientScreen, State};
 
-pub fn view(
-    client: &ClientScreen,
-    platform_indicators: bool,
-    avatars: &Avatars,
-    p: &Palette,
-) -> El {
+pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
+    let platform_indicators = s.platform_indicators;
+    let avatars = &s.avatars;
     let snapshot = &client.snapshot;
     let header = row()
         .key("sidebar-header")
@@ -50,7 +47,7 @@ pub fn view(
         .fill(p.sidebar)
         .child(header)
         .child(channels)
-        .child(user_panel(client, avatars, p))
+        .child(user_panel(s, client, p))
 }
 
 fn channel_row(
@@ -150,14 +147,18 @@ fn channel_row(
     entry
 }
 
-fn user_panel(client: &ClientScreen, avatars: &Avatars, p: &Palette) -> El {
+fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
+    let avatars = &s.avatars;
     let (name, initials, status, seed) = client.snapshot.me.as_ref().map_or_else(
         || ("Connecting".to_owned(), "?".to_owned(), None, 0),
         |me| (me.name.clone(), me.initials.clone(), me.status, me.id.get()),
     );
     let connection = match &client.connection {
         ConnectionState::Connecting => "Connecting...".to_owned(),
-        ConnectionState::Connected => "Connected".to_owned(),
+        ConnectionState::Connected => match s.games.playing() {
+            Some(game) if s.games.sharing => format!("Playing {game}"),
+            Some(_) | None => "Connected".to_owned(),
+        },
         ConnectionState::Reconnecting { .. } => "Reconnecting...".to_owned(),
         ConnectionState::Failed { reason } => reason.clone(),
     };
@@ -179,6 +180,28 @@ fn user_panel(client: &ClientScreen, avatars: &Avatars, p: &Palette) -> El {
                 .absolute(22.0, 22.0),
         );
     }
+    let game = el()
+        .key("game-activity")
+        .size(28.0, 28.0)
+        .radius(4.0)
+        .center()
+        .fill(if s.games.sharing {
+            Color::TRANSPARENT
+        } else {
+            p.danger.alpha(0.3)
+        })
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("switch")
+        .label("Share game activity")
+        .checked(s.games.sharing)
+        .focusable(true)
+        .on_press(|s: &mut State| s.toggle_game_activity())
+        .child(
+            text("🎮")
+                .font(SMALL)
+                .color(if s.games.sharing { p.text } else { p.faint }),
+        );
     let plugins = row()
         .key("open-plugins")
         .h(28.0)
@@ -228,6 +251,7 @@ fn user_panel(client: &ClientScreen, avatars: &Avatars, p: &Palette) -> El {
                         .truncate(),
                 ),
         )
+        .child(game)
         .child(plugins)
         .child(logout)
 }

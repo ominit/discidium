@@ -3,6 +3,7 @@ members = [
   "crates/discidium",
   "crates/discidium-core",
   "crates/discidium-dnd-idle",
+  "crates/discidium-game-activity",
   "crates/discidium-gateway",
   "crates/discidium-http",
   "crates/discidium-model",
@@ -98,6 +99,7 @@ opt-level = 3
 [workspace.dependencies]
 discidium-core = { path = "crates/discidium-core" }
 discidium-dnd-idle = { path = "crates/discidium-dnd-idle" }
+discidium-game-activity = { path = "crates/discidium-game-activity" }
 discidium-gateway = { path = "crates/discidium-gateway" }
 discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
@@ -120,6 +122,9 @@ futures-util = { features = ["sink"], version = "0.3.34" }
 jiff = "1.0.2"
 serde = { features = ["derive"], version = "1.0.229" }
 serde_json = { features = ["raw_value"], version = "1.0.154" }
+sysinfo = { default-features = false, features = [
+  "system",
+], version = "0.40.4" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { features = ["full"], version = "1.54.1" }

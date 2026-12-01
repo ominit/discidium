@@ -3,6 +3,7 @@ mod avatars;
 #[cfg(test)]
 mod demo;
 mod format;
+mod games;
 mod keychain;
 mod markdown;
 mod notify;

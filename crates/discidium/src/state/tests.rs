@@ -10,15 +10,17 @@ struct Harness {
 
 impl Harness {
     fn demo() -> Self {
+        Self::with(Recording::demo())
+    }
+
+    fn with(recording: Recording) -> Self {
         let tokio = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .unwrap();
         let handle = tokio.handle().clone();
-        let replay = tokio
-            .block_on(FakeDiscord::start(&Recording::demo()))
-            .unwrap();
+        let replay = tokio.block_on(FakeDiscord::start(&recording)).unwrap();
         let rt = App::new(crate::spec())
             .init(move || {
                 State::new(Backend {
@@ -295,4 +297,48 @@ fn right_click_opens_message_actions() {
     assert!(h.rt.find("msg-3002").is_some());
     h.click("delete-3002");
     h.frames_until(|rt| rt.find("msg-3002").is_none());
+}
+
+#[test]
+fn shares_the_running_game_until_turned_off() {
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+    let executables: Vec<serde_json::Value> = ["linux", "darwin", "win32"]
+        .iter()
+        .map(|os| serde_json::json!({"name": name, "os": os}))
+        .collect();
+    let mut recording = Recording::demo();
+    recording.entries.push(discidium_replay::Entry::Http {
+        method: "GET".to_owned(),
+        path: "/applications/detectable".to_owned(),
+        request: None,
+        status: 200,
+        response: serde_json::json!([{
+            "id": "77", "name": "Test Game",
+            "executables": executables,
+        }]),
+    });
+    let mut h = Harness::with(recording);
+    let playing = |rt: &Runtime<State>, wanted: bool| {
+        rt.state.backend.replay.as_ref().is_some_and(|fake| {
+            fake.sent()
+                .iter()
+                .rev()
+                .find(|payload| payload["op"] == 3)
+                .is_some_and(|presence| {
+                    let shared = presence["d"]["activities"]
+                        .as_array()
+                        .is_some_and(|activities| {
+                            activities
+                                .iter()
+                                .any(|activity| activity["name"] == "Test Game")
+                        });
+                    shared == wanted
+                })
+        })
+    };
+    h.frames_until(|rt| playing(rt, true));
+    assert_eq!(h.rt.state.games.playing(), Some("Test Game"));
+    h.click("game-activity");
+    h.frames_until(|rt| playing(rt, false));
 }
