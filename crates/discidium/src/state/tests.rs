@@ -1115,3 +1115,35 @@ fn alt_arrows_move_between_channels_and_servers() {
         Some(Place::Home)
     );
 }
+
+#[test]
+fn clicking_an_image_opens_it_large() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "3150", "channel_id": "2101", "content": "", "timestamp": "",
+            "author": {"id": "1001", "username": "ada"},
+            "attachments": [{
+                "id": "9", "filename": "flamegraph.png", "size": 1000,
+                "url": "https://example.invalid/flamegraph.png",
+                "content_type": "image/png", "width": 3200, "height": 1800,
+            }],
+        }),
+    );
+    h.frames_until(|rt| rt.find("file-3150-0").is_some());
+    h.click("file-3150-0");
+    h.frames_until(|rt| rt.find("lightbox").is_some());
+    let lightbox = h.rt.state.client().unwrap().lightbox.clone().unwrap();
+    assert_eq!((lightbox.image.width, lightbox.image.height), (960, 540));
+    h.rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    assert!(h.rt.find("lightbox").is_none());
+}

@@ -247,6 +247,7 @@ pub struct AttachmentItem {
     pub url: String,
     pub size: String,
     pub preview: Option<Preview>,
+    pub full: Option<Preview>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -940,25 +941,38 @@ fn channel_view(
 const PREVIEW_WIDTH: u32 = 400;
 const PREVIEW_HEIGHT: u32 = 300;
 
+const FULL_WIDTH: u32 = 960;
+const FULL_HEIGHT: u32 = 560;
+
 fn fit_preview(width: u32, height: u32) -> (u32, u32) {
-    if width <= PREVIEW_WIDTH && height <= PREVIEW_HEIGHT {
+    fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+}
+
+fn fit(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
+    if width <= max_width && height <= max_height {
         return (width, height);
     }
     let (width, height) = (u64::from(width), u64::from(height));
     let (fitted_width, fitted_height) =
-        if width * u64::from(PREVIEW_HEIGHT) >= height * u64::from(PREVIEW_WIDTH) {
-            (
-                u64::from(PREVIEW_WIDTH),
-                height * u64::from(PREVIEW_WIDTH) / width,
-            )
+        if width * u64::from(max_height) >= height * u64::from(max_width) {
+            (u64::from(max_width), height * u64::from(max_width) / width)
         } else {
             (
-                width * u64::from(PREVIEW_HEIGHT) / height,
-                u64::from(PREVIEW_HEIGHT),
+                width * u64::from(max_height) / height,
+                u64::from(max_height),
             )
         };
-    let clamp = |side: u64| u32::try_from(side.max(1)).unwrap_or(PREVIEW_WIDTH);
+    let clamp = |side: u64| u32::try_from(side.max(1)).unwrap_or(max_width);
     (clamp(fitted_width), clamp(fitted_height))
+}
+
+fn sized(base: &str, (width, height): (u32, u32)) -> Preview {
+    let joiner = if base.contains('?') { '&' } else { '?' };
+    Preview {
+        url: format!("{base}{joiner}width={}&height={}", width * 2, height * 2),
+        width,
+        height,
+    }
 }
 
 fn attachment_item(attachment: &discidium_core::model::Attachment) -> AttachmentItem {
@@ -966,24 +980,20 @@ fn attachment_item(attachment: &discidium_core::model::Attachment) -> Attachment
         .content_type
         .as_deref()
         .is_some_and(|kind| kind.starts_with("image/"));
-    let preview = match (is_image, attachment.width, attachment.height) {
-        (true, Some(width), Some(height)) if width > 0 && height > 0 => {
-            let (width, height) = fit_preview(width, height);
-            let base = attachment.proxy_url.as_deref().unwrap_or(&attachment.url);
-            let joiner = if base.contains('?') { '&' } else { '?' };
-            Some(Preview {
-                url: format!("{base}{joiner}width={}&height={}", width * 2, height * 2),
-                width,
-                height,
-            })
-        }
-        _ => None,
+    let base = attachment.proxy_url.as_deref().unwrap_or(&attachment.url);
+    let (preview, full) = match (is_image, attachment.width, attachment.height) {
+        (true, Some(width), Some(height)) if width > 0 && height > 0 => (
+            Some(sized(base, fit_preview(width, height))),
+            Some(sized(base, fit(width, height, FULL_WIDTH, FULL_HEIGHT))),
+        ),
+        _ => (None, None),
     };
     AttachmentItem {
         name: attachment.filename.clone(),
         url: attachment.url.clone(),
         size: crate::format::file_size(attachment.size),
         preview,
+        full,
     }
 }
 
@@ -1000,13 +1010,7 @@ fn media_preview(media: &serde_json::Value) -> Option<Preview> {
         .or_else(|| media.get("url"))
         .and_then(serde_json::Value::as_str)
         .filter(|url| url.starts_with("https://"))?;
-    let (width, height) = fit_preview(size("width")?, size("height")?);
-    let joiner = if base.contains('?') { '&' } else { '?' };
-    Some(Preview {
-        url: format!("{base}{joiner}width={}&height={}", width * 2, height * 2),
-        width,
-        height,
-    })
+    Some(sized(base, fit_preview(size("width")?, size("height")?)))
 }
 
 fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {

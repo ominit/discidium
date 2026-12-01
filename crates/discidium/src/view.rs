@@ -1,6 +1,7 @@
 mod chat;
 mod context;
 mod friends;
+mod lightbox;
 mod login;
 mod members;
 mod message;
@@ -58,7 +59,13 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                     && !client.snapshot.members.is_empty())
                 .then(|| members::view(&client.snapshot.members, &s.images, p))
             })
-            .children(context::view(client, p)),
+            .children(context::view(client, p))
+            .children(
+                client
+                    .lightbox
+                    .as_ref()
+                    .map(|open| lightbox::view(open, &s.images, p)),
+            ),
     }
 }
 

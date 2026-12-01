@@ -144,6 +144,9 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     for (index, (attachment, loaded)) in message.attachments.iter().zip(&view.previews).enumerate()
     {
         let url = attachment.url.clone();
+        let viewable = attachment.full.is_some();
+        let id = message.id;
+
         let item = match (&attachment.preview, loaded) {
             (Some(preview), Some(image)) => el()
                 .size(preview_size(preview.width), preview_size(preview.height))
@@ -182,8 +185,10 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
                 .cursor(Cursor::Pointer)
                 .role("link")
                 .label(format!("Open {}", attachment.name))
-                .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
-                    if let Err(error) = tx.open_url(&url) {
+                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    if viewable {
+                        s.open_lightbox(id, index);
+                    } else if let Err(error) = tx.open_url(&url) {
                         tracing::warn!(%error, "could not open the attachment");
                     }
                 }),

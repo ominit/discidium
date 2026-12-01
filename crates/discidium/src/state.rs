@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub lightbox: Option<Lightbox>,
     pub search_field: TextEdit,
     pub search: Option<search::Search>,
     pub pins_open: bool,
@@ -118,6 +119,13 @@ const UNREAD_JUMP_AFTER: usize = 8;
 enum Jump {
     Message { id: MessageId, requested: bool },
     Unread,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lightbox {
+    pub image: crate::snapshot::Preview,
+    pub original: String,
+    pub name: String,
 }
 
 pub enum Screen {
@@ -414,6 +422,7 @@ impl State {
                                     embed.image.iter().chain(embed.thumbnail.iter())
                                 }))
                         })
+                        .chain(client.lightbox.iter().map(|lightbox| &lightbox.image))
                         .map(|preview| {
                             let longest = preview.width.max(preview.height);
                             (
@@ -573,6 +582,7 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            lightbox: None,
             search_field: TextEdit::new(""),
             search: None,
             pins_open: false,

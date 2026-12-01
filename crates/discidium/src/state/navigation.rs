@@ -64,6 +64,33 @@ impl State {
         }
     }
 
+    pub fn open_lightbox(&mut self, message: MessageId, attachment: usize) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(item) = client
+            .message(message)
+            .and_then(|message| message.attachments.get(attachment))
+        else {
+            return;
+        };
+        let Some(image) = item.full.clone() else {
+            return;
+        };
+        client.lightbox = Some(Lightbox {
+            image,
+            original: item.url.clone(),
+            name: item.name.clone(),
+        });
+        self.request_images();
+    }
+
+    pub fn close_lightbox(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.lightbox = None;
+        }
+    }
+
     pub fn close_context(&mut self) {
         if let Some(client) = self.client_mut() {
             client.context = None;
