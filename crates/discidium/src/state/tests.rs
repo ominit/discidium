@@ -1055,3 +1055,29 @@ fn searching_lists_matches_and_jumps_to_them() {
     });
     assert!(h.rt.find("search-panel").is_some());
 }
+
+#[test]
+fn discord_message_links_open_in_the_app() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    assert!(
+        h.rt.state
+            .open_link(ChannelId::new(2102), Some(MessageId::new(3202)))
+    );
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.channel == Some(ChannelId::new(2102))
+                && client.highlight == Some(MessageId::new(3202))
+        })
+    });
+    assert!(!h.rt.state.open_link(ChannelId::new(999), None));
+    let link = &h
+        .rt
+        .state
+        .client()
+        .unwrap()
+        .message(MessageId::new(3202))
+        .unwrap()
+        .link;
+    assert_eq!(link, "https://discord.com/channels/2000/2102/3202");
+}

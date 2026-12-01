@@ -438,7 +438,30 @@ fn fallback(
             Some((200, channel))
         }
         ("POST", ["channels", _, "messages", _, "ack"]) => Some((200, json!({"token": null}))),
-        ("GET", ["channels", _, "messages"]) => Some((200, json!([]))),
+        ("GET", ["channels", channel, "messages"]) => {
+            let Some(around) = query("around").and_then(|id| id.parse::<u64>().ok()) else {
+                return Some((200, json!([])));
+            };
+            let mut near: Vec<(u64, Value)> = Shared::lock(&shared.messages)
+                .values()
+                .filter(|message| {
+                    message.get("channel_id").and_then(Value::as_str) == Some(*channel)
+                })
+                .filter_map(|message| {
+                    let id = message.get("id")?.as_str()?.parse::<u64>().ok()?;
+                    Some((id, message.clone()))
+                })
+                .collect();
+            near.sort_by_key(|(id, _)| std::cmp::Reverse(id.abs_diff(around)));
+            near.reverse();
+            near.truncate(50);
+            near.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+            Some((
+                200,
+                Value::Array(near.into_iter().map(|(_, message)| message).collect()),
+            ))
+        }
+
         ("GET", ["channels", _, "pins"]) => Some((200, json!([]))),
 
         ("POST", ["channels", channel, "messages"]) => {

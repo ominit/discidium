@@ -66,6 +66,11 @@ pub enum Endpoint {
         before: Option<MessageId>,
         limit: u8,
     },
+    GetMessagesAround {
+        channel: ChannelId,
+        around: MessageId,
+        limit: u8,
+    },
     CreateMessage {
         channel: ChannelId,
         message: CreateMessage,
@@ -146,6 +151,7 @@ impl Endpoint {
             | Self::GetMessages { .. }
             | Self::GetGuildChannels { .. }
             | Self::GetPins { .. }
+            | Self::GetMessagesAround { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. } => Method::Get,
             Self::CreateMessage { .. }
@@ -210,6 +216,11 @@ impl Endpoint {
             }
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
             Self::GetPins { channel } => format!("/channels/{channel}/pins"),
+            Self::GetMessagesAround {
+                channel,
+                around,
+                limit,
+            } => format!("/channels/{channel}/messages?limit={limit}&around={around}"),
             Self::SearchGuild { guild, content } => format!(
                 "/guilds/{guild}/messages/search?content={}",
                 percent_encode(content)
@@ -269,6 +280,7 @@ impl Endpoint {
             | Self::GetGuildChannels { .. }
             | Self::RemoveRelationship { .. }
             | Self::GetPins { .. }
+            | Self::GetMessagesAround { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. }
             | Self::Raw { body: None, .. } => Ok(None),

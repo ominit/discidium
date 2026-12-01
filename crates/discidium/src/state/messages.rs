@@ -16,6 +16,15 @@ impl State {
         if content.is_empty() {
             return;
         }
+        if client
+            .snapshot
+            .channel
+            .as_ref()
+            .is_some_and(|view| view.detached)
+        {
+            client.session.jump_to_present(channel);
+        }
+
         let reply_to = match std::mem::replace(&mut client.draft, Draft::Message) {
             Draft::Edit { id } => {
                 client.session.edit_message(channel, id, content);
@@ -310,6 +319,16 @@ impl State {
     pub fn dismiss_notice(&mut self) {
         if let Some(client) = self.client_mut() {
             client.notice = None;
+        }
+    }
+
+    pub fn jump_to_present(&mut self) {
+        if let Some(client) = self.client_mut()
+            && let Some(channel) = client.channel
+        {
+            client.highlight = None;
+            client.session.jump_to_present(channel);
+            client.refresh();
         }
     }
 

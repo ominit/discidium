@@ -58,3 +58,17 @@ fn describes_file_sizes() {
         "3.5 GB"
     );
 }
+
+#[test]
+fn reads_discord_message_links() {
+    assert_eq!(
+        message_link("https://discord.com/channels/1/2/3"),
+        Some((ChannelId::new(2), Some(MessageId::new(3))))
+    );
+    assert_eq!(
+        message_link("https://canary.discord.com/channels/@me/2"),
+        Some((ChannelId::new(2), None))
+    );
+    assert_eq!(message_link("https://example.com/channels/1/2/3"), None);
+    assert_eq!(message_link("https://discord.com/channels/1/x"), None);
+}

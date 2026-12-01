@@ -674,3 +674,43 @@ fn tracks_who_is_in_voice_channels() {
     ));
     assert!(voice(&cache).is_empty());
 }
+
+#[test]
+fn an_older_window_stays_detached_until_reset() {
+    let mut cache = ready_cache();
+    let author = user("2", "friend");
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("900", "111", &author, "latest"),
+    ));
+    let old: Vec<Message> = ["100", "101", "102"]
+        .iter()
+        .map(|id| serde_json::from_value(message(id, "111", &author, "old")).unwrap())
+        .collect();
+    cache.show_around(ChannelId::new(111), old);
+    let ids = |cache: &Cache| -> Vec<u64> {
+        cache
+            .messages(ChannelId::new(111))
+            .map(|messages| {
+                messages
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.message.id.get())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(cache.messages(ChannelId::new(111)).unwrap().detached);
+    assert_eq!(ids(&cache), [100, 101, 102]);
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("901", "111", &author, "newer"),
+    ));
+    assert_eq!(ids(&cache), [100, 101, 102]);
+    assert_eq!(
+        cache.channel(ChannelId::new(111)).unwrap().last_message_id,
+        Some(MessageId::new(901))
+    );
+    cache.reset_messages(ChannelId::new(111));
+    assert!(cache.messages(ChannelId::new(111)).is_none());
+}

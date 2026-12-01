@@ -361,6 +361,8 @@ fn action(key: String, label: &str, color: Color, p: &Palette) -> El {
 fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
     let id = message.id;
     let raw = message.raw.clone();
+    let link = message.link.clone();
+
     let mut bar = row()
         .key("message-actions")
         .pt(4.0)
@@ -377,6 +379,14 @@ fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
             action(format!("copy-{id}"), "Copy text", p.text, p).on_press_tx(
                 move |s: &mut State, tx: &mut Tx| {
                     tx.copy(raw.clone());
+                    s.toggle_message_menu(id);
+                },
+            ),
+        )
+        .child(
+            action(format!("link-{id}"), "Copy link", p.text, p).on_press_tx(
+                move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(link.clone());
                     s.toggle_message_menu(id);
                 },
             ),
@@ -499,7 +509,11 @@ fn styled(
         element = element.on_link(|s: &mut State, url: &str, tx: &mut Tx| {
             if let Some(message) = url.strip_prefix("spoiler:").and_then(|id| id.parse().ok()) {
                 s.reveal_spoilers(message);
-            } else if let Err(error) = tx.open_url(url) {
+                return;
+            }
+            let opened = crate::format::message_link(url)
+                .is_some_and(|(channel, message)| s.open_link(channel, message));
+            if !opened && let Err(error) = tx.open_url(url) {
                 tracing::warn!(%error, "could not open the link");
             }
         });

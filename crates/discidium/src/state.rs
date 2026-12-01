@@ -112,16 +112,11 @@ pub enum ContextTarget {
     Channel(ChannelId),
 }
 
-const JUMP_PAGES: u8 = 20;
 const UNREAD_JUMP_AFTER: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Jump {
-    Message {
-        id: MessageId,
-        pages: u8,
-        oldest: Option<MessageId>,
-    },
+    Message { id: MessageId, requested: bool },
     Unread,
 }
 
@@ -694,8 +689,7 @@ impl ClientScreen {
     pub fn jump_to(&mut self, message: MessageId) {
         self.jump = Some(Jump::Message {
             id: message,
-            pages: 0,
-            oldest: None,
+            requested: false,
         });
     }
 
@@ -724,28 +718,30 @@ impl ClientScreen {
                 }
                 false
             }
-            Jump::Message { id, pages, oldest } => {
+            Jump::Message { id, requested } => {
                 if let Some(message) = view.messages.iter().find(|message| message.id == id) {
                     tx.scroll_center(message.key.clone());
                     self.highlight = Some(id);
                     self.jump = None;
                     return true;
                 }
-                if view.reached_start || pages >= JUMP_PAGES {
-                    self.jump = None;
-                    self.notice = Some("That message is too far back to jump to.".to_owned());
-                    return true;
-                }
-                let first = view.messages.first().map(|message| message.id);
-                if first != oldest {
+                if !requested {
                     if let Some(channel) = self.channel {
-                        self.session.load_history(channel);
+                        self.session.load_around(channel, id);
                     }
                     self.jump = Some(Jump::Message {
                         id,
-                        pages: pages.saturating_add(1),
-                        oldest: first,
+                        requested: true,
                     });
+                    return false;
+                }
+                let loading = self
+                    .channel
+                    .is_some_and(|channel| self.session.history_loading(channel));
+                if !loading {
+                    self.jump = None;
+                    self.notice = Some("That message couldn't be found.".to_owned());
+                    return true;
                 }
                 false
             }

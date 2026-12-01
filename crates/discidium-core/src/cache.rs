@@ -53,6 +53,7 @@ pub struct Messages {
     entries: Vec<MessageEntry>,
     pub history_loaded: bool,
     pub reached_start: bool,
+    pub detached: bool,
 }
 
 impl Messages {
@@ -419,6 +420,30 @@ impl Cache {
         }
     }
 
+    pub fn show_around(&mut self, channel: ChannelId, messages: Vec<Message>) {
+        self.version = self.version.wrapping_add(1);
+        for message in &messages {
+            self.users.insert(message.author.id, message.author.clone());
+        }
+        let mut window = Messages {
+            history_loaded: true,
+            detached: true,
+            ..Messages::default()
+        };
+        for message in messages {
+            window.upsert(message, MessageState::Sent);
+        }
+        let latest = self.channels.get(&channel).and_then(|c| c.last_message_id);
+        let newest = window.entries.last().map(|entry| entry.message.id);
+        window.detached = latest.is_some_and(|latest| newest.is_none_or(|newest| newest < latest));
+        self.messages.insert(channel, window);
+    }
+
+    pub fn reset_messages(&mut self, channel: ChannelId) {
+        self.version = self.version.wrapping_add(1);
+        self.messages.remove(&channel);
+    }
+
     pub fn add_pending(&mut self, channel: ChannelId, nonce: MessageId, content: String) -> bool {
         let Some(me) = self.me.clone() else {
             return false;
@@ -695,6 +720,10 @@ impl Cache {
         let messages = self.messages.entry(message.channel_id).or_default();
         if let Some(nonce) = message.nonce_str() {
             messages.take_pending(&nonce);
+        }
+        let newest = messages.entries.last().map(|entry| entry.message.id);
+        if messages.detached && newest.is_some_and(|newest| message.id > newest) {
+            return;
         }
         messages.upsert(message, MessageState::Sent);
     }

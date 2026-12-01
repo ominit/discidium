@@ -1,4 +1,4 @@
-use discidium_core::model::{ChannelId, RoleId, Status, UserId};
+use discidium_core::model::{ChannelId, MessageId, RoleId, Status, UserId};
 
 use jiff::{Timestamp, ZonedDateTime};
 
@@ -10,6 +10,22 @@ pub const fn status_label(status: Status) -> &'static str {
         Status::Invisible => "Invisible",
         Status::Offline | Status::Unknown => "Offline",
     }
+}
+
+pub fn message_link(url: &str) -> Option<(ChannelId, Option<MessageId>)> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let rest = rest
+        .strip_prefix("discord.com/channels/")
+        .or_else(|| rest.strip_prefix("canary.discord.com/channels/"))
+        .or_else(|| rest.strip_prefix("ptb.discord.com/channels/"))
+        .or_else(|| rest.strip_prefix("discordapp.com/channels/"))?;
+    let mut parts = rest.split(['/', '?', '#']);
+    let _guild = parts.next()?;
+    let channel: ChannelId = parts.next()?.parse().ok()?;
+    let message = parts.next().and_then(|id| id.parse().ok());
+    Some((channel, message))
 }
 
 pub fn file_size(bytes: u64) -> String {

@@ -595,6 +595,62 @@ impl Session {
         });
     }
 
+    pub fn load_around(&self, channel: ChannelId, around: MessageId) {
+        let first_load = self
+            .shared
+            .loading_history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(channel);
+        if !first_load {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let loaded = shared
+                .request(Endpoint::GetMessagesAround {
+                    channel,
+                    around,
+                    limit: HISTORY_PAGE,
+                })
+                .await;
+            shared
+                .loading_history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&channel);
+            match loaded {
+                Ok(response) => {
+                    let messages: Vec<Message> =
+                        serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter_map(|item| serde_json::from_value(item).ok())
+                            .collect();
+                    shared.cache_mut().show_around(channel, messages);
+                    shared.publish(&ClientEvent::HistoryLoaded { channel });
+                }
+                Err(error) => shared.publish(&ClientEvent::HistoryFailed {
+                    channel,
+                    error: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    pub fn history_loading(&self, channel: ChannelId) -> bool {
+        self.shared
+            .loading_history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&channel)
+    }
+
+    pub fn jump_to_present(&self, channel: ChannelId) {
+        self.shared.cache_mut().reset_messages(channel);
+        self.load_history(channel);
+    }
+
     pub fn load_history(&self, channel: ChannelId) {
         let (before, reached_start) =
             self.cache()

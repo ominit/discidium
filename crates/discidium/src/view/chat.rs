@@ -72,9 +72,45 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
             ),
         );
     };
-    pane.child(header(client, channel, p))
-        .child(messages(channel, p))
-        .child(typing(channel, p))
+    let pane = pane
+        .child(header(client, channel, p))
+        .child(messages(channel, p));
+    let pane = if channel.detached {
+        pane.child(
+            row()
+                .key("detached-bar")
+                .w_full()
+                .h(32.0)
+                .px(16.0)
+                .center_y()
+                .justify_between()
+                .fill(p.rail)
+                .child(
+                    text("You're viewing older messages")
+                        .font(SMALL)
+                        .color(p.muted),
+                )
+                .child(
+                    row()
+                        .key("jump-present")
+                        .h(24.0)
+                        .px(10.0)
+                        .center_y()
+                        .radius(4.0)
+                        .fill(p.accent)
+                        .hover(p.hover)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Jump to present")
+                        .focusable(true)
+                        .on_press(|s: &mut State| s.jump_to_present())
+                        .child(text("Jump to present").font(SMALL).color(Color::WHITE)),
+                ),
+        )
+    } else {
+        pane
+    };
+    pane.child(typing(channel, p))
         .child(composer(client, channel, images, p))
 }
 

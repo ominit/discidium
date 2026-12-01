@@ -290,6 +290,7 @@ pub struct MessageItem {
     pub attachments: Vec<AttachmentItem>,
     pub reply: Option<String>,
     pub reply_to: Option<MessageId>,
+    pub link: String,
     pub platforms: Vec<Platform>,
     pub version: u64,
 }
@@ -305,6 +306,7 @@ pub struct ChannelView {
     pub reached_start: bool,
     pub typing: Option<String>,
     pub can_send: bool,
+    pub detached: bool,
     pub reaction_choices: Vec<ReactionChoice>,
 }
 
@@ -906,7 +908,12 @@ fn channel_view(
                 .map(|replied| replied.id),
             reply,
             platforms: author_platforms,
-
+            link: format!(
+                "https://discord.com/channels/{}/{}/{}",
+                guild.map_or_else(|| "@me".to_owned(), |guild| guild.to_string()),
+                channel.id,
+                message.id
+            ),
             version: hasher.finish(),
         });
     }
@@ -924,6 +931,8 @@ fn channel_view(
         messages,
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),
+        detached: state.is_some_and(|state| state.detached),
+
         typing,
     }
 }

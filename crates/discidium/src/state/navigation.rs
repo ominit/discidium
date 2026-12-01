@@ -220,6 +220,31 @@ impl State {
         }
     }
 
+    pub fn open_link(&mut self, channel: ChannelId, message: Option<MessageId>) -> bool {
+        let known = self
+            .client()
+            .is_some_and(|client| client.session.cache().channel(channel).is_some());
+        if !known {
+            return false;
+        }
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        if client.channel != Some(channel) {
+            let guild = client
+                .session
+                .cache()
+                .channel(channel)
+                .and_then(|channel| channel.guild_id);
+            client.place = guild.map_or(Place::Home, Place::Guild);
+            client.open(channel);
+        }
+        if let Some(message) = message {
+            client.jump_to(message);
+        }
+        true
+    }
+
     pub(super) fn reveal_channel(&mut self, channel: ChannelId) {
         let Some(client) = self.client_mut() else {
             return;
