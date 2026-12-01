@@ -198,3 +198,21 @@ fn set(items: &mut Vec<Option<ListItem>>, index: usize, item: ListItem) {
         *slot = Some(item);
     }
 }
+
+impl Cache {
+    pub fn member_roles(&self, guild: GuildId, user: UserId) -> Vec<&Role> {
+        let (Some(member), Some(info)) = (
+            self.guild_members.get(&(guild, user)),
+            self.guilds.get(&guild),
+        ) else {
+            return Vec::new();
+        };
+        let mut roles: Vec<&Role> = info
+            .roles
+            .iter()
+            .filter(|role| role.id.get() != guild.get() && member.roles.contains(&role.id))
+            .collect();
+        roles.sort_by_key(|role| std::cmp::Reverse((role.position, role.id)));
+        roles
+    }
+}

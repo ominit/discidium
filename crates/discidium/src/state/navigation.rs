@@ -51,6 +51,13 @@ impl State {
         }
     }
 
+    pub fn open_profile(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client_mut() {
+            client.profile = (client.profile != Some(user)).then_some(user);
+            client.refresh();
+        }
+    }
+
     pub fn toggle_folder(&mut self, folder: i64) {
         if let Some(client) = self.client_mut()
             && !client.open_folders.remove(&folder)
@@ -74,6 +81,11 @@ impl State {
         }
         if client.menu.take().is_some() {
             client.confirm_delete = None;
+            client.react_picker = None;
+            return true;
+        }
+        if client.profile.take().is_some() {
+            client.refresh();
             return true;
         }
         if client.draft == Draft::Message {

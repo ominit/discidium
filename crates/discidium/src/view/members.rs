@@ -53,7 +53,7 @@ pub fn view(rows: &[MemberRow], images: &Images, p: &Palette) -> El {
                         .cursor(Cursor::Pointer)
                         .role("button")
                         .label(name.clone())
-                        .on_press(move |s: &mut State| s.open_dm(user))
+                        .on_press(move |s: &mut State| s.open_profile(user))
                         .opacity(if offline { 0.45 } else { 1.0 })
                         .child(
                             el().size(32.0, 32.0)

@@ -322,6 +322,7 @@ pub struct Snapshot {
     pub home_selected: bool,
     pub home_mentions: u32,
     pub rail: Vec<RailItem>,
+    pub profile: Option<ProfileView>,
     pub friends: Vec<FriendItem>,
     pub custom_status: Option<String>,
     pub sidebar_title: String,
@@ -338,14 +339,38 @@ impl Snapshot {
     }
 }
 
-pub fn build(
-    cache: &Cache,
-    place: Place,
-    selected: Option<ChannelId>,
-    now: Instant,
-    today: &ZonedDateTime,
-    unread_from: Option<MessageId>,
-) -> Snapshot {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Focus {
+    pub place: Place,
+    pub channel: Option<ChannelId>,
+    pub unread_from: Option<MessageId>,
+    pub profile: Option<UserId>,
+}
+
+impl Focus {
+    pub const fn at(place: Place, channel: Option<ChannelId>) -> Self {
+        Self {
+            place,
+            channel,
+            unread_from: None,
+            profile: None,
+        }
+    }
+}
+
+pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) -> Snapshot {
+    let Focus {
+        place,
+        channel: selected,
+        unread_from,
+        profile,
+    } = *focus;
+    let guild_of = match place {
+        Place::Guild(guild) => Some(guild),
+        Place::Home => None,
+    };
+    let profile = profile.and_then(|user| profile_view(cache, guild_of, user, today));
+
     let me = cache.me().map(|me| Person {
         id: me.id,
         avatar: me.avatar_url(AVATAR_SIZE),
@@ -435,6 +460,7 @@ pub fn build(
         home_mentions,
         members,
         rail,
+        profile,
         friends: if place == Place::Home {
             friend_items(cache)
         } else {
@@ -445,6 +471,59 @@ pub fn build(
         channels,
         channel,
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileView {
+    pub id: UserId,
+    pub name: String,
+    pub username: String,
+    pub initials: String,
+    pub avatar: Option<String>,
+    pub status: Status,
+    pub platforms: Vec<Platform>,
+    pub roles: Vec<(String, Option<u32>)>,
+    pub created: String,
+    pub bot: bool,
+    pub own: bool,
+    pub relationship: Option<RelationshipKind>,
+}
+
+fn profile_view(
+    cache: &Cache,
+    guild: Option<GuildId>,
+    id: UserId,
+    today: &ZonedDateTime,
+) -> Option<ProfileView> {
+    let user = cache.user(id)?;
+    let name = guild
+        .and_then(|guild| cache.nickname(guild, id))
+        .unwrap_or_else(|| user.display_name())
+        .to_owned();
+    Some(ProfileView {
+        id,
+        initials: initials(&name),
+        name,
+        username: user.username.clone(),
+        avatar: user.avatar_url(AVATAR_SIZE),
+        status: cache
+            .presence(id)
+            .map_or(Status::Offline, |presence| presence.status),
+        platforms: platforms(cache, id),
+        roles: guild
+            .map(|guild| {
+                cache
+                    .member_roles(guild, id)
+                    .into_iter()
+                    .map(|role| (role.name.clone(), (role.color != 0).then_some(role.color)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        created: day_label(id.timestamp_ms(), today),
+        bot: user.bot,
+        own: cache.me().is_some_and(|me| me.id == id),
+        relationship: cache.relationship(id),
+    })
 }
 
 fn friend_items(cache: &Cache) -> Vec<FriendItem> {

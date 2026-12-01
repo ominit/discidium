@@ -648,12 +648,16 @@ fn guild_channels_show_the_member_list() {
 }
 
 #[test]
-fn clicking_a_member_opens_a_direct_message() {
+fn clicking_a_member_shows_their_profile() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("member-1001").is_some());
     h.click("member-1001");
+    h.frames_until(|rt| rt.find("profile-message").is_some());
+    let texts = h.texts();
+    assert!(texts.iter().any(|text| text == "Maintainer"), "{texts:?}");
+    h.click("profile-message");
     h.frames_until(|rt| {
         rt.state
             .client()
@@ -785,4 +789,23 @@ fn reacting_from_the_picker_adds_a_reaction() {
             .first()
             .is_some_and(|reaction| reaction.me && reaction.label == "👍")
     );
+}
+
+#[test]
+fn clicking_an_author_opens_and_escape_closes_the_profile() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("author-3004").is_some());
+    h.click("author-3004");
+    h.frames_until(|rt| rt.find("profile").is_some());
+    assert!(h.rt.find("member-1001").is_none());
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    assert!(h.rt.find("profile").is_none());
+    assert!(h.rt.find("member-1001").is_some());
 }

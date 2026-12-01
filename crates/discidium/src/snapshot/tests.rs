@@ -7,11 +7,9 @@ fn snapshot(place: Place, channel: Option<u64>) -> Snapshot {
     let cache = demo::cache(&Recording::demo());
     build(
         &cache,
-        place,
-        channel.map(ChannelId::new),
+        &Focus::at(place, channel.map(ChannelId::new)),
         Instant::now(),
         &ZonedDateTime::now(),
-        None,
     )
 }
 
@@ -89,11 +87,9 @@ fn consecutive_messages_from_one_author_share_a_header() {
     }
     let view = build(
         &cache,
-        Place::Guild(GuildId::new(2000)),
-        Some(channel),
+        &Focus::at(Place::Guild(GuildId::new(2000)), Some(channel)),
         Instant::now(),
         &ZonedDateTime::now(),
-        None,
     )
     .channel
     .unwrap();
@@ -217,11 +213,9 @@ fn read_only_channels_block_the_composer() {
     let view = |id: u64| {
         build(
             &cache,
-            Place::Guild(GuildId::new(2000)),
-            Some(ChannelId::new(id)),
+            &Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(id))),
             Instant::now(),
             &ZonedDateTime::now(),
-            None,
         )
         .channel
         .unwrap()
@@ -247,11 +241,9 @@ fn describes_system_messages_and_stickers() {
     }
     let view = build(
         &cache,
-        Place::Guild(GuildId::new(2000)),
-        Some(ChannelId::new(2101)),
+        &Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(2101))),
         Instant::now(),
         &ZonedDateTime::now(),
-        None,
     )
     .channel
     .unwrap();
@@ -297,11 +289,12 @@ fn marks_new_messages_mentions_and_role_colors() {
     let cache = demo::cache(&Recording::demo());
     let view = build(
         &cache,
-        Place::Guild(GuildId::new(2000)),
-        Some(ChannelId::new(2101)),
+        &Focus {
+            unread_from: Some(MessageId::new(3003)),
+            ..Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(2101)))
+        },
         Instant::now(),
         &ZonedDateTime::now(),
-        Some(MessageId::new(3003)),
     )
     .channel
     .unwrap();

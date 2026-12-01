@@ -80,13 +80,21 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     };
     let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
     if message.header {
+        let author = message.author_id;
         let mut heading = row().gap(8.0).center_y().child(
-            text(message.author.as_str()).font(NAME).color(
-                message
-                    .author_color
-                    .and_then(super::discord_color)
-                    .unwrap_or(p.text),
-            ),
+            el().key(format!("author-{}", message.id))
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(message.author.clone())
+                .on_press(move |s: &mut State| s.open_profile(author))
+                .child(
+                    text(message.author.as_str()).font(NAME).color(
+                        message
+                            .author_color
+                            .and_then(super::discord_color)
+                            .unwrap_or(p.text),
+                    ),
+                ),
         );
         if show_platforms && !message.platforms.is_empty() {
             heading = heading.child(super::sidebar::platform_badges(&message.platforms, p));
@@ -211,7 +219,16 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         body = body.child(picker(message.id, choices, p));
     }
     let gutter = if message.header {
-        avatar(&message.initials, message.author_id.get(), 40.0, view.image)
+        let author = message.author_id;
+        el().size(40.0, 40.0)
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut State| s.open_profile(author))
+            .child(avatar(
+                &message.initials,
+                message.author_id.get(),
+                40.0,
+                view.image,
+            ))
     } else {
         el().w(40.0)
     };

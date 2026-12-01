@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub profile: Option<discidium_core::model::UserId>,
     pub react_picker: Option<MessageId>,
     pub friends_tab: crate::snapshot::FriendsTab,
     pub completion: Option<completion::Completion>,
@@ -535,6 +536,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            profile: None,
+
             react_picker: None,
 
             friends_tab: crate::snapshot::FriendsTab::default(),
@@ -595,11 +598,13 @@ impl ClientScreen {
         let version = cache.version();
         let snapshot = snapshot::build(
             &cache,
-            self.place,
-            self.channel,
+            &snapshot::Focus {
+                unread_from: self.unread_from,
+                profile: self.profile,
+                ..snapshot::Focus::at(self.place, self.channel)
+            },
             Instant::now(),
             &ZonedDateTime::now(),
-            self.unread_from,
         );
         drop(cache);
         self.seen_version = Some(version);

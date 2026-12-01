@@ -25,3 +25,9 @@ impl Cache {
         }
     }
 }
+
+impl Cache {
+    pub fn relationship(&self, user: UserId) -> Option<RelationshipKind> {
+        self.relationships.get(&user).copied()
+    }
+}

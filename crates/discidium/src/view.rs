@@ -3,6 +3,7 @@ mod friends;
 mod login;
 mod members;
 mod message;
+mod profile;
 mod rail;
 mod settings;
 mod sidebar;
@@ -12,7 +13,8 @@ use std::sync::OnceLock;
 
 use rune::{Color, Cx, El, col, el, oklch, text};
 
-use crate::palette::{BODY, LABEL, Palette};
+use crate::palette::{BODY, LABEL, Palette, TITLE};
+
 use crate::state::{Screen, State};
 
 pub fn palette() -> &'static Palette {
@@ -41,12 +43,14 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             } else {
                 chat::view(client, s.platform_indicators, &s.images, p)
             })
-            .children(
+            .children(if let Some(profile) = &client.snapshot.profile {
+                Some(profile::view(profile, s.platform_indicators, &s.images, p))
+            } else {
                 (!client.settings_open
                     && client.channel.is_some()
                     && !client.snapshot.members.is_empty())
-                .then(|| members::view(&client.snapshot.members, &s.images, p)),
-            ),
+                .then(|| members::view(&client.snapshot.members, &s.images, p))
+            }),
     }
 }
 
@@ -89,5 +93,9 @@ fn avatar(initials: &str, seed: u64, size: f32, image: Option<&rune::image::Imag
         .radius(size / 2.0)
         .fill(avatar_color(seed))
         .center()
-        .child(text(initials).font(LABEL).color(Color::WHITE))
+        .child(
+            text(initials)
+                .font(if size >= 64.0 { TITLE } else { LABEL })
+                .color(Color::WHITE),
+        )
 }
