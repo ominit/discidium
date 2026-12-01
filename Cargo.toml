@@ -2,6 +2,7 @@
 members = [
   "crates/discidium",
   "crates/discidium-gateway",
+  "crates/discidium-http",
   "crates/discidium-model",
 ]
 resolver = "3"
@@ -77,7 +78,15 @@ strip = true
 
 [workspace.dependencies]
 discidium-gateway = { path = "crates/discidium-gateway" }
+discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
+
+axum = { default-features = false, features = [
+  "http1",
+  "tokio",
+  "ws",
+], version = "0.8.9" }
+reqwest = "0.13.5"
 
 serde = { features = ["derive"], version = "1.0.229" }
 serde_json = { features = ["raw_value"], version = "1.0.154" }

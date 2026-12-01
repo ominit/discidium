@@ -1,0 +1,133 @@
+use std::fmt::Write as _;
+
+use discidium_model::{ChannelId, GuildId, MessageId};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Method {
+    Get,
+    Post,
+    Patch,
+    Put,
+    Delete,
+}
+
+impl Method {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Patch => "PATCH",
+            Self::Put => "PUT",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CreateMessage {
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
+    #[serde(default)]
+    pub tts: bool,
+    #[serde(default)]
+    pub flags: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Endpoint {
+    CurrentUser,
+    GetMessages {
+        channel: ChannelId,
+        before: Option<MessageId>,
+        limit: u8,
+    },
+    CreateMessage {
+        channel: ChannelId,
+        message: CreateMessage,
+    },
+    TriggerTyping {
+        channel: ChannelId,
+    },
+    GetGuildChannels {
+        guild: GuildId,
+    },
+    Raw {
+        method: Method,
+        path: String,
+        body: Option<serde_json::Value>,
+    },
+}
+
+impl Endpoint {
+    pub const fn method(&self) -> Method {
+        match self {
+            Self::CurrentUser | Self::GetMessages { .. } | Self::GetGuildChannels { .. } => {
+                Method::Get
+            }
+            Self::CreateMessage { .. } | Self::TriggerTyping { .. } => Method::Post,
+            Self::Raw { method, .. } => *method,
+        }
+    }
+
+    pub fn path(&self) -> String {
+        match self {
+            Self::CurrentUser => "/users/@me".to_owned(),
+            Self::GetMessages {
+                channel,
+                before,
+                limit,
+            } => {
+                let mut path = format!("/channels/{channel}/messages?limit={limit}");
+                if let Some(before) = before {
+                    let _ = write!(path, "&before={before}");
+                }
+                path
+            }
+            Self::CreateMessage { channel, .. } => format!("/channels/{channel}/messages"),
+            Self::TriggerTyping { channel } => format!("/channels/{channel}/typing"),
+            Self::GetGuildChannels { guild } => format!("/guilds/{guild}/channels"),
+            Self::Raw { path, .. } => path.clone(),
+        }
+    }
+
+    pub fn body(&self) -> serde_json::Result<Option<String>> {
+        match self {
+            Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
+            Self::Raw {
+                body: Some(body), ..
+            } => serde_json::to_string(body).map(Some),
+            Self::CurrentUser
+            | Self::GetMessages { .. }
+            | Self::TriggerTyping { .. }
+            | Self::GetGuildChannels { .. }
+            | Self::Raw { body: None, .. } => Ok(None),
+        }
+    }
+}
+
+pub fn route_key(method: Method, path: &str) -> String {
+    let path = path.split('?').next().unwrap_or_default();
+    let mut key = String::from(method.as_str());
+    let mut previous = "";
+    let mut major_seen = false;
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        key.push('/');
+        let is_id = segment.bytes().all(|byte| byte.is_ascii_digit());
+        let is_major = matches!(previous, "channels" | "guilds" | "webhooks") && !major_seen;
+        if is_id && !is_major {
+            key.push_str(":id");
+        } else {
+            key.push_str(segment);
+        }
+        if is_id && is_major {
+            major_seen = true;
+        }
+        previous = segment;
+    }
+    key
+}
+
+#[cfg(test)]
+mod tests;
