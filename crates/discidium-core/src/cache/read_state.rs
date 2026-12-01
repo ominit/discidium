@@ -1,3 +1,5 @@
+use discidium_model::GuildSettings;
+
 use super::*;
 
 impl Cache {
@@ -87,5 +89,65 @@ impl Cache {
             self.version = self.version.wrapping_add(1);
         }
         changed.then_some(last)
+    }
+}
+
+impl Cache {
+    pub fn is_guild_muted(&self, guild: GuildId) -> bool {
+        self.muted_guilds.contains(&guild)
+    }
+
+    pub fn is_channel_muted(&self, channel: ChannelId) -> bool {
+        self.muted_channels.contains(&channel)
+    }
+
+    pub fn set_guild_muted(&mut self, guild: GuildId, muted: bool) {
+        self.version = self.version.wrapping_add(1);
+        if muted {
+            self.muted_guilds.insert(guild);
+        } else {
+            self.muted_guilds.remove(&guild);
+        }
+    }
+
+    pub fn set_channel_muted(&mut self, channel: ChannelId, muted: bool) {
+        self.version = self.version.wrapping_add(1);
+        if muted {
+            self.muted_channels.insert(channel);
+        } else {
+            self.muted_channels.remove(&channel);
+        }
+    }
+
+    pub fn unread_in_guild(&self, guild: GuildId) -> Vec<(ChannelId, MessageId)> {
+        let Some(info) = self.guilds.get(&guild) else {
+            return Vec::new();
+        };
+        info.channels
+            .iter()
+            .filter_map(|id| self.channels.get(id))
+            .filter(|channel| {
+                channel.kind.has_text()
+                    && (self.is_unread(channel) || self.mentions(channel.id) > 0)
+            })
+            .filter_map(|channel| Some((channel.id, channel.last_message_id?)))
+            .collect()
+    }
+
+    pub(super) fn apply_guild_settings(&mut self, settings: &GuildSettings) {
+        if let Some(guild) = settings.guild_id {
+            if settings.muted {
+                self.muted_guilds.insert(guild);
+            } else {
+                self.muted_guilds.remove(&guild);
+            }
+        }
+        for channel in &settings.channel_overrides {
+            if channel.muted {
+                self.muted_channels.insert(channel.channel_id);
+            } else {
+                self.muted_channels.remove(&channel.channel_id);
+            }
+        }
     }
 }

@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use discidium_model::GuildId;
 use discidium_replay::{FakeDiscord, Recording};
 use serde_json::json;
 

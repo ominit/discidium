@@ -111,6 +111,13 @@ pub enum Endpoint {
     AcceptFriend {
         user: discidium_model::UserId,
     },
+    AckBulk {
+        read_states: Vec<(ChannelId, MessageId)>,
+    },
+    UpdateGuildSettings {
+        guild: GuildId,
+        settings: serde_json::Value,
+    },
     RemoveRelationship {
         user: discidium_model::UserId,
     },
@@ -130,8 +137,9 @@ impl Endpoint {
             Self::CreateMessage { .. }
             | Self::UploadMessage { .. }
             | Self::TriggerTyping { .. }
-            | Self::AckMessage { .. } => Method::Post,
-            Self::EditMessage { .. } => Method::Patch,
+            | Self::AckMessage { .. }
+            | Self::AckBulk { .. } => Method::Post,
+            Self::EditMessage { .. } | Self::UpdateGuildSettings { .. } => Method::Patch,
             Self::AddReaction { .. } | Self::AcceptFriend { .. } => Method::Put,
             Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. }
@@ -186,6 +194,10 @@ impl Endpoint {
             Self::AcceptFriend { user } | Self::RemoveRelationship { user } => {
                 format!("/users/@me/relationships/{user}")
             }
+            Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
+            Self::UpdateGuildSettings { guild, .. } => {
+                format!("/users/@me/guilds/{guild}/settings")
+            }
             Self::Raw { path, .. } => path.clone(),
         }
     }
@@ -195,6 +207,21 @@ impl Endpoint {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
             Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
             Self::AcceptFriend { .. } => Ok(Some("{}".to_owned())),
+            Self::AckBulk { read_states } => {
+                let read_states: Vec<serde_json::Value> = read_states
+                    .iter()
+                    .map(|(channel, message)| {
+                        serde_json::json!({
+                            "channel_id": channel,
+                            "message_id": message,
+                            "read_state_type": 0,
+                        })
+                    })
+                    .collect();
+                serde_json::to_string(&serde_json::json!({ "read_states": read_states })).map(Some)
+            }
+            Self::UpdateGuildSettings { settings, .. } => serde_json::to_string(settings).map(Some),
+
             Self::OpenDm { recipient, as_bot } => {
                 let body = if *as_bot {
                     serde_json::json!({ "recipient_id": recipient })

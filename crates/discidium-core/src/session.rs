@@ -9,7 +9,7 @@ use discidium_http::{
 };
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
-use discidium_model::{ChannelId, Message, MessageId, ReactionEmoji};
+use discidium_model::{ChannelId, GuildId, Message, MessageId, ReactionEmoji, UserId};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
@@ -309,18 +309,61 @@ impl Session {
         });
     }
 
-    pub fn accept_friend(&self, user: discidium_model::UserId) {
-        self.relationship_request(Endpoint::AcceptFriend { user }, "accept the friend request");
+    pub fn mark_guild_read(&self, guild: GuildId) {
+        let read_states = {
+            let mut cache = self.shared.cache_mut();
+            let unread = cache.unread_in_guild(guild);
+            for (channel, _) in &unread {
+                cache.mark_read(*channel);
+            }
+            unread
+        };
+        if read_states.is_empty() || !self.capabilities().server_read_state {
+            return;
+        }
+        self.background_request(Endpoint::AckBulk { read_states }, "mark the server as read");
     }
 
-    pub fn remove_relationship(&self, user: discidium_model::UserId) {
-        self.relationship_request(
+    pub fn set_guild_muted(&self, guild: GuildId, muted: bool) {
+        self.shared.cache_mut().set_guild_muted(guild, muted);
+        if self.capabilities().server_read_state {
+            self.background_request(
+                Endpoint::UpdateGuildSettings {
+                    guild,
+                    settings: serde_json::json!({ "muted": muted }),
+                },
+                "change the server's notifications",
+            );
+        }
+    }
+
+    pub fn set_channel_muted(&self, guild: GuildId, channel: ChannelId, muted: bool) {
+        self.shared.cache_mut().set_channel_muted(channel, muted);
+        if self.capabilities().server_read_state {
+            self.background_request(
+                Endpoint::UpdateGuildSettings {
+                    guild,
+                    settings: serde_json::json!({
+                        "channel_overrides": { channel.to_string(): { "muted": muted } },
+                    }),
+                },
+                "change the channel's notifications",
+            );
+        }
+    }
+
+    pub fn accept_friend(&self, user: UserId) {
+        self.background_request(Endpoint::AcceptFriend { user }, "accept the friend request");
+    }
+
+    pub fn remove_relationship(&self, user: UserId) {
+        self.background_request(
             Endpoint::RemoveRelationship { user },
             "update the friend list",
         );
     }
 
-    fn relationship_request(&self, endpoint: Endpoint, action: &'static str) {
+    fn background_request(&self, endpoint: Endpoint, action: &'static str) {
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             if let Err(error) = shared.request(endpoint).await {
@@ -364,7 +407,7 @@ impl Session {
         });
     }
 
-    pub fn open_dm(&self, recipient: discidium_model::UserId) {
+    pub fn open_dm(&self, recipient: UserId) {
         let shared = Arc::clone(&self.shared);
         let as_bot = self.kind() == AccountKind::Bot;
         self.runtime.spawn(async move {
@@ -567,7 +610,7 @@ impl Session {
         }
     }
 
-    pub fn subscribe_members(&self, guild: discidium_model::GuildId, channel: ChannelId) {
+    pub fn subscribe_members(&self, guild: GuildId, channel: ChannelId) {
         if self.kind() != AccountKind::User {
             return;
         }

@@ -5,7 +5,7 @@ use super::{avatar_color, badge};
 use crate::images::Images;
 use crate::palette::{BADGE, LABEL, Palette};
 use crate::snapshot::{FolderItem, GuildItem, RailItem};
-use crate::state::{ClientScreen, State};
+use crate::state::{ClientScreen, ContextTarget, State};
 
 const SLOT: f32 = 48.0;
 const GAP: f32 = 8.0;
@@ -16,6 +16,7 @@ struct Item<'a> {
     face: El,
     fill: Color,
     square: bool,
+    context: Option<ContextTarget>,
     selected: bool,
     unread: bool,
     mentions: u32,
@@ -46,6 +47,12 @@ fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'stat
         .focusable(true)
         .on_press_tx(press)
         .child(item.face);
+    let button = match item.context {
+        Some(target) => button.on_secondary_press(move |s: &mut State, _press, _tx: &mut Tx| {
+            s.open_context(target);
+        }),
+        None => button,
+    };
     let mut slot = row().w(72.0).h(SLOT).center().child(button);
     if let Some(height) = marker {
         slot = slot.child(
@@ -108,6 +115,7 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
             ),
             fill: Color::TRANSPARENT,
             square: false,
+            context: Some(ContextTarget::Guild(id)),
             selected: guild.selected,
             unread: guild.unread,
             mentions: guild.mentions,
@@ -166,6 +174,7 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
                 color.mix(p.rail, 0.6)
             },
             square: true,
+            context: None,
 
             selected: !open && folder.selected,
             unread: !open && folder.unread,
@@ -205,6 +214,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                 p.sidebar
             },
             square: false,
+            context: None,
             selected: snapshot.home_selected,
             unread: false,
             mentions: snapshot.home_mentions,

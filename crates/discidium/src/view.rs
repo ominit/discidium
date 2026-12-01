@@ -1,4 +1,5 @@
 mod chat;
+mod context;
 mod friends;
 mod login;
 mod members;
@@ -50,7 +51,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                     && client.channel.is_some()
                     && !client.snapshot.members.is_empty())
                 .then(|| members::view(&client.snapshot.members, &s.images, p))
-            }),
+            })
+            .children(context::view(client, p)),
     }
 }
 

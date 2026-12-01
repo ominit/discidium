@@ -59,7 +59,7 @@ pub struct GuildSettings {
     pub guild_id: Option<GuildId>,
     #[serde(default)]
     pub muted: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub channel_overrides: Vec<ChannelOverride>,
 }
 

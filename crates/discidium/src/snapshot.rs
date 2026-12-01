@@ -33,6 +33,7 @@ pub struct Person {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuildItem {
     pub id: GuildId,
+    pub muted: bool,
     pub icon: Option<String>,
     pub name: String,
     pub initials: String,
@@ -165,6 +166,7 @@ pub struct ChannelItem {
     pub platforms: Vec<Platform>,
     pub unread: bool,
     pub mentions: u32,
+    pub muted: bool,
     pub voice: Vec<VoiceUser>,
 }
 
@@ -390,6 +392,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         let (unread, mentions) = cache.guild_activity(guild.id);
         GuildItem {
             id: guild.id,
+            muted: cache.is_guild_muted(guild.id),
             icon: guild.icon_url(AVATAR_SIZE),
             initials: initials(&name),
             name,
@@ -622,6 +625,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         platforms,
         unread: cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
+        muted: cache.is_channel_muted(channel.id),
         voice: Vec::new(),
     }
 }
@@ -659,6 +663,8 @@ fn guild_item(
         platforms: Vec::new(),
         unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
+        muted: cache.is_channel_muted(channel.id),
+
         voice: cache
             .voice_members(channel)
             .into_iter()

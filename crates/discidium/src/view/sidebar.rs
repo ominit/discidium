@@ -1,13 +1,13 @@
 use discidium_core::ConnectionState;
 use discidium_core::model::{ChannelId, Status};
 
-use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
 
 use super::{avatar, badge};
 use crate::images::Images;
 use crate::palette::{BADGE, CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
 use crate::snapshot::{ChannelItem, ChannelLook, Place, Platform, VoiceUser};
-use crate::state::{ClientScreen, State};
+use crate::state::{ClientScreen, ContextTarget, State};
 
 pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
     let platform_indicators = s.platform_indicators;
@@ -176,7 +176,10 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, images: &Images, p
             .hover(p.hover)
             .cursor(Cursor::Pointer)
             .focusable(true)
-            .on_press(move |s: &mut State| s.select_channel(id));
+            .on_press(move |s: &mut State| s.select_channel(id))
+            .on_secondary_press(move |s: &mut State, _press, _tx: &mut Tx| {
+                s.open_context(ContextTarget::Channel(id));
+            });
     }
     if item.voice.is_empty() {
         return entry;

@@ -458,6 +458,8 @@ fn fallback(
             );
             Some((204, Value::Null))
         }
+        ("PATCH", ["users", "@me", "guilds", _, "settings"]) => Some((200, json!({}))),
+        ("POST", ["read-states", "ack-bulk"]) => Some((204, Value::Null)),
         ("PUT", ["users", "@me", "relationships", id]) => {
             shared.broadcast(
                 "RELATIONSHIP_ADD",

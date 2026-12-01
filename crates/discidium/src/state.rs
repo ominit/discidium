@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub context: Option<ContextTarget>,
     pub profile: Option<discidium_core::model::UserId>,
     pub react_picker: Option<MessageId>,
     pub friends_tab: crate::snapshot::FriendsTab,
@@ -98,6 +99,12 @@ pub struct ClientScreen {
     save_on_connect: bool,
     connected_once: bool,
     token: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextTarget {
+    Guild(GuildId),
+    Channel(ChannelId),
 }
 
 pub enum Screen {
@@ -544,6 +551,7 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            context: None,
             profile: None,
 
             react_picker: None,

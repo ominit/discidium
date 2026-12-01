@@ -296,6 +296,7 @@ impl Cache {
             Event::RelationshipRemove(relationship) => {
                 self.relationships.remove(&relationship.id);
             }
+            Event::GuildSettingsUpdate(settings) => self.apply_guild_settings(settings),
             Event::VoiceStateUpdate(state) => {
                 if let Some(guild) = state.guild_id {
                     self.set_voice_state(guild, state);
@@ -517,16 +518,7 @@ impl Cache {
             self.set_relationship(relationship);
         }
         for settings in &ready.user_guild_settings.0 {
-            if let Some(guild) = settings.guild_id
-                && settings.muted
-            {
-                self.muted_guilds.insert(guild);
-            }
-            for channel in &settings.channel_overrides {
-                if channel.muted {
-                    self.muted_channels.insert(channel.channel_id);
-                }
-            }
+            self.apply_guild_settings(settings);
         }
     }
 

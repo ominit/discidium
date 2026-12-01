@@ -58,6 +58,53 @@ impl State {
         }
     }
 
+    pub fn open_context(&mut self, target: ContextTarget) {
+        if let Some(client) = self.client_mut() {
+            client.context = (client.context != Some(target)).then_some(target);
+        }
+    }
+
+    pub fn close_context(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.context = None;
+        }
+    }
+
+    pub fn mark_read(&mut self, target: ContextTarget) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        match target {
+            ContextTarget::Guild(guild) => client.session.mark_guild_read(guild),
+            ContextTarget::Channel(channel) => client.session.ack(channel),
+        }
+        client.refresh();
+    }
+
+    pub fn toggle_mute(&mut self, target: ContextTarget) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        match target {
+            ContextTarget::Guild(guild) => {
+                let muted = client.session.cache().is_guild_muted(guild);
+                client.session.set_guild_muted(guild, !muted);
+            }
+            ContextTarget::Channel(channel) => {
+                let cache = client.session.cache();
+                let muted = cache.is_channel_muted(channel);
+                let guild = cache.channel(channel).and_then(|channel| channel.guild_id);
+                drop(cache);
+                if let Some(guild) = guild {
+                    client.session.set_channel_muted(guild, channel, !muted);
+                }
+            }
+        }
+        client.refresh();
+    }
+
     pub fn toggle_folder(&mut self, folder: i64) {
         if let Some(client) = self.client_mut()
             && !client.open_folders.remove(&folder)
@@ -76,9 +123,10 @@ impl State {
         let Some(client) = self.client_mut() else {
             return false;
         };
-        if client.switcher.take().is_some() {
+        if client.switcher.take().is_some() || client.context.take().is_some() {
             return true;
         }
+
         if client.menu.take().is_some() {
             client.confirm_delete = None;
             client.react_picker = None;

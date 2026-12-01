@@ -809,3 +809,93 @@ fn clicking_an_author_opens_and_escape_closes_the_profile() {
     assert!(h.rt.find("profile").is_none());
     assert!(h.rt.find("member-1001").is_some());
 }
+
+#[test]
+fn right_click_marks_read_and_mutes() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let right_click = |h: &mut Harness, key: &str| {
+        h.rt.frame(0.5);
+        let (x, y) = h.rt.find(key).unwrap();
+        h.rt.secondary_down(x, y);
+        h.rt.secondary_up(x, y);
+        h.rt.frame(0.0);
+    };
+    let guild_unread = |rt: &Runtime<State>| {
+        rt.state.client().is_some_and(|client| {
+            client
+                .snapshot
+                .guilds()
+                .any(|guild| guild.id == GuildId::new(2000) && guild.unread)
+        })
+    };
+    assert!(guild_unread(&h.rt));
+    right_click(&mut h, "guild-2000");
+    h.click("context-read");
+    assert!(h.rt.find("context-menu").is_none());
+    assert!(!guild_unread(&h.rt));
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| {
+                request.path == "/read-states/ack-bulk"
+                    && request
+                        .body
+                        .as_ref()
+                        .is_some_and(|body| body["read_states"][0]["channel_id"] == "2101")
+            })
+    });
+
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("channel-2102").is_some());
+    right_click(&mut h, "channel-2102");
+    h.click("context-mute");
+    let muted = |rt: &Runtime<State>| {
+        rt.state.client().is_some_and(|client| {
+            client
+                .snapshot
+                .channels
+                .iter()
+                .any(|item| item.id == ChannelId::new(2102) && item.muted)
+        })
+    };
+    assert!(muted(&h.rt));
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| {
+                request.path == "/users/@me/guilds/2000/settings"
+                    && request
+                        .body
+                        .as_ref()
+                        .is_some_and(|body| body["channel_overrides"]["2102"]["muted"] == true)
+            })
+    });
+}
+
+#[test]
+fn clicking_elsewhere_closes_the_context_menu() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.rt.frame(0.5);
+    let (x, y) = h.rt.find("guild-2000").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    assert!(h.rt.find("context-menu").is_some());
+    h.rt.frame(0.5);
+    h.rt.pointer_down(700.0, 400.0);
+    h.rt.pointer_up(700.0, 400.0);
+    h.rt.frame(0.0);
+    assert!(h.rt.find("context-menu").is_none());
+}
