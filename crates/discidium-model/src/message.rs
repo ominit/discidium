@@ -1,0 +1,96 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{ChannelId, GuildId, MessageId, User};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: crate::Id<Attachment>,
+    pub filename: String,
+    pub url: String,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    pub author: User,
+    #[serde(default)]
+    pub content: String,
+    pub timestamp: String,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub embeds: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_everyone: bool,
+    #[serde(default, rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub nonce: Option<serde_json::Value>,
+    #[serde(default)]
+    pub referenced_message: Option<Box<Message>>,
+    #[serde(default)]
+    pub flags: u64,
+}
+
+impl Message {
+    pub fn nonce_str(&self) -> Option<String> {
+        match self.nonce.as_ref()? {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MessageUpdate {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<Attachment>>,
+    #[serde(default)]
+    pub embeds: Option<Vec<serde_json::Value>>,
+}
+
+impl MessageUpdate {
+    pub fn apply(self, message: &mut Message) {
+        if let Some(content) = self.content {
+            message.content = content;
+        }
+        if self.edited_timestamp.is_some() {
+            message.edited_timestamp = self.edited_timestamp;
+        }
+        if let Some(attachments) = self.attachments {
+            message.attachments = attachments;
+        }
+        if let Some(embeds) = self.embeds {
+            message.embeds = embeds;
+        }
+    }
+}

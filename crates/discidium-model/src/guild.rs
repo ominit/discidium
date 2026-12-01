@@ -1,0 +1,74 @@
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::{Channel, GuildId};
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Guild {
+    pub id: GuildId,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub channels: Vec<Channel>,
+    pub threads: Vec<Channel>,
+    pub unavailable: bool,
+}
+
+impl Guild {
+    pub fn icon_url(&self, size: u16) -> Option<String> {
+        let hash = self.icon.as_deref()?;
+        Some(format!(
+            "https://cdn.discordapp.com/icons/{}/{hash}.png?size={size}",
+            self.id
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+struct Properties {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Wire {
+    id: GuildId,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    properties: Option<Properties>,
+    #[serde(default)]
+    channels: Vec<Channel>,
+    #[serde(default)]
+    threads: Vec<Channel>,
+    #[serde(default)]
+    unavailable: bool,
+}
+
+impl<'de> Deserialize<'de> for Guild {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = Wire::deserialize(deserializer)?;
+        let (name, icon) = match wire.properties {
+            Some(properties) => (
+                properties.name.or(wire.name),
+                properties.icon.or(wire.icon),
+            ),
+            None => (wire.name, wire.icon),
+        };
+        let mut channels = wire.channels;
+        let mut threads = wire.threads;
+        for channel in channels.iter_mut().chain(threads.iter_mut()) {
+            channel.guild_id.get_or_insert(wire.id);
+        }
+        Ok(Self {
+            id: wire.id,
+            name,
+            icon,
+            channels,
+            threads,
+            unavailable: wire.unavailable,
+        })
+    }
+}

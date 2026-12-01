@@ -1,0 +1,118 @@
+use serde::Deserialize;
+use serde_json::value::RawValue;
+
+use crate::{
+    Channel, ChannelId, Guild, GuildId, Message, MessageId, MessageUpdate, Presence, User, UserId,
+};
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Ready {
+    pub user: User,
+    pub session_id: String,
+    #[serde(default)]
+    pub resume_gateway_url: Option<String>,
+    #[serde(default)]
+    pub guilds: Vec<Guild>,
+    #[serde(default)]
+    pub private_channels: Vec<Channel>,
+    #[serde(default)]
+    pub users: Vec<User>,
+    #[serde(default)]
+    pub presences: Vec<Presence>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MessageDelete {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct TypingStart {
+    pub channel_id: ChannelId,
+    pub user_id: UserId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    pub timestamp: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildDelete {
+    pub id: GuildId,
+    #[serde(default)]
+    pub unavailable: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Ready(Box<Ready>),
+    Resumed,
+    GuildCreate(Box<Guild>),
+    GuildUpdate(Box<Guild>),
+    GuildDelete { id: GuildId, unavailable: bool },
+    ChannelCreate(Box<Channel>),
+    ChannelUpdate(Box<Channel>),
+    ChannelDelete(Box<Channel>),
+    MessageCreate(Box<Message>),
+    MessageUpdate(Box<MessageUpdate>),
+    MessageDelete(MessageDelete),
+    TypingStart(TypingStart),
+    PresenceUpdate(Box<Presence>),
+    Unknown { name: String, data: Box<RawValue> },
+}
+
+impl Event {
+    pub fn parse(name: &str, data: &RawValue) -> serde_json::Result<Self> {
+        let json = data.get();
+        Ok(match name {
+            "READY" => Self::Ready(serde_json::from_str(json)?),
+            "RESUMED" => Self::Resumed,
+            "GUILD_CREATE" => Self::GuildCreate(serde_json::from_str(json)?),
+            "GUILD_UPDATE" => Self::GuildUpdate(serde_json::from_str(json)?),
+            "GUILD_DELETE" => {
+                let delete: GuildDelete = serde_json::from_str(json)?;
+                Self::GuildDelete {
+                    id: delete.id,
+                    unavailable: delete.unavailable,
+                }
+            }
+            "CHANNEL_CREATE" => Self::ChannelCreate(serde_json::from_str(json)?),
+            "CHANNEL_UPDATE" => Self::ChannelUpdate(serde_json::from_str(json)?),
+            "CHANNEL_DELETE" => Self::ChannelDelete(serde_json::from_str(json)?),
+            "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
+            "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
+            "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
+            "TYPING_START" => Self::TypingStart(serde_json::from_str(json)?),
+            "PRESENCE_UPDATE" => Self::PresenceUpdate(serde_json::from_str(json)?),
+            other => Self::unknown(other, data),
+        })
+    }
+
+    pub fn unknown(name: &str, data: &RawValue) -> Self {
+        Self::Unknown {
+            name: name.to_owned(),
+            data: data.to_owned(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Ready(_) => "READY",
+            Self::Resumed => "RESUMED",
+            Self::GuildCreate(_) => "GUILD_CREATE",
+            Self::GuildUpdate(_) => "GUILD_UPDATE",
+            Self::GuildDelete { .. } => "GUILD_DELETE",
+            Self::ChannelCreate(_) => "CHANNEL_CREATE",
+            Self::ChannelUpdate(_) => "CHANNEL_UPDATE",
+            Self::ChannelDelete(_) => "CHANNEL_DELETE",
+            Self::MessageCreate(_) => "MESSAGE_CREATE",
+            Self::MessageUpdate(_) => "MESSAGE_UPDATE",
+            Self::MessageDelete(_) => "MESSAGE_DELETE",
+            Self::TypingStart(_) => "TYPING_START",
+            Self::PresenceUpdate(_) => "PRESENCE_UPDATE",
+            Self::Unknown { name, .. } => name,
+        }
+    }
+}

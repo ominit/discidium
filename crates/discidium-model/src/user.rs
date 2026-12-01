@@ -1,0 +1,32 @@
+use serde::{Deserialize, Serialize};
+
+use crate::UserId;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    pub id: UserId,
+    pub username: String,
+    #[serde(default)]
+    pub global_name: Option<String>,
+    #[serde(default)]
+    pub discriminator: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub bot: bool,
+}
+
+impl User {
+    pub fn display_name(&self) -> &str {
+        self.global_name.as_deref().unwrap_or(&self.username)
+    }
+
+    pub fn avatar_url(&self, size: u16) -> Option<String> {
+        let hash = self.avatar.as_deref()?;
+        let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+        Some(format!(
+            "https://cdn.discordapp.com/avatars/{}/{hash}.{ext}?size={size}",
+            self.id
+        ))
+    }
+}

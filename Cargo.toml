@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/discidium"]
+members = [
+  "crates/discidium",
+  "crates/discidium-gateway",
+  "crates/discidium-model",
+]
 resolver = "3"
 
 [workspace.package]
@@ -72,3 +76,17 @@ opt-level = 3
 strip = true
 
 [workspace.dependencies]
+discidium-gateway = { path = "crates/discidium-gateway" }
+discidium-model = { path = "crates/discidium-model" }
+
+serde = { features = ["derive"], version = "1.0.229" }
+serde_json = { features = ["raw_value"], version = "1.0.154" }
+fastrand = "2.5.0"
+flate2 = "1.1.11"
+futures-util = { features = ["sink"], version = "0.3.34" }
+thiserror = "2.0.21"
+tokio = { features = ["full"], version = "1.54.1" }
+tokio-tungstenite = { features = [
+  "rustls-tls-native-roots",
+], version = "0.30.0" }
+tracing = "0.1.44"
