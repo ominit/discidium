@@ -689,3 +689,12 @@ fn folders_open_to_show_their_servers() {
     h.click("folder-42");
     h.frames_until(|rt| rt.find("guild-6000").is_none());
 }
+
+#[test]
+fn opening_an_unread_channel_marks_where_new_messages_start() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    assert!(h.rt.find("new-3004").is_some());
+}

@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    unread_from: Option<MessageId>,
     pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
     seen_version: Option<u64>,
@@ -511,6 +512,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            unread_from: None,
+
             confirm_delete: None,
             notice: None,
             seen_version: None,
@@ -565,6 +568,7 @@ impl ClientScreen {
             self.channel,
             Instant::now(),
             &ZonedDateTime::now(),
+            self.unread_from,
         );
         drop(cache);
         self.seen_version = Some(version);
@@ -577,6 +581,7 @@ impl ClientScreen {
         self.menu = None;
         self.confirm_delete = None;
         self.channel = Some(channel);
+        self.unread_from = self.session.cache().unread_since(channel);
         self.composer = TextEdit::new("");
         self.composer.focused = true;
         self.last_draft.clear();

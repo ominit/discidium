@@ -3,6 +3,12 @@ use discidium_model::{ListGroup, ListItem, ListMember, ListOp, MemberListUpdate}
 use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct GuildMember {
+    pub(super) nick: Option<String>,
+    pub(super) roles: Vec<RoleId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct MemberList {
     id: String,
     items: Vec<Option<ListItem>>,
@@ -77,7 +83,65 @@ impl Cache {
             .is_some_and(|list| list.id != "members")
     }
 
+    pub(super) fn remember_guild_member(&mut self, guild: GuildId, member: &Member) {
+        if let Some(user) = &member.user {
+            self.users.insert(user.id, user.clone());
+        }
+        if let Some(id) = member.id() {
+            self.guild_members.insert(
+                (guild, id),
+                GuildMember {
+                    nick: member.nick.clone(),
+                    roles: member.roles.clone(),
+                },
+            );
+        }
+    }
+
+    pub fn nickname(&self, guild: GuildId, user: UserId) -> Option<&str> {
+        self.guild_members
+            .get(&(guild, user))
+            .and_then(|member| member.nick.as_deref())
+            .filter(|nick| !nick.is_empty())
+    }
+
+    pub fn role_color(&self, guild: GuildId, user: UserId) -> Option<u32> {
+        let member = self.guild_members.get(&(guild, user))?;
+        let info = self.guilds.get(&guild)?;
+        info.roles
+            .iter()
+            .filter(|role| role.color != 0 && member.roles.contains(&role.id))
+            .max_by_key(|role| (role.position, role.id))
+            .map(|role| role.color)
+    }
+
+    pub fn mentions_me(&self, message: &Message) -> bool {
+        let Some(me) = self.me.as_ref().map(|me| me.id) else {
+            return false;
+        };
+        if message.mention_everyone || message.mentions.iter().any(|user| user.id == me) {
+            return true;
+        }
+        let guild = message.guild_id.or_else(|| {
+            self.channels
+                .get(&message.channel_id)
+                .and_then(|channel| channel.guild_id)
+        });
+        guild
+            .and_then(|guild| self.guilds.get(&guild))
+            .and_then(|info| info.my_roles.as_ref())
+            .is_some_and(|roles| {
+                message
+                    .mention_roles
+                    .iter()
+                    .any(|role| roles.contains(role))
+            })
+    }
+
     pub(super) fn list_from_members(&mut self, guild: GuildId, members: &[Member]) {
+        for member in members {
+            self.remember_guild_member(guild, member);
+        }
         let items: Vec<Option<ListItem>> = std::iter::once(Some(ListItem::Group(ListGroup {
             id: "members".to_owned(),
             count: u32::try_from(members.len()).unwrap_or(u32::MAX),
@@ -103,6 +167,13 @@ impl Cache {
 
     fn remember_member(&mut self, member: &ListMember, guild: GuildId) {
         self.users.insert(member.user.id, member.user.clone());
+        self.guild_members.insert(
+            (guild, member.user.id),
+            GuildMember {
+                nick: member.nick.clone(),
+                roles: member.roles.clone(),
+            },
+        );
         if let Some(presence) = &member.presence {
             let entry = self
                 .presences

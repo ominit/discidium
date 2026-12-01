@@ -120,7 +120,7 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
 fn folder_color(folder: &FolderItem, p: &Palette) -> Color {
     folder
         .color
-        .and_then(|color| rune::color::hex(&format!("#{color:06x}")))
+        .and_then(super::discord_color)
         .unwrap_or(p.accent)
 }
 

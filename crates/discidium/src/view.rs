@@ -49,6 +49,10 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
     }
 }
 
+fn discord_color(color: u32) -> Option<Color> {
+    rune::color::hex(&format!("#{color:06x}"))
+}
+
 fn avatar_color(seed: u64) -> Color {
     let hues = [25.0, 70.0, 145.0, 200.0, 260.0, 310.0];
     let index = usize::try_from(seed % 6).unwrap_or_default();

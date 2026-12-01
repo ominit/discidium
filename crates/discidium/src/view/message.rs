@@ -7,7 +7,8 @@ use discidium_core::model::MessageId;
 
 use super::avatar;
 use crate::markdown::{Rendered, Style};
-use crate::palette::{BODY, LABEL, NAME, Palette, SMALL};
+use crate::palette::{BADGE, BODY, LABEL, NAME, Palette, SMALL};
+
 use crate::snapshot::{Delivery, EmbedItem, MessageItem};
 use crate::state::State;
 
@@ -41,10 +42,14 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     };
     let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
     if message.header {
-        let mut heading = row()
-            .gap(8.0)
-            .center_y()
-            .child(text(message.author.as_str()).font(NAME).color(p.text));
+        let mut heading = row().gap(8.0).center_y().child(
+            text(message.author.as_str()).font(NAME).color(
+                message
+                    .author_color
+                    .and_then(super::discord_color)
+                    .unwrap_or(p.text),
+            ),
+        );
         if show_platforms && !message.platforms.is_empty() {
             heading = heading.child(super::sidebar::platform_badges(&message.platforms, p));
         }
@@ -178,9 +183,19 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         .gap(16.0)
         .fill(if view.menu_open {
             p.hover
+        } else if message.mentioned {
+            p.idle.alpha(0.1)
         } else {
             Color::TRANSPARENT
         })
+        .border_sides(
+            [0.0, 0.0, 0.0, 2.0],
+            if message.mentioned {
+                p.idle
+            } else {
+                Color::TRANSPARENT
+            },
+        )
         .hover(p.hover)
         .on_secondary_press(move |s: &mut State, _press: PointerPress, _tx: &mut Tx| {
             s.toggle_message_menu(id);
@@ -199,6 +214,27 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
                 .child(el().h(1.0).grow(1.0).fill(p.separator_line))
                 .child(text(day.as_str()).font(LABEL).color(p.faint))
                 .child(el().h(1.0).grow(1.0).fill(p.separator_line)),
+        );
+    }
+    if message.new_divider {
+        entry = entry.child(
+            row()
+                .key(format!("new-{id}"))
+                .w_full()
+                .pl(16.0)
+                .pt(12.0)
+                .gap(4.0)
+                .center_y()
+                .child(el().h(1.0).grow(1.0).fill(p.danger))
+                .child(
+                    row()
+                        .h(14.0)
+                        .px(4.0)
+                        .radius(4.0)
+                        .center()
+                        .fill(p.danger)
+                        .child(text("NEW").font(BADGE).color(Color::WHITE)),
+                ),
         );
     }
     entry.child(line)
@@ -362,7 +398,7 @@ fn styled(
 fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
     let accent = embed
         .color
-        .and_then(|color| rune::color::hex(&format!("#{color:06x}")))
+        .and_then(super::discord_color)
         .unwrap_or(p.faint);
     let mut card = col()
         .max_w(520.0)

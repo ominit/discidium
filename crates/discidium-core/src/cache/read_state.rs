@@ -18,9 +18,8 @@ impl Cache {
         let Some(channel) = self.channels.get(&message.channel_id) else {
             return;
         };
-        let mentioned = channel.kind.is_private()
-            || message.mention_everyone
-            || message.mentions.iter().any(|user| user.id == me);
+        let mentioned = channel.kind.is_private() || self.mentions_me(message);
+
         let previous = channel.last_message_id;
         let mark = self.read.entry(message.channel_id).or_insert(ReadMark {
             last_read: previous,
@@ -38,6 +37,14 @@ impl Cache {
         self.read
             .get(&channel.id)
             .is_some_and(|mark| mark.last_read.is_none_or(|read| read < last))
+    }
+
+    pub fn unread_since(&self, channel: ChannelId) -> Option<MessageId> {
+        let info = self.channels.get(&channel)?;
+        if !self.is_unread(info) {
+            return None;
+        }
+        self.read.get(&channel)?.last_read
     }
 
     pub fn mentions(&self, channel: ChannelId) -> u32 {

@@ -182,6 +182,10 @@ pub struct MessageItem {
     pub key: String,
     pub author: String,
     pub author_id: UserId,
+    pub author_color: Option<u32>,
+    pub mentioned: bool,
+    pub new_divider: bool,
+
     pub initials: String,
     pub time: String,
     pub content: String,
@@ -222,6 +226,7 @@ pub enum MemberRow {
         initials: String,
         status: Status,
         avatar: Option<String>,
+        color: Option<u32>,
     },
 }
 
@@ -253,6 +258,7 @@ pub fn build(
     selected: Option<ChannelId>,
     now: Instant,
     today: &ZonedDateTime,
+    unread_from: Option<MessageId>,
 ) -> Snapshot {
     let me = cache.me().map(|me| Person {
         id: me.id,
@@ -327,7 +333,7 @@ pub fn build(
     };
     let channel = selected
         .and_then(|id| cache.channel(id))
-        .map(|channel| channel_view(cache, channel, now, today));
+        .map(|channel| channel_view(cache, channel, now, today, unread_from));
     let members = match place {
         Place::Guild(guild) => member_rows(cache, guild),
         Place::Home => Vec::new(),
@@ -426,6 +432,7 @@ fn channel_view(
     channel: &Channel,
     now: Instant,
     today: &ZonedDateTime,
+    unread_from: Option<MessageId>,
 ) -> ChannelView {
     let label = cache.channel_label(channel);
     let parent = channel
@@ -443,7 +450,13 @@ fn channel_view(
     } else {
         (format!("#{label}"), format!("Message #{label}"))
     };
-    let user_name = |id: UserId| cache.user(id).map(|user| user.display_name().to_owned());
+    let guild = channel.guild_id;
+    let user_name = |id: UserId| {
+        guild
+            .and_then(|guild| cache.nickname(guild, id))
+            .map(str::to_owned)
+            .or_else(|| cache.user(id).map(|user| user.display_name().to_owned()))
+    };
     let channel_name = |id: ChannelId| {
         cache
             .channel(id)
@@ -457,6 +470,7 @@ fn channel_view(
     let mut messages = Vec::with_capacity(entries.len());
     let mut previous: Option<(UserId, u64)> = None;
     let mut previous_day: Option<String> = None;
+    let mut divider_placed = false;
     for entry in entries {
         let message = &entry.message;
         let sent_at =
@@ -474,7 +488,17 @@ fn channel_view(
             MessageState::Pending => Delivery::Pending,
             MessageState::Failed(error) => Delivery::Failed(error.clone()),
         };
-        let author = author_name(cache, &message.author);
+        let author = guild
+            .and_then(|guild| cache.nickname(guild, message.author.id))
+            .map_or_else(|| author_name(cache, &message.author), str::to_owned);
+        let author_color = guild.and_then(|guild| cache.role_color(guild, message.author.id));
+        let own = me == Some(message.author.id);
+        let new_divider = !divider_placed
+            && !own
+            && entry.state == MessageState::Sent
+            && unread_from.is_some_and(|read| message.id > read);
+        divider_placed |= new_divider;
+        let mentioned = !own && cache.mentions_me(message);
         let (content, formatted) = match system_line(message.kind, &author, &message.content) {
             Some(line) => {
                 let formatted = crate::markdown::Rendered {
@@ -547,6 +571,7 @@ fn channel_view(
             &author_platforms,
         )
             .hash(&mut hasher);
+        (author_color, mentioned, new_divider).hash(&mut hasher);
         messages.push(MessageItem {
             id: message.id,
             day,
@@ -559,7 +584,10 @@ fn channel_view(
                 })
                 .flatten(),
             raw: message.content.clone(),
-            own: me == Some(message.author.id),
+            own,
+            author_color,
+            mentioned,
+            new_divider,
             key: format!("msg-{}", message.id),
             author_id: message.author.id,
             initials: initials(&author),
@@ -714,7 +742,9 @@ fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
                     .clone()
                     .unwrap_or_else(|| member.user.display_name().to_owned());
                 MemberRow::Member {
+                    color: cache.role_color(guild, member.user.id),
                     id: member.user.id,
+
                     initials: initials(&name),
                     name,
                     status: cache

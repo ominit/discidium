@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, GuildId, MessageId, User};
+use crate::{ChannelId, GuildId, Member, MessageId, RoleId, User};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -51,6 +51,14 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub sticker_items: Vec<StickerItem>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub mention_roles: Vec<RoleId>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub member: Option<Member>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

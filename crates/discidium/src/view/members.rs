@@ -32,6 +32,7 @@ pub fn view(rows: &[MemberRow], images: &Images, p: &Palette) -> El {
                     initials,
                     status,
                     avatar: url,
+                    color,
                 } => {
                     let image = url.as_deref().and_then(|url| images.get(url));
                     let user = *id;
@@ -65,7 +66,12 @@ pub fn view(rows: &[MemberRow], images: &Images, p: &Palette) -> El {
                                         .absolute(22.0, 22.0),
                                 ),
                         )
-                        .child(text(name.as_str()).font(CHANNEL).color(p.muted).truncate())
+                        .child(
+                            text(name.as_str())
+                                .font(CHANNEL)
+                                .color(color.and_then(super::discord_color).unwrap_or(p.muted))
+                                .truncate(),
+                        )
                 }
             }
         }))

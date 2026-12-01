@@ -131,6 +131,7 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
     version: u64,
 }
@@ -242,6 +243,14 @@ impl Cache {
                 }
             }
             Event::GuildMemberUpdate(update) => {
+                self.users.insert(update.user.id, update.user.clone());
+                self.guild_members.insert(
+                    (update.guild_id, update.user.id),
+                    GuildMember {
+                        nick: update.nick.clone(),
+                        roles: update.roles.clone(),
+                    },
+                );
                 if self.me.as_ref().is_some_and(|me| me.id == update.user.id)
                     && let Some(info) = self.guilds.get_mut(&update.guild_id)
                 {
@@ -359,9 +368,20 @@ impl Cache {
         reached_start: bool,
     ) {
         self.version = self.version.wrapping_add(1);
+        let guild = self.channels.get(&channel).and_then(|c| c.guild_id);
         for message in &messages {
             self.users.insert(message.author.id, message.author.clone());
+            if let (Some(guild), Some(member)) = (message.guild_id.or(guild), &message.member) {
+                self.guild_members.insert(
+                    (guild, message.author.id),
+                    GuildMember {
+                        nick: member.nick.clone(),
+                        roles: member.roles.clone(),
+                    },
+                );
+            }
         }
+
         let entry = self.messages.entry(channel).or_default();
         entry.history_loaded = true;
         entry.reached_start |= reached_start;
@@ -396,6 +416,8 @@ impl Cache {
             flags: 0,
             reactions: Vec::new(),
             sticker_items: Vec::new(),
+            mention_roles: Vec::new(),
+            member: None,
         };
         self.messages
             .entry(channel)
@@ -442,6 +464,9 @@ impl Cache {
             self.insert_guild(guild);
         }
         for (guild, members) in ready.guilds.iter().zip(&ready.merged_members) {
+            for member in members {
+                self.remember_guild_member(guild.id, member);
+            }
             if let Some(roles) = find_roles(members, ready.user.id)
                 && let Some(info) = self.guilds.get_mut(&guild.id)
             {
@@ -611,6 +636,15 @@ impl Cache {
 
     fn insert_message(&mut self, message: Message) {
         self.users.insert(message.author.id, message.author.clone());
+        if let (Some(guild), Some(member)) = (message.guild_id, &message.member) {
+            self.guild_members.insert(
+                (guild, message.author.id),
+                GuildMember {
+                    nick: member.nick.clone(),
+                    roles: member.roles.clone(),
+                },
+            );
+        }
         self.note_read_state(&message);
         if let Some(channel) = self.channels.get_mut(&message.channel_id) {
             channel.last_message_id = Some(
@@ -640,6 +674,7 @@ fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
 mod layout;
 pub use layout::RailEntry;
 mod members;
+use members::GuildMember;
 mod reactions;
 mod read_state;
 #[cfg(test)]

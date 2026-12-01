@@ -211,10 +211,11 @@ async fn acks_channels_for_users_only() {
         json!({"id": "3006", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "new", "timestamp": "t"}),
     );
     tokio::time::timeout(WAIT, async {
-        while !session
+        while session
             .cache()
             .channel(channel)
-            .is_some_and(|channel| session.cache().is_unread(channel))
+            .and_then(|channel| channel.last_message_id)
+            != Some(MessageId::new(3006))
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -293,7 +294,7 @@ async fn replies_edits_and_deletes() {
             .referenced_message
             .as_ref()
             .map(|m| m.content.as_str()),
-        Some("Ship it. The borrow checker already reviewed it.")
+        Some("<@1000> Ship it. The borrow checker already reviewed it.")
     );
 
     session.edit_message(channel, id, "agreed, mostly".to_owned());

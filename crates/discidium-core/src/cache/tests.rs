@@ -601,3 +601,44 @@ fn arranges_the_rail_by_folders() {
     assert_eq!(cache.rail().len(), 4);
     assert_eq!(cache.custom_status(), Some("away for lunch"));
 }
+
+#[test]
+fn knows_member_nicknames_role_colors_and_role_mentions() {
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({
+            "user": user("1", "me"),
+            "session_id": "s",
+            "guilds": [{
+                "id": "100",
+                "properties": {"name": "Guild"},
+                "channels": [{"id": "111", "type": 0, "name": "general"}],
+                "roles": [
+                    {"id": "100", "name": "@everyone", "position": 0, "color": 0, "permissions": "68608"},
+                    {"id": "501", "name": "Low", "position": 1, "color": 255},
+                    {"id": "502", "name": "High", "position": 3, "color": 16711680},
+                    {"id": "503", "name": "Plain", "position": 5, "color": 0},
+                ],
+            }],
+            "merged_members": [[{"user_id": "1", "roles": ["501"]}]],
+        }),
+    ));
+    let mut sent = message("10", "111", &user("2", "friend"), "hey <@&501>");
+    sent["guild_id"] = json!("100");
+    sent["member"] = json!({"roles": ["501", "502", "503"], "nick": "Buddy"});
+    sent["mention_roles"] = json!(["501"]);
+    cache.apply(&event("MESSAGE_CREATE", &sent));
+    let guild = GuildId::new(100);
+    assert_eq!(cache.nickname(guild, UserId::new(2)), Some("Buddy"));
+    assert_eq!(cache.role_color(guild, UserId::new(2)), Some(16_711_680));
+    assert_eq!(cache.role_color(guild, UserId::new(1)), Some(255));
+    assert_eq!(cache.mentions(ChannelId::new(111)), 1);
+
+    cache.apply(&event(
+        "GUILD_MEMBER_UPDATE",
+        &json!({"guild_id": "100", "user": user("2", "friend"), "roles": [], "nick": null}),
+    ));
+    assert_eq!(cache.nickname(guild, UserId::new(2)), None);
+    assert_eq!(cache.role_color(guild, UserId::new(2)), None);
+}

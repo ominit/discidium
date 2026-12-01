@@ -11,6 +11,7 @@ fn snapshot(place: Place, channel: Option<u64>) -> Snapshot {
         channel.map(ChannelId::new),
         Instant::now(),
         &ZonedDateTime::now(),
+        None,
     )
 }
 
@@ -92,6 +93,7 @@ fn consecutive_messages_from_one_author_share_a_header() {
         Some(channel),
         Instant::now(),
         &ZonedDateTime::now(),
+        None,
     )
     .channel
     .unwrap();
@@ -219,6 +221,7 @@ fn read_only_channels_block_the_composer() {
             Some(ChannelId::new(id)),
             Instant::now(),
             &ZonedDateTime::now(),
+            None,
         )
         .channel
         .unwrap()
@@ -248,6 +251,7 @@ fn describes_system_messages_and_stickers() {
         Some(ChannelId::new(2101)),
         Instant::now(),
         &ZonedDateTime::now(),
+        None,
     )
     .channel
     .unwrap();
@@ -285,5 +289,42 @@ fn the_rail_follows_server_folders() {
     assert_eq!(
         home.custom_status.as_deref(),
         Some("Reading about lifetimes")
+    );
+}
+
+#[test]
+fn marks_new_messages_mentions_and_role_colors() {
+    let cache = demo::cache(&Recording::demo());
+    let view = build(
+        &cache,
+        Place::Guild(GuildId::new(2000)),
+        Some(ChannelId::new(2101)),
+        Instant::now(),
+        &ZonedDateTime::now(),
+        Some(MessageId::new(3003)),
+    )
+    .channel
+    .unwrap();
+    let rows: Vec<(u64, bool, bool, Option<u32>)> = view
+        .messages
+        .iter()
+        .map(|message| {
+            (
+                message.id.get(),
+                message.new_divider,
+                message.mentioned,
+                message.author_color,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (3001, false, false, Some(3_447_003)),
+            (3002, false, false, None),
+            (3003, false, false, Some(15_105_570)),
+            (3004, true, false, None),
+            (3005, false, true, Some(15_105_570)),
+        ]
     );
 }
