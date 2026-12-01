@@ -1,0 +1,68 @@
+use super::*;
+
+fn styled(rendered: &Rendered) -> Vec<(&str, Style)> {
+    rendered
+        .styles
+        .iter()
+        .map(|&(start, end, style)| (rendered.text.get(start..end).unwrap(), style))
+        .collect()
+}
+
+#[test]
+fn strips_markers_and_keeps_ranges() {
+    let rendered = render("a **bold** and *it* plus `code` and __under__");
+    assert_eq!(rendered.text, "a bold and it plus code and under");
+    assert_eq!(
+        styled(&rendered),
+        [
+            ("bold", Style::Bold),
+            ("it", Style::Italic),
+            ("code", Style::Code),
+            ("under", Style::Underline),
+        ]
+    );
+}
+
+#[test]
+fn nests_styles() {
+    let rendered = render("**bold *both***");
+    assert_eq!(rendered.text, "bold both");
+    assert!(styled(&rendered).contains(&("both", Style::Italic)));
+    assert!(styled(&rendered).contains(&("bold both", Style::Bold)));
+}
+
+#[test]
+fn leaves_snake_case_and_lone_markers_alone() {
+    assert_eq!(render("snake_case_name").text, "snake_case_name");
+    assert_eq!(render("2 * 3 * 4").text, "2 * 3 * 4");
+    assert_eq!(render("**").text, "**");
+    assert!(render("snake_case_name").styles.is_empty());
+}
+
+#[test]
+fn code_is_literal() {
+    let rendered = render("```rust\nlet **x** = 1;\n```");
+    assert_eq!(rendered.text, "let **x** = 1;");
+    assert_eq!(styled(&rendered), [("let **x** = 1;", Style::Code)]);
+    assert_eq!(render("`*not italic*`").text, "*not italic*");
+}
+
+#[test]
+fn finds_links_and_spoilers() {
+    let rendered = render("see https://example.com/a_b_c now ||secret||");
+    assert_eq!(rendered.text, "see https://example.com/a_b_c now secret");
+    assert_eq!(
+        styled(&rendered),
+        [
+            ("https://example.com/a_b_c", Style::Link),
+            ("secret", Style::Spoiler),
+        ]
+    );
+}
+
+#[test]
+fn handles_unicode() {
+    let rendered = render("héllo **wörld** 👋");
+    assert_eq!(rendered.text, "héllo wörld 👋");
+    assert_eq!(styled(&rendered), [("wörld", Style::Bold)]);
+}

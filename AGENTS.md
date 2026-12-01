@@ -26,6 +26,7 @@ Most of the repo is written by agents, so existing code is not proof of a delibe
 ## Discord
 
 - Tests never contact Discord. They run against recorded gateway and REST traffic replayed locally.
+- `discidium --replay demo` runs the client against a local fake server with made-up data, so you can look at the UI without an account. `--record <file>` captures real traffic with tokens and emails redacted.
 - Never commit tokens, or recordings that contain tokens or another person's private data.
 
 ## Code

@@ -1,14 +1,16 @@
 use std::borrow::Cow;
 
 use discidium_core::ConnectionState;
+use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, memo, row, text,
-    text_input,
+    Color, Cursor, El, GrowthSpec, PointerPress, ScrollSpec, Span, Tx, col, el, memo, rich, row,
+    text, text_input,
 };
 
 use super::{avatar, palette};
-use crate::palette::{BODY, NAME, Palette, SMALL, TITLE};
-use crate::snapshot::{ChannelView, Delivery, MessageItem};
+use crate::markdown::{Rendered, Style};
+use crate::palette::{BODY, LABEL, NAME, Palette, SMALL, TITLE};
+use crate::snapshot::{ChannelView, Delivery, EmbedItem, MessageItem};
 use crate::state::{ClientScreen, Draft, State};
 
 const TOP_ROW: &str = "history-top";
@@ -239,17 +241,18 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         );
     }
     if !message.content.is_empty() {
-        let mut content = message.content.clone();
+        let mut formatted = message.formatted.clone();
         if message.edited {
-            content.push_str(" (edited)");
+            let start = formatted.text.len();
+            formatted.text.push_str(" (edited)");
+            formatted
+                .styles
+                .push((start, formatted.text.len(), Style::Strike));
         }
-        body = body.child(
-            text(content)
-                .font(BODY)
-                .color(content_color)
-                .wrap()
-                .selectable(true),
-        );
+        body = body.child(styled(&formatted, BODY, content_color, p).selectable(true));
+    }
+    for embed in &message.embeds {
+        body = body.child(embed_card(embed, p));
     }
     for attachment in &message.attachments {
         body = body.child(
@@ -420,4 +423,88 @@ fn composer(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             .on_edit(|s: &mut State| s.composer_field())
             .on_submit(|s: &mut State, _tx| s.send()),
     )
+}
+
+fn styled(rendered: &Rendered, font: TextStyle, color: Color, p: &Palette) -> El {
+    let spans = rendered
+        .styles
+        .iter()
+        .map(|&(start, end, style)| {
+            let span = Span::new(start, end);
+            match style {
+                Style::Bold => span.bold(),
+                Style::Italic => Span {
+                    italic: true,
+                    ..span
+                },
+                Style::Underline => Span {
+                    underline: Some(color),
+                    ..span
+                },
+                Style::Strike => Span {
+                    color: Some(p.faint),
+                    ..span
+                },
+                Style::Code => Span {
+                    mono: true,
+                    bg: Some(p.rail),
+                    bg_pad: 2.0,
+                    ..span
+                },
+                Style::Spoiler => Span {
+                    bg: Some(p.rail),
+                    bg_pad: 1.0,
+                    ..span
+                },
+                Style::Link => Span {
+                    color: Some(p.link),
+                    underline: Some(p.link),
+                    ..span
+                },
+            }
+        })
+        .collect();
+    rich(rendered.text.clone(), spans)
+        .font(font)
+        .color(color)
+        .wrap()
+}
+
+fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
+    let accent = embed
+        .color
+        .and_then(|color| rune::color::hex(&format!("#{color:06x}")))
+        .unwrap_or(p.faint);
+    let mut card = col()
+        .max_w(520.0)
+        .padding(12.0)
+        .gap(4.0)
+        .radius(4.0)
+        .fill(p.sidebar)
+        .border_sides([0.0, 0.0, 0.0, 4.0], accent);
+    for (line, font, color) in [
+        (&embed.provider, SMALL, p.muted),
+        (&embed.author, NAME, p.text),
+        (&embed.title, NAME, p.link),
+    ] {
+        if let Some(line) = line {
+            card = card.child(text(line.as_str()).font(font).color(color).wrap());
+        }
+    }
+    if let Some(description) = &embed.description {
+        card = card.child(styled(description, SMALL, p.text, p));
+    }
+    for (name, value) in &embed.fields {
+        card = card.child(
+            col()
+                .pt(4.0)
+                .gap(2.0)
+                .child(text(name.as_str()).font(LABEL).color(p.text).wrap())
+                .child(styled(value, SMALL, p.text, p)),
+        );
+    }
+    if let Some(footer) = &embed.footer {
+        card = card.child(text(footer.as_str()).font(SMALL).color(p.faint).wrap());
+    }
+    card
 }

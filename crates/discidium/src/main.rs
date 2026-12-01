@@ -4,6 +4,7 @@ mod avatars;
 mod demo;
 mod format;
 mod keychain;
+mod markdown;
 mod notify;
 mod options;
 mod palette;

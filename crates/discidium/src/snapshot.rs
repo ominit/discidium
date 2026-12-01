@@ -8,6 +8,7 @@ use discidium_core::{Cache, MessageState};
 use jiff::ZonedDateTime;
 
 use crate::format::{initials, parse_timestamp_ms, render_content, time_label};
+use crate::markdown::{self, Rendered};
 
 const GROUP_GAP_MS: u64 = 7 * 60 * 1000;
 const AVATAR_SIZE: u16 = 96;
@@ -116,6 +117,17 @@ pub enum Delivery {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EmbedItem {
+    pub color: Option<u32>,
+    pub provider: Option<String>,
+    pub author: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<Rendered>,
+    pub fields: Vec<(String, Rendered)>,
+    pub footer: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageItem {
     pub id: MessageId,
@@ -128,6 +140,8 @@ pub struct MessageItem {
     pub initials: String,
     pub time: String,
     pub content: String,
+    pub formatted: Rendered,
+    pub embeds: Vec<EmbedItem>,
     pub header: bool,
     pub edited: bool,
     pub delivery: Delivery,
@@ -343,6 +357,8 @@ fn channel_view(
         };
         let author = author_name(cache, &message.author);
         let content = render_content(&message.content, user_name, channel_name);
+        let formatted = markdown::render(&content);
+        let embeds: Vec<EmbedItem> = message.embeds.iter().filter_map(embed_item).collect();
         let attachments: Vec<String> = message
             .attachments
             .iter()
@@ -364,6 +380,8 @@ fn channel_view(
         let mut hasher = DefaultHasher::new();
         (
             &content,
+            &formatted,
+            &embeds,
             &delivery,
             header,
             edited,
@@ -391,6 +409,8 @@ fn channel_view(
             author,
             time: time_label(sent_at, today),
             content,
+            formatted,
+            embeds,
             header,
             edited,
             delivery,
@@ -412,6 +432,47 @@ fn channel_view(
         reached_start: state.is_some_and(|state| state.reached_start),
         typing,
     }
+}
+
+fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
+    let text = |pointer: &str| {
+        embed
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let fields: Vec<(String, Rendered)> = embed
+        .get("fields")
+        .and_then(serde_json::Value::as_array)
+        .map(|fields| {
+            fields
+                .iter()
+                .filter_map(|field| {
+                    let name = field.get("name")?.as_str()?.to_owned();
+                    let value = field.get("value")?.as_str()?;
+                    Some((name, markdown::render(value)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let item = EmbedItem {
+        color: embed
+            .get("color")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|color| u32::try_from(color).ok()),
+        provider: text("/provider/name"),
+        author: text("/author/name"),
+        title: text("/title"),
+        description: text("/description").map(|description| markdown::render(&description)),
+        fields,
+        footer: text("/footer/text"),
+    };
+    let empty = item.title.is_none()
+        && item.description.is_none()
+        && item.author.is_none()
+        && item.fields.is_empty();
+    (!empty).then_some(item)
 }
 
 fn author_name(cache: &Cache, author: &User) -> String {

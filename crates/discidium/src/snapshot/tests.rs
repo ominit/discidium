@@ -130,3 +130,29 @@ fn reports_where_people_are_online() {
     assert_eq!(platforms(&cache, UserId::new(1003)), [Platform::Web]);
     assert!(platforms(&cache, UserId::new(1004)).is_empty());
 }
+
+#[test]
+fn renders_markdown_and_embeds() {
+    let guild = snapshot(Place::Guild(GuildId::new(2000)), Some(2102));
+    let messages = guild.channel.unwrap().messages;
+    let grace = messages
+        .iter()
+        .find(|message| message.author == "Grace")
+        .unwrap();
+    assert!(
+        grace
+            .formatted
+            .text
+            .starts_with("Use Rc<RefCell<T>> only if you really need")
+    );
+    let embed = messages
+        .iter()
+        .find_map(|message| message.embeds.first())
+        .unwrap();
+    assert_eq!(embed.title.as_deref(), Some("Common borrow checker errors"));
+    assert_eq!(embed.color, Some(5_793_266));
+    assert_eq!(
+        embed.fields.first().map(|(name, _)| name.as_str()),
+        Some("E0502")
+    );
+}
