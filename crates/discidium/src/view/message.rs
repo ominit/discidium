@@ -9,7 +9,8 @@ use super::avatar;
 use crate::markdown::{Rendered, Style};
 use crate::palette::{BADGE, BODY, LABEL, NAME, Palette, SMALL};
 
-use crate::snapshot::{Delivery, EmbedItem, MessageItem, ReactionChoice};
+use crate::images::Images;
+use crate::snapshot::{Delivery, EmbedItem, MessageItem, Preview, ReactionChoice};
 
 use crate::state::State;
 
@@ -22,6 +23,7 @@ pub(super) struct RowView<'a> {
     pub(super) emojis: Vec<Option<&'a rune::image::Image>>,
     pub(super) reactions: Vec<Option<&'a rune::image::Image>>,
     pub(super) picker: Option<Picker<'a>>,
+    pub(super) images: &'a Images,
     pub(super) revealed: bool,
 }
 
@@ -67,7 +69,7 @@ struct Emojis<'a> {
     jumbo: bool,
 }
 
-fn preview_size(points: u32) -> f32 {
+pub(super) fn preview_size(points: u32) -> f32 {
     f32::from(u16::try_from(points).unwrap_or(u16::MAX))
 }
 
@@ -127,7 +129,7 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
             body.child(styled(&formatted, BODY, content_color, hide, emojis, p).selectable(true));
     }
     for embed in &message.embeds {
-        body = body.child(embed_card(embed, p));
+        body = body.child(embed_card(embed, view.images, p));
     }
     for (attachment, loaded) in message.attachments.iter().zip(&view.previews) {
         body = body.child(match (&attachment.preview, loaded) {
@@ -463,7 +465,22 @@ fn styled(
     element
 }
 
-fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
+fn media(preview: &Preview, images: &Images, scale: f32, p: &Palette) -> El {
+    let width = super::message::preview_size(preview.width) * scale;
+    let height = super::message::preview_size(preview.height) * scale;
+    let frame = el().size(width, height).radius(4.0);
+    match images.get(&preview.url) {
+        Some(image) => frame.pixels(image.pixels()),
+        None => frame.fill(p.input),
+    }
+}
+
+fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
+    if embed.media_only
+        && let Some(preview) = embed.thumbnail.as_ref().or(embed.image.as_ref())
+    {
+        return media(preview, images, 1.0, p);
+    }
     let accent = embed
         .color
         .and_then(super::discord_color)
@@ -478,11 +495,26 @@ fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
     for (line, font, color) in [
         (&embed.provider, SMALL, p.muted),
         (&embed.author, NAME, p.text),
-        (&embed.title, NAME, p.link),
     ] {
         if let Some(line) = line {
             card = card.child(text(line.as_str()).font(font).color(color).wrap());
         }
+    }
+    if let Some(title) = &embed.title {
+        let mut heading = rich(title.clone(), Vec::new())
+            .font(NAME)
+            .color(p.link)
+            .wrap();
+        if let Some(url) = &embed.url {
+            heading = heading
+                .link(Link::new(0..title.len(), url.clone()))
+                .on_link(|_s: &mut State, url: &str, tx: &mut Tx| {
+                    if let Err(error) = tx.open_url(url) {
+                        tracing::warn!(%error, "could not open the link");
+                    }
+                });
+        }
+        card = card.child(heading);
     }
     if let Some(description) = &embed.description {
         card = card.child(styled(
@@ -503,8 +535,22 @@ fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
                 .child(styled(value, SMALL, p.text, None, Emojis::default(), p)),
         );
     }
+    if let Some(image) = &embed.image {
+        card = card.child(media(image, images, 1.0, p).mt(8.0));
+    }
     if let Some(footer) = &embed.footer {
         card = card.child(text(footer.as_str()).font(SMALL).color(p.faint).wrap());
     }
-    card
+    match &embed.thumbnail {
+        Some(thumbnail) if embed.image.is_none() => {
+            let scale =
+                80.0 / super::message::preview_size(thumbnail.width.max(thumbnail.height)).max(1.0);
+            row()
+                .max_w(520.0)
+                .gap(12.0)
+                .child(card.grow(1.0).shrink().min_w(0.0))
+                .child(media(thumbnail, images, scale.min(1.0), p))
+        }
+        Some(_) | None => card,
+    }
 }

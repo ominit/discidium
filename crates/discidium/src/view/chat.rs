@@ -188,6 +188,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                                 reaction.image.as_deref().and_then(|url| s.images.get(url))
                             })
                             .collect(),
+                        images: &s.images,
                         picker: (picking == Some(message.id)).then(|| Picker {
                             choices: &channel.reaction_choices,
                             images: channel
@@ -217,6 +218,13 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             view.picker.as_ref().map(|picker| {
                                 picker.images.iter().filter(|image| image.is_some()).count()
                             }),
+                            message
+                                .embeds
+                                .iter()
+                                .flat_map(|embed| [&embed.image, &embed.thumbnail])
+                                .flatten()
+                                .filter(|preview| s.images.get(&preview.url).is_some())
+                                .count(),
                         ),
                         || message_row(message, &view, palette()),
                     )

@@ -368,3 +368,37 @@ fn voice_channels_list_who_is_connected() {
         .collect();
     assert_eq!(voice, [("Ada", true, false), ("Grace", false, true)]);
 }
+
+#[test]
+fn embeds_keep_their_images_and_links() {
+    let rich = embed_item(&serde_json::json!({
+        "type": "rich",
+        "title": "Release notes",
+        "url": "https://example.com/notes",
+        "thumbnail": {"url": "https://example.com/t.png", "proxy_url": "https://media.example.com/t.png", "width": 400, "height": 400},
+    }))
+    .unwrap();
+    assert_eq!(rich.url.as_deref(), Some("https://example.com/notes"));
+    let thumbnail = rich.thumbnail.unwrap();
+    assert!(
+        thumbnail
+            .url
+            .starts_with("https://media.example.com/t.png?width=")
+    );
+    assert!(!rich.media_only);
+
+    let picture = embed_item(&serde_json::json!({
+        "type": "image",
+        "url": "https://example.com/cat.png",
+        "thumbnail": {"url": "https://example.com/cat.png", "width": 2000, "height": 1000},
+    }))
+    .unwrap();
+    assert!(picture.media_only);
+    assert!(
+        picture
+            .thumbnail
+            .is_some_and(|preview| preview.width <= 400)
+    );
+
+    assert!(embed_item(&serde_json::json!({"type": "image", "thumbnail": {"url": "http://insecure.example.com/x.png", "width": 1, "height": 1}})).is_none());
+}

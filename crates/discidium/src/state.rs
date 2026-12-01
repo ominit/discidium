@@ -323,71 +323,79 @@ impl State {
             .channel
             .iter()
             .flat_map(|channel| &channel.messages);
-        let wanted: Vec<(String, f32)> = snapshot
-            .me
-            .iter()
-            .filter_map(|me| me.avatar.clone())
-            .chain(
-                client
-                    .completion
-                    .iter()
-                    .flat_map(|completion| &completion.items)
-                    .filter_map(|item| item.avatar.clone()),
-            )
-            .chain(client.composer.pills().filter_map(|(_, tag)| {
-                let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
-                crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
-            }))
-            .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
-            .chain(snapshot.members.iter().filter_map(|row| match row {
-                crate::snapshot::MemberRow::Member { avatar, .. } => avatar.clone(),
-                crate::snapshot::MemberRow::Group { .. } => None,
-            }))
-            .chain(
-                snapshot
-                    .channels
-                    .iter()
-                    .filter_map(|item| item.avatar.clone()),
-            )
-            .chain(
-                snapshot
-                    .channels
-                    .iter()
-                    .flat_map(|item| &item.voice)
-                    .filter_map(|user| user.avatar.clone()),
-            )
-            .chain(
-                messages
-                    .clone()
-                    .filter_map(|message| message.avatar.clone()),
-            )
-            .map(|url| (url, AVATAR_PT))
-            .chain(
-                messages
-                    .clone()
-                    .flat_map(|message| &message.formatted.emojis)
-                    .map(|(_, _, emoji)| (emoji.url(), 48.0)),
-            )
-            .chain(
-                messages
-                    .clone()
-                    .flat_map(|message| &message.reactions)
-                    .filter_map(|reaction| reaction.image.clone())
-                    .map(|url| (url, 48.0)),
-            )
-            .chain(
-                messages
-                    .flat_map(|message| &message.attachments)
-                    .filter_map(|attachment| attachment.preview.as_ref())
-                    .map(|preview| {
-                        let longest = preview.width.max(preview.height);
-                        (
-                            preview.url.clone(),
-                            f32::from(u16::try_from(longest).unwrap_or(u16::MAX)),
-                        )
-                    }),
-            )
-            .collect();
+        let wanted: Vec<(String, f32)> =
+            snapshot
+                .me
+                .iter()
+                .filter_map(|me| me.avatar.clone())
+                .chain(
+                    client
+                        .completion
+                        .iter()
+                        .flat_map(|completion| &completion.items)
+                        .filter_map(|item| item.avatar.clone()),
+                )
+                .chain(client.composer.pills().filter_map(|(_, tag)| {
+                    let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+                    crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
+                }))
+                .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
+                .chain(snapshot.members.iter().filter_map(|row| match row {
+                    crate::snapshot::MemberRow::Member { avatar, .. } => avatar.clone(),
+                    crate::snapshot::MemberRow::Group { .. } => None,
+                }))
+                .chain(
+                    snapshot
+                        .channels
+                        .iter()
+                        .filter_map(|item| item.avatar.clone()),
+                )
+                .chain(
+                    snapshot
+                        .channels
+                        .iter()
+                        .flat_map(|item| &item.voice)
+                        .filter_map(|user| user.avatar.clone()),
+                )
+                .chain(
+                    messages
+                        .clone()
+                        .filter_map(|message| message.avatar.clone()),
+                )
+                .map(|url| (url, AVATAR_PT))
+                .chain(
+                    messages
+                        .clone()
+                        .flat_map(|message| &message.formatted.emojis)
+                        .map(|(_, _, emoji)| (emoji.url(), 48.0)),
+                )
+                .chain(
+                    messages
+                        .clone()
+                        .flat_map(|message| &message.reactions)
+                        .filter_map(|reaction| reaction.image.clone())
+                        .map(|url| (url, 48.0)),
+                )
+                .chain(
+                    messages
+                        .flat_map(|message| {
+                            message
+                                .attachments
+                                .iter()
+                                .filter_map(|attachment| attachment.preview.as_ref())
+                                .chain(message.embeds.iter().flat_map(|embed| {
+                                    embed.image.iter().chain(embed.thumbnail.iter())
+                                }))
+                        })
+                        .map(|preview| {
+                            let longest = preview.width.max(preview.height);
+                            (
+                                preview.url.clone(),
+                                f32::from(u16::try_from(longest).unwrap_or(u16::MAX)),
+                            )
+                        }),
+                )
+                .collect();
         for (url, size_pt) in wanted {
             self.images.request(&url, size_pt);
         }
