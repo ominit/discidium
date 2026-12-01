@@ -63,6 +63,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "discidium-dnd-idle" = rec {
+      packageId = "discidium-dnd-idle";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "discidium-dnd-idle";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "discidium-gateway" = rec {
       packageId = "discidium-gateway";
       build = internal.buildRustCrateWithFeatures {
@@ -3067,6 +3077,10 @@ rec {
             packageId = "discidium-core";
           }
           {
+            name = "discidium-dnd-idle";
+            packageId = "discidium-dnd-idle";
+          }
+          {
             name = "discidium-replay";
             packageId = "discidium-replay";
           }
@@ -3081,6 +3095,10 @@ rec {
           {
             name = "rune";
             packageId = "rune";
+          }
+          {
+            name = "rune-notify";
+            packageId = "rune-notify";
           }
           {
             name = "serde_json";
@@ -3156,6 +3174,28 @@ rec {
           {
             name = "discidium-replay";
             packageId = "discidium-replay";
+          }
+        ];
+
+      };
+      "discidium-dnd-idle" = rec {
+        crateName = "discidium-dnd-idle";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/discidium-dnd-idle; };
+        libName = "discidium_dnd_idle";
+        license = "Apache-2.0";
+        dependencies = [
+          {
+            name = "discidium-core";
+            packageId = "discidium-core";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            features = [ "raw_value" ];
           }
         ];
 
@@ -14370,6 +14410,72 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" ];
       };
+      "rune-notify" = rec {
+        crateName = "rune-notify";
+        version = "0.0.1";
+        edition = "2024";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/anomalyco/rune";
+          rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91";
+          sha256 = "02abj4859c6s9h901kqxk8q06pznzii1l5y11k4x4fhq6z4809gg";
+        };
+        libName = "rune_notify";
+        license = "MIT";
+        dependencies = [
+          {
+            name = "async-channel";
+            packageId = "async-channel";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-io";
+            packageId = "async-io";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "block2";
+            packageId = "block2 0.6.2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "futures-lite";
+            packageId = "futures-lite";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "objc2";
+            packageId = "objc2 0.6.5";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Data_Xml_Dom" "Foundation" "Foundation_Collections" "UI_Notifications" "Win32_Foundation" "Win32_System_Com" "Win32_System_Threading" "Win32_UI_Notifications" "Win32_UI_Shell" "Win32_UI_WindowsAndMessaging" ];
+          }
+          {
+            name = "windows-core";
+            packageId = "windows-core";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-registry";
+            packageId = "windows-registry";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "async-io" ];
+          }
+        ];
+
+      };
       "rune-spell" = rec {
         crateName = "rune-spell";
         version = "0.0.1";
@@ -21508,7 +21614,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Foundation" "UI" "UI_ViewManagement" "Win32" "Win32_Devices" "Win32_Devices_DeviceAndDriverInstallation" "Win32_Devices_Display" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Direct3D" "Win32_Graphics_Direct3D11" "Win32_Graphics_Direct3D12" "Win32_Graphics_Direct3D_Dxc" "Win32_Graphics_Direct3D_Fxc" "Win32_Graphics_DirectComposition" "Win32_Graphics_DirectWrite" "Win32_Graphics_Dxgi" "Win32_Graphics_Dxgi_Common" "Win32_Graphics_Gdi" "Win32_Graphics_OpenGL" "Win32_Media" "Win32_Media_Audio" "Win32_Media_MediaFoundation" "Win32_Security" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Data" "Data_Xml" "Data_Xml_Dom" "Foundation" "Foundation_Collections" "UI" "UI_Notifications" "UI_ViewManagement" "Win32" "Win32_Devices" "Win32_Devices_DeviceAndDriverInstallation" "Win32_Devices_Display" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Direct3D" "Win32_Graphics_Direct3D11" "Win32_Graphics_Direct3D12" "Win32_Graphics_Direct3D_Dxc" "Win32_Graphics_Direct3D_Fxc" "Win32_Graphics_DirectComposition" "Win32_Graphics_DirectWrite" "Win32_Graphics_Dxgi" "Win32_Graphics_Dxgi_Common" "Win32_Graphics_Gdi" "Win32_Graphics_OpenGL" "Win32_Media" "Win32_Media_Audio" "Win32_Media_MediaFoundation" "Win32_Security" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Ole" "Win32_System_Performance" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Notifications" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_Shell_PropertiesSystem" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";

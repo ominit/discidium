@@ -431,6 +431,10 @@ impl Connection<'_> {
             Event::GuildCreate(_)
             | Event::GuildUpdate(_)
             | Event::GuildDelete { .. }
+            | Event::GuildMemberUpdate(_)
+            | Event::GuildRoleCreate(_)
+            | Event::GuildRoleUpdate(_)
+            | Event::GuildRoleDelete(_)
             | Event::ChannelCreate(_)
             | Event::ChannelUpdate(_)
             | Event::ChannelDelete(_)

@@ -2,7 +2,8 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Guild, GuildId, Message, MessageId, MessageUpdate, Presence, User, UserId,
+    Channel, ChannelId, Guild, GuildId, Member, Message, MessageId, MessageUpdate, Presence, Role,
+    RoleId, User, UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -19,6 +20,8 @@ pub struct Ready {
     pub users: Vec<User>,
     #[serde(default)]
     pub presences: Vec<Presence>,
+    #[serde(default)]
+    pub merged_members: Vec<Vec<Member>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -39,6 +42,28 @@ pub struct TypingStart {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildMemberUpdate {
+    pub guild_id: GuildId,
+    pub user: User,
+    #[serde(default)]
+    pub roles: Vec<RoleId>,
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildRole {
+    pub guild_id: GuildId,
+    pub role: Role,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildRoleDelete {
+    pub guild_id: GuildId,
+    pub role_id: RoleId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct GuildDelete {
     pub id: GuildId,
     #[serde(default)]
@@ -52,6 +77,10 @@ pub enum Event {
     GuildCreate(Box<Guild>),
     GuildUpdate(Box<Guild>),
     GuildDelete { id: GuildId, unavailable: bool },
+    GuildMemberUpdate(Box<GuildMemberUpdate>),
+    GuildRoleCreate(Box<GuildRole>),
+    GuildRoleUpdate(Box<GuildRole>),
+    GuildRoleDelete(GuildRoleDelete),
     ChannelCreate(Box<Channel>),
     ChannelUpdate(Box<Channel>),
     ChannelDelete(Box<Channel>),
@@ -78,6 +107,10 @@ impl Event {
                     unavailable: delete.unavailable,
                 }
             }
+            "GUILD_MEMBER_UPDATE" => Self::GuildMemberUpdate(serde_json::from_str(json)?),
+            "GUILD_ROLE_CREATE" => Self::GuildRoleCreate(serde_json::from_str(json)?),
+            "GUILD_ROLE_UPDATE" => Self::GuildRoleUpdate(serde_json::from_str(json)?),
+            "GUILD_ROLE_DELETE" => Self::GuildRoleDelete(serde_json::from_str(json)?),
             "CHANNEL_CREATE" => Self::ChannelCreate(serde_json::from_str(json)?),
             "CHANNEL_UPDATE" => Self::ChannelUpdate(serde_json::from_str(json)?),
             "CHANNEL_DELETE" => Self::ChannelDelete(serde_json::from_str(json)?),
@@ -104,6 +137,10 @@ impl Event {
             Self::GuildCreate(_) => "GUILD_CREATE",
             Self::GuildUpdate(_) => "GUILD_UPDATE",
             Self::GuildDelete { .. } => "GUILD_DELETE",
+            Self::GuildMemberUpdate(_) => "GUILD_MEMBER_UPDATE",
+            Self::GuildRoleCreate(_) => "GUILD_ROLE_CREATE",
+            Self::GuildRoleUpdate(_) => "GUILD_ROLE_UPDATE",
+            Self::GuildRoleDelete(_) => "GUILD_ROLE_DELETE",
             Self::ChannelCreate(_) => "CHANNEL_CREATE",
             Self::ChannelUpdate(_) => "CHANNEL_UPDATE",
             Self::ChannelDelete(_) => "CHANNEL_DELETE",

@@ -270,3 +270,51 @@ fn reads_friend_presences_from_ready_supplemental() {
     assert_eq!(presence.status, Status::Dnd);
     assert_eq!(presence.client_status.mobile, Some(Status::Dnd));
 }
+
+#[test]
+fn hides_channels_you_cannot_view() {
+    let mut cache = Cache::default();
+    let view = 1u64 << 10;
+    cache.apply(&event(
+        "READY",
+        &json!({
+            "user": user("1", "me"),
+            "session_id": "s",
+            "guilds": [{
+                "id": "100",
+                "name": "Guild",
+                "roles": [
+                    {"id": "100", "permissions": view.to_string()},
+                    {"id": "200", "permissions": "0"},
+                ],
+                "channels": [
+                    {"id": "110", "type": 4, "name": "Staff", "position": 0,
+                     "permission_overwrites": [{"id": "100", "type": 0, "allow": "0", "deny": view.to_string()}]},
+                    {"id": "111", "type": 0, "name": "staff-chat", "parent_id": "110",
+                     "permission_overwrites": [{"id": "100", "type": 0, "allow": "0", "deny": view.to_string()}]},
+                    {"id": "112", "type": 0, "name": "general", "position": 1},
+                    {"id": "113", "type": 0, "name": "mods-only", "position": 2,
+                     "permission_overwrites": [
+                        {"id": "100", "type": 0, "allow": "0", "deny": view.to_string()},
+                        {"id": "200", "type": 0, "allow": view.to_string(), "deny": "0"}
+                     ]},
+                ],
+            }],
+            "merged_members": [[{"user_id": "1", "roles": []}]],
+        }),
+    ));
+    let names = |cache: &Cache| -> Vec<String> {
+        cache
+            .channel_entries(GuildId::new(100))
+            .into_iter()
+            .filter_map(|entry| entry.channel.name.clone())
+            .collect()
+    };
+    assert_eq!(names(&cache), ["general"]);
+
+    cache.apply(&event(
+        "GUILD_MEMBER_UPDATE",
+        &json!({"guild_id": "100", "user": user("1", "me"), "roles": ["200"]}),
+    ));
+    assert_eq!(names(&cache), ["general", "mods-only"]);
+}

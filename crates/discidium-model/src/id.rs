@@ -16,6 +16,7 @@ pub type UserId = Id<crate::User>;
 pub type GuildId = Id<crate::Guild>;
 pub type ChannelId = Id<crate::Channel>;
 pub type MessageId = Id<crate::Message>;
+pub type RoleId = Id<crate::Role>;
 
 impl<T> Id<T> {
     pub const fn new(value: u64) -> Self {

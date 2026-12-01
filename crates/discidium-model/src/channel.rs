@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{ChannelId, GuildId, MessageId, User, UserId};
+use crate::{ChannelId, GuildId, MessageId, Overwrite, User, UserId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelKind {
@@ -112,4 +112,6 @@ pub struct Channel {
     pub recipients: Vec<User>,
     #[serde(default)]
     pub recipient_ids: Vec<UserId>,
+    #[serde(default)]
+    pub permission_overwrites: Vec<Overwrite>,
 }

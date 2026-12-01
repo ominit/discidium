@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{Channel, GuildId};
+use crate::{Channel, GuildId, Member, Role, UserId};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Guild {
@@ -9,6 +9,9 @@ pub struct Guild {
     pub icon: Option<String>,
     pub channels: Vec<Channel>,
     pub threads: Vec<Channel>,
+    pub roles: Vec<Role>,
+    pub owner_id: Option<UserId>,
+    pub members: Vec<Member>,
     pub unavailable: bool,
 }
 
@@ -28,6 +31,8 @@ struct Properties {
     name: Option<String>,
     #[serde(default)]
     icon: Option<String>,
+    #[serde(default)]
+    owner_id: Option<UserId>,
 }
 
 #[derive(Deserialize)]
@@ -44,15 +49,25 @@ struct Wire {
     #[serde(default)]
     threads: Vec<Channel>,
     #[serde(default)]
+    roles: Vec<Role>,
+    #[serde(default)]
+    owner_id: Option<UserId>,
+    #[serde(default)]
+    members: Vec<Member>,
+    #[serde(default)]
     unavailable: bool,
 }
 
 impl<'de> Deserialize<'de> for Guild {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        let (name, icon) = match wire.properties {
-            Some(properties) => (properties.name.or(wire.name), properties.icon.or(wire.icon)),
-            None => (wire.name, wire.icon),
+        let (name, icon, owner_id) = match wire.properties {
+            Some(properties) => (
+                properties.name.or(wire.name),
+                properties.icon.or(wire.icon),
+                properties.owner_id.or(wire.owner_id),
+            ),
+            None => (wire.name, wire.icon, wire.owner_id),
         };
         let mut channels = wire.channels;
         let mut threads = wire.threads;
@@ -65,6 +80,9 @@ impl<'de> Deserialize<'de> for Guild {
             icon,
             channels,
             threads,
+            roles: wire.roles,
+            owner_id,
+            members: wire.members,
             unavailable: wire.unavailable,
         })
     }

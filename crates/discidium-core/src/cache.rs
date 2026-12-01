@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use discidium_model::gateway::{Event, Ready};
 use discidium_model::{
-    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Message, MessageId, Presence,
-    PresenceUser, Status, User, UserId,
+    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Member, Message, MessageId,
+    Permissions, Presence, PresenceUser, Role, RoleId, Status, User, UserId, Viewer,
 };
 use serde_json::value::RawValue;
 
@@ -17,6 +17,9 @@ pub struct GuildInfo {
     pub name: Option<String>,
     pub icon: Option<String>,
     pub unavailable: bool,
+    pub owner_id: Option<UserId>,
+    pub roles: Vec<Role>,
+    my_roles: Option<Vec<RoleId>>,
     channels: Vec<ChannelId>,
 }
 
@@ -152,11 +155,36 @@ impl Cache {
         self.messages.get(&channel)
     }
 
+    pub fn permissions(&self, channel: &Channel) -> Permissions {
+        let (Some(guild), Some(me)) = (
+            channel.guild_id.and_then(|guild| self.guilds.get(&guild)),
+            self.me.as_ref(),
+        ) else {
+            return Permissions::ALL;
+        };
+        let Some(my_roles) = &guild.my_roles else {
+            return Permissions::ALL;
+        };
+        Viewer {
+            guild: guild.id,
+            owner: guild.owner_id,
+            roles: &guild.roles,
+            user: me.id,
+            user_roles: my_roles,
+        }
+        .in_channel(&channel.permission_overwrites)
+    }
+
+    pub fn can_view(&self, channel: &Channel) -> bool {
+        self.permissions(channel)
+            .contains(Permissions::VIEW_CHANNEL)
+    }
+
     pub fn channel_entries(&self, guild: GuildId) -> Vec<ChannelEntry<'_>> {
         let Some(info) = self.guilds.get(&guild) else {
             return Vec::new();
         };
-        let channels: Vec<&Channel> = info
+        let all: Vec<&Channel> = info
             .channels
             .iter()
             .filter_map(|id| self.channels.get(id))
@@ -167,6 +195,23 @@ impl Cache {
                         | ChannelKind::PrivateThread
                         | ChannelKind::AnnouncementThread
                 )
+            })
+            .collect();
+        let channels: Vec<&Channel> = all
+            .iter()
+            .copied()
+            .filter(|channel| {
+                if channel.kind != ChannelKind::Category {
+                    return self.can_view(channel);
+                }
+                let mut children = all
+                    .iter()
+                    .filter(|child| child.parent_id == Some(channel.id))
+                    .peekable();
+                if children.peek().is_none() {
+                    return self.can_view(channel);
+                }
+                children.any(|child| self.can_view(child))
             })
             .collect();
         let sort_key = |channel: &&Channel| {
@@ -288,6 +333,12 @@ impl Cache {
                 if let Some(info) = self.guilds.get_mut(&guild.id) {
                     info.name.clone_from(&guild.name);
                     info.icon.clone_from(&guild.icon);
+                    if guild.owner_id.is_some() {
+                        info.owner_id = guild.owner_id;
+                    }
+                    if !guild.roles.is_empty() {
+                        info.roles.clone_from(&guild.roles);
+                    }
                 } else {
                     self.insert_guild(guild);
                 }
@@ -299,6 +350,24 @@ impl Cache {
                     }
                 } else {
                     self.remove_guild(*id);
+                }
+            }
+            Event::GuildMemberUpdate(update) => {
+                if self.me.as_ref().is_some_and(|me| me.id == update.user.id)
+                    && let Some(info) = self.guilds.get_mut(&update.guild_id)
+                {
+                    info.my_roles = Some(update.roles.clone());
+                }
+            }
+            Event::GuildRoleCreate(change) | Event::GuildRoleUpdate(change) => {
+                if let Some(info) = self.guilds.get_mut(&change.guild_id) {
+                    info.roles.retain(|role| role.id != change.role.id);
+                    info.roles.push(change.role.clone());
+                }
+            }
+            Event::GuildRoleDelete(delete) => {
+                if let Some(info) = self.guilds.get_mut(&delete.guild_id) {
+                    info.roles.retain(|role| role.id != delete.role_id);
                 }
             }
             Event::ChannelCreate(channel) | Event::ChannelUpdate(channel) => {
@@ -423,6 +492,13 @@ impl Cache {
         for guild in &ready.guilds {
             self.insert_guild(guild);
         }
+        for (guild, members) in ready.guilds.iter().zip(&ready.merged_members) {
+            if let Some(roles) = find_roles(members, ready.user.id)
+                && let Some(info) = self.guilds.get_mut(&guild.id)
+            {
+                info.my_roles = Some(roles);
+            }
+        }
         for channel in &ready.private_channels {
             self.insert_channel(channel.clone());
         }
@@ -482,6 +558,14 @@ impl Cache {
             .chain(&guild.threads)
             .map(|channel| channel.id)
             .collect();
+        let me = self.me.as_ref().map(|me| me.id);
+        let my_roles = me
+            .and_then(|me| find_roles(&guild.members, me))
+            .or_else(|| {
+                self.guilds
+                    .get(&guild.id)
+                    .and_then(|info| info.my_roles.clone())
+            });
         let previous = self.guilds.insert(
             guild.id,
             GuildInfo {
@@ -489,6 +573,9 @@ impl Cache {
                 name: guild.name.clone(),
                 icon: guild.icon.clone(),
                 unavailable: guild.unavailable,
+                owner_id: guild.owner_id,
+                roles: guild.roles.clone(),
+                my_roles,
                 channels,
             },
         );
@@ -557,6 +644,13 @@ impl Cache {
         }
         messages.upsert(message, MessageState::Sent);
     }
+}
+
+fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
+    members
+        .iter()
+        .find(|member| member.id() == Some(user))
+        .map(|member| member.roles.clone())
 }
 
 #[cfg(test)]
