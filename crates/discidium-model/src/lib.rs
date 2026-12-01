@@ -9,6 +9,7 @@ mod permissions;
 mod presence;
 mod read_state;
 mod role;
+mod settings;
 pub mod traffic;
 mod user;
 
@@ -21,4 +22,5 @@ pub use permissions::{Overwrite, Permissions, Viewer};
 pub use presence::{ClientStatus, Presence, PresenceUser, Status};
 pub use read_state::{ChannelOverride, Entries, GuildSettings, MessageAck, ReadState};
 pub use role::{Member, Role};
+pub use settings::{GuildFolder, LegacyUserSettings, UserSettings};
 pub use user::User;

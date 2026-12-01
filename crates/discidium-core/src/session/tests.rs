@@ -59,7 +59,7 @@ async fn fills_the_cache_from_ready() {
         .guilds()
         .filter_map(|guild| guild.name.clone())
         .collect();
-    assert_eq!(guilds, ["Rust Corner", "Game Night"]);
+    assert_eq!(guilds, ["Rust Corner", "Game Night", "Book Club"]);
     assert!(!cache.channel_entries(GuildId::new(2000)).is_empty());
     assert_eq!(cache.private_channels().len(), 2);
 }

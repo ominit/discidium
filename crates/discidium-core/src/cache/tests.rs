@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use discidium_model::GuildFolder;
+
 use super::*;
 
 fn event(name: &str, data: &Value) -> Event {
@@ -520,4 +522,82 @@ fn a_thread_list_sync_drops_threads_that_ended() {
         &json!({"guild_id": "100", "channel_ids": ["111"], "threads": [second]}),
     ));
     assert_eq!(thread_names(&cache), vec![("second".to_owned(), 2)]);
+}
+
+#[test]
+fn arranges_the_rail_by_folders() {
+    let settings = UserSettings {
+        folders: Some(vec![
+            GuildFolder {
+                id: None,
+                name: None,
+                color: None,
+                guilds: vec![GuildId::new(302)],
+            },
+            GuildFolder {
+                id: Some(9),
+                name: Some("Games".to_owned()),
+                color: None,
+                guilds: vec![GuildId::new(300), GuildId::new(999), GuildId::new(301)],
+            },
+            GuildFolder {
+                id: Some(10),
+                name: None,
+                color: None,
+                guilds: vec![GuildId::new(998)],
+            },
+        ]),
+        custom_status: Some("away for lunch".to_owned()),
+    };
+    let guild =
+        |id: &str| json!({"id": id, "properties": {"name": format!("g{id}")}, "channels": []});
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({
+            "user": user("1", "me"),
+            "session_id": "s",
+            "guilds": [guild("300"), guild("301"), guild("302"), guild("303")],
+            "user_settings_proto": settings.to_proto(),
+        }),
+    ));
+    let shape: Vec<String> = cache
+        .rail()
+        .into_iter()
+        .map(|entry| match entry {
+            RailEntry::Guild(guild) => guild.id.to_string(),
+            RailEntry::Folder { folder, guilds } => format!(
+                "{}[{}]",
+                folder.name.clone().unwrap_or_default(),
+                guilds
+                    .iter()
+                    .map(|guild| guild.id.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        })
+        .collect();
+    assert_eq!(shape, ["303", "302", "Games[300,301]"]);
+    assert_eq!(cache.custom_status(), Some("away for lunch"));
+
+    let moved = UserSettings {
+        folders: Some(vec![GuildFolder {
+            id: None,
+            name: None,
+            color: None,
+            guilds: vec![
+                GuildId::new(301),
+                GuildId::new(300),
+                GuildId::new(302),
+                GuildId::new(303),
+            ],
+        }]),
+        custom_status: None,
+    };
+    cache.apply(&event(
+        "USER_SETTINGS_PROTO_UPDATE",
+        &json!({"settings": {"type": 1, "proto": moved.to_proto()}, "partial": true}),
+    ));
+    assert_eq!(cache.rail().len(), 4);
+    assert_eq!(cache.custom_status(), Some("away for lunch"));
 }

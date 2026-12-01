@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use discidium_model::gateway::{Event, ReactionChange, Ready};
 use discidium_model::{
     Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Member, Message, MessageId,
-    Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId, Viewer,
+    Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId,
+    UserSettings, Viewer,
 };
 use serde_json::value::RawValue;
 
@@ -130,6 +131,7 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    settings: UserSettings,
     version: u64,
 }
 
@@ -140,6 +142,10 @@ impl Cache {
 
     pub const fn me(&self) -> Option<&User> {
         self.me.as_ref()
+    }
+
+    pub fn custom_status(&self) -> Option<&str> {
+        self.settings.custom_status.as_deref()
     }
 
     pub fn guilds(&self) -> impl Iterator<Item = &GuildInfo> {
@@ -269,6 +275,22 @@ impl Cache {
                 }
             }
             Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
+            Event::UserSettingsProtoUpdate(update) => {
+                if update.settings.kind == 1
+                    && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
+                {
+                    if update.partial {
+                        if settings.folders.is_some() {
+                            self.settings.folders = settings.folders;
+                        }
+                        if settings.custom_status.is_some() {
+                            self.settings.custom_status = settings.custom_status;
+                        }
+                    } else {
+                        self.settings = settings;
+                    }
+                }
+            }
             Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
             Event::MessageUpdate(update) => {
                 if let Some(entry) =
@@ -443,6 +465,7 @@ impl Cache {
                 );
             }
         }
+        self.settings = ready.settings().unwrap_or_default();
         for settings in &ready.user_guild_settings.0 {
             if let Some(guild) = settings.guild_id
                 && settings.muted
@@ -615,6 +638,7 @@ fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
 }
 
 mod layout;
+pub use layout::RailEntry;
 mod members;
 mod reactions;
 mod read_state;

@@ -161,7 +161,11 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         ConnectionState::Connecting => "Connecting...".to_owned(),
         ConnectionState::Connected => match s.games.playing() {
             Some(game) if s.games.sharing => format!("Playing {game}"),
-            Some(_) | None => "Connected".to_owned(),
+            Some(_) | None => client
+                .snapshot
+                .custom_status
+                .clone()
+                .unwrap_or_else(|| "Connected".to_owned()),
         },
         ConnectionState::Reconnecting { .. } => "Reconnecting...".to_owned(),
         ConnectionState::Failed { reason } => reason.clone(),

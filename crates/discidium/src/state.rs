@@ -82,6 +82,7 @@ pub struct ClientScreen {
     pub status_menu: bool,
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
+    pub open_folders: std::collections::BTreeSet<i64>,
     pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
     seen_version: Option<u64>,
@@ -291,8 +292,7 @@ impl State {
             client.snapshot.home_mentions
                 + client
                     .snapshot
-                    .guilds
-                    .iter()
+                    .guilds()
                     .map(|guild| guild.mentions)
                     .sum::<u32>()
         });
@@ -320,12 +320,7 @@ impl State {
             .me
             .iter()
             .filter_map(|me| me.avatar.clone())
-            .chain(
-                snapshot
-                    .guilds
-                    .iter()
-                    .filter_map(|guild| guild.icon.clone()),
-            )
+            .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
             .chain(snapshot.members.iter().filter_map(|row| match row {
                 crate::snapshot::MemberRow::Member { avatar, .. } => avatar.clone(),
                 crate::snapshot::MemberRow::Group { .. } => None,
@@ -502,6 +497,7 @@ impl State {
             status_menu: false,
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
+            open_folders: std::collections::BTreeSet::new(),
             confirm_delete: None,
             notice: None,
             seen_version: None,

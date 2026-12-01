@@ -222,8 +222,7 @@ fn mentions_light_up_until_the_channel_is_opened() {
         rt.state.client().map_or(0, |client| {
             client
                 .snapshot
-                .guilds
-                .iter()
+                .guilds()
                 .find(|guild| guild.id == GuildId::new(2000))
                 .map_or(0, |guild| guild.mentions)
         })
@@ -675,4 +674,18 @@ fn opens_a_thread_from_under_its_channel() {
         texts.iter().any(|text| text == "#general › parser rewrite"),
         "{texts:?}"
     );
+}
+
+#[test]
+fn folders_open_to_show_their_servers() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    assert!(h.rt.find("folder-42").is_some());
+    assert!(h.rt.find("guild-6000").is_none());
+    h.click("folder-42");
+    h.frames_until(|rt| rt.find("guild-6000").is_some());
+    h.click("guild-6000");
+    h.frames_until(|rt| rt.find("channel-6101").is_some());
+    h.click("folder-42");
+    h.frames_until(|rt| rt.find("guild-6000").is_none());
 }

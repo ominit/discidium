@@ -1,3 +1,5 @@
+use discidium_model::GuildFolder;
+
 use super::*;
 
 impl Cache {
@@ -140,5 +142,47 @@ impl Cache {
             b_key.cmp(&a_key)
         });
         channels
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum RailEntry<'a> {
+    Guild(&'a GuildInfo),
+    Folder {
+        folder: &'a GuildFolder,
+        guilds: Vec<&'a GuildInfo>,
+    },
+}
+
+impl Cache {
+    pub fn rail(&self) -> Vec<RailEntry<'_>> {
+        let Some(folders) = &self.settings.folders else {
+            return self.guilds().map(RailEntry::Guild).collect();
+        };
+        let filed: BTreeSet<GuildId> = folders
+            .iter()
+            .flat_map(|folder| folder.guilds.iter().copied())
+            .collect();
+        let mut entries: Vec<RailEntry<'_>> = self
+            .guild_order
+            .iter()
+            .rev()
+            .filter(|id| !filed.contains(id))
+            .filter_map(|id| self.guilds.get(id))
+            .map(RailEntry::Guild)
+            .collect();
+        for folder in folders {
+            let guilds: Vec<&GuildInfo> = folder
+                .guilds
+                .iter()
+                .filter_map(|id| self.guilds.get(id))
+                .collect();
+            if folder.id.is_none() {
+                entries.extend(guilds.into_iter().map(RailEntry::Guild));
+            } else if !guilds.is_empty() {
+                entries.push(RailEntry::Folder { folder, guilds });
+            }
+        }
+        entries
     }
 }

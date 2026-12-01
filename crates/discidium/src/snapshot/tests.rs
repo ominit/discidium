@@ -49,7 +49,7 @@ fn guild_channels_follow_categories() {
             ("Lounge", ChannelLook::Voice, false),
         ]
     );
-    assert!(guild.guilds.first().unwrap().selected);
+    assert!(guild.guilds().next().unwrap().selected);
 }
 
 #[test]
@@ -259,4 +259,31 @@ fn describes_system_messages_and_stickers() {
         .map(|message| message.content.as_str())
         .collect();
     assert_eq!(last_two, ["[Sticker: wave]", "linus joined the server."]);
+}
+
+#[test]
+fn the_rail_follows_server_folders() {
+    let home = snapshot(Place::Home, None);
+    let shape: Vec<String> = home
+        .rail
+        .iter()
+        .map(|item| match item {
+            RailItem::Guild(guild) => guild.name.clone(),
+            RailItem::Folder(folder) => format!(
+                "{}: {}",
+                folder.name,
+                folder
+                    .guilds
+                    .iter()
+                    .map(|guild| guild.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        })
+        .collect();
+    assert_eq!(shape, ["Rust Corner", "Hobbies: Game Night, Book Club"]);
+    assert_eq!(
+        home.custom_status.as_deref(),
+        Some("Reading about lifetimes")
+    );
 }

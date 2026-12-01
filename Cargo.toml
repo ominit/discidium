@@ -121,6 +121,11 @@ fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
 jiff = "1.0.2"
+prost = { default-features = false, features = [
+  "derive",
+  "std",
+], version = "0.14.6" }
+
 rustls = { default-features = false, features = [
   "aws_lc_rs",
   "std",

@@ -4,7 +4,7 @@ use std::time::Instant;
 use discidium_core::model::{
     Channel, ChannelId, ChannelKind, GuildId, MessageId, Status, User, UserId,
 };
-use discidium_core::{Cache, MessageState};
+use discidium_core::{Cache, GuildInfo, MessageState, RailEntry};
 use jiff::ZonedDateTime;
 
 use crate::format::{day_label, initials, parse_timestamp_ms, render_content, time_label};
@@ -37,6 +37,23 @@ pub struct GuildItem {
     pub selected: bool,
     pub unread: bool,
     pub mentions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderItem {
+    pub id: i64,
+    pub name: String,
+    pub color: Option<u32>,
+    pub guilds: Vec<GuildItem>,
+    pub selected: bool,
+    pub unread: bool,
+    pub mentions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RailItem {
+    Guild(GuildItem),
+    Folder(FolderItem),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -210,10 +227,20 @@ pub struct Snapshot {
     pub me: Option<Person>,
     pub home_selected: bool,
     pub home_mentions: u32,
-    pub guilds: Vec<GuildItem>,
+    pub rail: Vec<RailItem>,
+    pub custom_status: Option<String>,
     pub sidebar_title: String,
     pub channels: Vec<ChannelItem>,
     pub channel: Option<ChannelView>,
+}
+
+impl Snapshot {
+    pub fn guilds(&self) -> impl Iterator<Item = &GuildItem> {
+        self.rail.iter().flat_map(|item| match item {
+            RailItem::Guild(guild) => std::slice::from_ref(guild),
+            RailItem::Folder(folder) => folder.guilds.as_slice(),
+        })
+    }
 }
 
 pub fn build(
@@ -230,25 +257,49 @@ pub fn build(
         initials: initials(me.display_name()),
         status: cache.presence(me.id).map(|presence| presence.status),
     });
-    let guilds = cache
-        .guilds()
-        .map(|guild| {
-            let name = guild
-                .name
-                .clone()
-                .unwrap_or_else(|| "Unavailable server".to_owned());
-            let (unread, mentions) = cache.guild_activity(guild.id);
-            GuildItem {
-                id: guild.id,
-                icon: guild.icon_url(AVATAR_SIZE),
-                initials: initials(&name),
-                name,
-                selected: place == Place::Guild(guild.id),
-                unread,
-                mentions,
+    let rail_guild = |guild: &GuildInfo| {
+        let name = guild
+            .name
+            .clone()
+            .unwrap_or_else(|| "Unavailable server".to_owned());
+        let (unread, mentions) = cache.guild_activity(guild.id);
+        GuildItem {
+            id: guild.id,
+            icon: guild.icon_url(AVATAR_SIZE),
+            initials: initials(&name),
+            name,
+            selected: place == Place::Guild(guild.id),
+            unread,
+            mentions,
+        }
+    };
+    let rail = cache
+        .rail()
+        .into_iter()
+        .map(|entry| match entry {
+            RailEntry::Guild(guild) => RailItem::Guild(rail_guild(guild)),
+            RailEntry::Folder { folder, guilds } => {
+                let guilds: Vec<GuildItem> = guilds.into_iter().map(rail_guild).collect();
+                let name = folder.name.clone().unwrap_or_else(|| {
+                    guilds
+                        .iter()
+                        .map(|guild| guild.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
+                RailItem::Folder(FolderItem {
+                    id: folder.id.unwrap_or_default(),
+                    name,
+                    color: folder.color,
+                    selected: guilds.iter().any(|guild| guild.selected),
+                    unread: guilds.iter().any(|guild| guild.unread),
+                    mentions: guilds.iter().map(|guild| guild.mentions).sum(),
+                    guilds,
+                })
             }
         })
         .collect();
+
     let (sidebar_title, channels) = match place {
         Place::Home => (
             "Direct Messages".to_owned(),
@@ -287,7 +338,8 @@ pub fn build(
         home_selected: place == Place::Home,
         home_mentions,
         members,
-        guilds,
+        rail,
+        custom_status: cache.custom_status().map(str::to_owned),
         sidebar_title,
         channels,
         channel,

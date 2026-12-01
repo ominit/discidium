@@ -2,9 +2,9 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, Member, MemberListUpdate, Message,
-    MessageAck, MessageId, MessageUpdate, Presence, ReactionEmoji, ReadState, Role, RoleId, Status,
-    ThreadMember, User, UserId,
+    Channel, ChannelId, Entries, Guild, GuildId, GuildSettings, LegacyUserSettings, Member,
+    MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, Presence, ReactionEmoji,
+    ReadState, Role, RoleId, Status, ThreadMember, User, UserId, UserSettings,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -29,6 +29,33 @@ pub struct Ready {
     pub user_guild_settings: Entries<GuildSettings>,
     #[serde(default)]
     pub sessions: Vec<SessionInfo>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub user_settings_proto: Option<String>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub user_settings: Option<LegacyUserSettings>,
+}
+
+impl Ready {
+    pub fn settings(&self) -> Option<UserSettings> {
+        self.user_settings_proto
+            .as_deref()
+            .and_then(UserSettings::from_proto)
+            .or_else(|| self.user_settings.clone().map(UserSettings::from))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SettingsProtoUpdate {
+    pub settings: SettingsProto,
+    #[serde(default)]
+    pub partial: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SettingsProto {
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub proto: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -136,6 +163,7 @@ pub enum Event {
     ThreadListSync(Box<ThreadListSync>),
     ThreadMemberUpdate(ThreadMember),
     ThreadMembersUpdate(Box<ThreadMembersUpdate>),
+    UserSettingsProtoUpdate(Box<SettingsProtoUpdate>),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -177,6 +205,9 @@ impl Event {
             "THREAD_LIST_SYNC" => Self::ThreadListSync(serde_json::from_str(json)?),
             "THREAD_MEMBER_UPDATE" => Self::ThreadMemberUpdate(serde_json::from_str(json)?),
             "THREAD_MEMBERS_UPDATE" => Self::ThreadMembersUpdate(serde_json::from_str(json)?),
+            "USER_SETTINGS_PROTO_UPDATE" => {
+                Self::UserSettingsProtoUpdate(serde_json::from_str(json)?)
+            }
             "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
             "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
             "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
@@ -220,6 +251,8 @@ impl Event {
             Self::ThreadListSync(_) => "THREAD_LIST_SYNC",
             Self::ThreadMemberUpdate(_) => "THREAD_MEMBER_UPDATE",
             Self::ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
+            Self::UserSettingsProtoUpdate(_) => "USER_SETTINGS_PROTO_UPDATE",
+
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
             Self::MessageDelete(_) => "MESSAGE_DELETE",

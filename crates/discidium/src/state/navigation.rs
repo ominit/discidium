@@ -27,6 +27,14 @@ impl State {
         }
     }
 
+    pub fn toggle_folder(&mut self, folder: i64) {
+        if let Some(client) = self.client_mut()
+            && !client.open_folders.remove(&folder)
+        {
+            client.open_folders.insert(folder);
+        }
+    }
+
     pub fn select_channel(&mut self, channel: ChannelId) {
         if let Some(client) = self.client_mut() {
             client.open(channel);

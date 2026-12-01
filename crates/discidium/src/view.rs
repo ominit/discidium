@@ -33,7 +33,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             .w_full()
             .h_full()
             .fill(p.chat)
-            .child(rail::view(&client.snapshot, p))
+            .child(rail::view(client, &s.images, p))
             .child(sidebar::view(s, client, p))
             .child(if client.settings_open {
                 settings::view(s, p)

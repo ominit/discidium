@@ -13,3 +13,12 @@ where
         .filter_map(|item| T::deserialize(item).ok())
         .collect())
 }
+
+pub fn option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let item: Option<serde_json::Value> = Option::deserialize(deserializer)?;
+    Ok(item.and_then(|item| T::deserialize(item).ok()))
+}
