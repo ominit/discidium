@@ -136,6 +136,13 @@ pub struct ThreadListSync {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ChannelPinsUpdate {
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct GuildEmojisUpdate {
     pub guild_id: GuildId,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
@@ -180,6 +187,7 @@ pub enum Event {
     RelationshipRemove(Box<Relationship>),
     VoiceStateUpdate(Box<VoiceState>),
     GuildSettingsUpdate(Box<GuildSettings>),
+    ChannelPinsUpdate(ChannelPinsUpdate),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -227,6 +235,7 @@ impl Event {
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(serde_json::from_str(json)?),
             "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(serde_json::from_str(json)?),
             "USER_GUILD_SETTINGS_UPDATE" => Self::GuildSettingsUpdate(serde_json::from_str(json)?),
+            "CHANNEL_PINS_UPDATE" => Self::ChannelPinsUpdate(serde_json::from_str(json)?),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 Self::UserSettingsProtoUpdate(serde_json::from_str(json)?)
             }
@@ -280,6 +289,7 @@ impl Event {
             Self::RelationshipRemove(_) => "RELATIONSHIP_REMOVE",
             Self::VoiceStateUpdate(_) => "VOICE_STATE_UPDATE",
             Self::GuildSettingsUpdate(_) => "USER_GUILD_SETTINGS_UPDATE",
+            Self::ChannelPinsUpdate(_) => "CHANNEL_PINS_UPDATE",
 
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",

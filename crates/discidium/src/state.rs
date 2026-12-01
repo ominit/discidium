@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub pins_open: bool,
     pub highlight: Option<MessageId>,
     jump: Option<Jump>,
     pub context: Option<ContextTarget>,
@@ -310,6 +311,12 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         changed |= client.follow_jump(tx);
+        if client.pins_open
+            && let Some(channel) = client.channel
+            && client.session.cache().pins(channel).is_none()
+        {
+            client.session.load_pins(channel);
+        }
         if changed {
             self.request_images();
             self.update_title(tx);
@@ -567,6 +574,7 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            pins_open: false,
             highlight: None,
             jump: None,
             context: None,
@@ -635,6 +643,7 @@ impl ClientScreen {
             &snapshot::Focus {
                 unread_from: self.unread_from,
                 profile: self.profile,
+                pins: self.pins_open,
                 ..snapshot::Focus::at(self.place, self.channel)
             },
             Instant::now(),
@@ -653,6 +662,8 @@ impl ClientScreen {
         self.channel = Some(channel);
         self.unread_from = self.session.cache().unread_since(channel);
         self.highlight = None;
+        self.pins_open = false;
+
         self.jump = self.unread_from.map(|_| Jump::Unread);
 
         self.composer = TextEdit::new("");

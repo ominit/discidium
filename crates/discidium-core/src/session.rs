@@ -84,6 +84,7 @@ struct Shared {
     cache: RwLock<Cache>,
     subscribers: Mutex<Vec<UnboundedSender<ClientEvent>>>,
     loading_history: Mutex<BTreeSet<ChannelId>>,
+    loading_pins: Mutex<BTreeSet<ChannelId>>,
     presence: Mutex<PresenceUpdate>,
 }
 
@@ -176,6 +177,7 @@ impl Session {
             cache: RwLock::new(Cache::default()),
             subscribers: Mutex::new(Vec::new()),
             loading_history: Mutex::new(BTreeSet::new()),
+            loading_pins: Mutex::new(BTreeSet::new()),
             presence: Mutex::new(presence),
         });
         runtime.spawn(pump(events, Arc::clone(&shared)));
@@ -505,6 +507,43 @@ impl Session {
                 .await
             {
                 debug!(%error, "read state not sent");
+            }
+        });
+    }
+
+    pub fn load_pins(&self, channel: ChannelId) {
+        let first_load = self
+            .shared
+            .loading_pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(channel);
+        if !first_load {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let loaded = shared.request(Endpoint::GetPins { channel }).await;
+            shared
+                .loading_pins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&channel);
+            match loaded {
+                Ok(response) => {
+                    let pins: Vec<Message> =
+                        serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter_map(|item| serde_json::from_value(item).ok())
+                            .collect();
+                    shared.cache_mut().set_pins(channel, pins);
+                    shared.publish(&ClientEvent::PinsLoaded { channel });
+                }
+                Err(error) => shared.publish(&ClientEvent::RequestFailed {
+                    action: "load the pinned messages".to_owned(),
+                    error: error.to_string(),
+                }),
             }
         });
     }

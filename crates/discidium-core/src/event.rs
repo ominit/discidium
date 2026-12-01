@@ -39,4 +39,7 @@ pub enum ClientEvent {
     DmOpened {
         channel: ChannelId,
     },
+    PinsLoaded {
+        channel: ChannelId,
+    },
 }

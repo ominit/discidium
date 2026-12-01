@@ -451,6 +451,7 @@ impl Connection<'_> {
             | Event::RelationshipRemove(_)
             | Event::VoiceStateUpdate(_)
             | Event::GuildSettingsUpdate(_)
+            | Event::ChannelPinsUpdate(_)
             | Event::MessageCreate(_)
             | Event::MessageUpdate(_)
             | Event::MessageDelete(_)

@@ -4,6 +4,7 @@ mod friends;
 mod login;
 mod members;
 mod message;
+mod pins;
 mod profile;
 mod rail;
 mod settings;
@@ -46,6 +47,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             })
             .children(if let Some(profile) = &client.snapshot.profile {
                 Some(profile::view(profile, s.platform_indicators, &s.images, p))
+            } else if let Some(pinned) = &client.snapshot.pins {
+                Some(pins::view(pinned.as_deref(), p))
             } else {
                 (!client.settings_open
                     && client.channel.is_some()

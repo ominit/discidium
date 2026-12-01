@@ -330,6 +330,7 @@ pub struct Snapshot {
     pub home_mentions: u32,
     pub rail: Vec<RailItem>,
     pub profile: Option<ProfileView>,
+    pub pins: Option<Option<Vec<PinItem>>>,
     pub friends: Vec<FriendItem>,
     pub custom_status: Option<String>,
     pub sidebar_title: String,
@@ -352,6 +353,7 @@ pub struct Focus {
     pub channel: Option<ChannelId>,
     pub unread_from: Option<MessageId>,
     pub profile: Option<UserId>,
+    pub pins: bool,
 }
 
 impl Focus {
@@ -361,6 +363,7 @@ impl Focus {
             channel,
             unread_from: None,
             profile: None,
+            pins: false,
         }
     }
 }
@@ -371,6 +374,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         channel: selected,
         unread_from,
         profile,
+        pins,
     } = *focus;
     let guild_of = match place {
         Place::Guild(guild) => Some(guild),
@@ -469,6 +473,9 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         members,
         rail,
         profile,
+        pins: pins
+            .then(|| selected.map(|channel| pin_items(cache, channel, today)))
+            .flatten(),
         friends: if place == Place::Home {
             friend_items(cache)
         } else {
@@ -532,6 +539,41 @@ fn profile_view(
         own: cache.me().is_some_and(|me| me.id == id),
         relationship: cache.relationship(id),
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinItem {
+    pub id: MessageId,
+    pub author: String,
+    pub author_color: Option<u32>,
+    pub time: String,
+    pub content: Rendered,
+}
+
+fn pin_items(cache: &Cache, channel: ChannelId, today: &ZonedDateTime) -> Option<Vec<PinItem>> {
+    let guild = cache.channel(channel).and_then(|channel| channel.guild_id);
+    let lookup = CacheNames::new(cache, guild);
+    let names = lookup.names();
+    let pins = cache.pins(channel)?;
+    Some(
+        pins.iter()
+            .map(|message| {
+                let author = guild
+                    .and_then(|guild| cache.nickname(guild, message.author.id))
+                    .map_or_else(|| author_name(cache, &message.author), str::to_owned);
+                let sent = parse_timestamp_ms(&message.timestamp)
+                    .unwrap_or_else(|| message.id.timestamp_ms());
+                PinItem {
+                    id: message.id,
+                    author,
+                    author_color: guild
+                        .and_then(|guild| cache.role_color(guild, message.author.id)),
+                    time: time_label(sent, today),
+                    content: markdown::render_with(&message.content, &names),
+                }
+            })
+            .collect(),
+    )
 }
 
 fn friend_items(cache: &Cache) -> Vec<FriendItem> {

@@ -952,3 +952,33 @@ fn fake_reply_to_missing(h: &mut Harness) {
             .is_some_and(|client| client.notice.is_some())
     });
 }
+
+#[test]
+fn pinned_messages_open_in_a_panel_and_jump() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("pins-button");
+    h.frames_until(|rt| rt.find("pin-3003").is_some());
+    assert!(h.rt.find("member-1001").is_none());
+    h.click("pin-3003");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.highlight == Some(MessageId::new(3003)))
+    });
+    h.click("pins-close");
+    assert!(h.rt.find("pins").is_none());
+
+    h.click("channel-2102");
+    h.frames_until(|rt| rt.find("pins-button").is_some());
+    h.click("pins-button");
+    h.frames_until(|rt| {
+        rt.elements().into_iter().any(|element| {
+            element
+                .text
+                .is_some_and(|text| text.contains("doesn't have any pinned messages"))
+        })
+    });
+}

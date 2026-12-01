@@ -400,6 +400,8 @@ fn fallback(
         }
         ("POST", ["channels", _, "messages", _, "ack"]) => Some((200, json!({"token": null}))),
         ("GET", ["channels", _, "messages"]) => Some((200, json!([]))),
+        ("GET", ["channels", _, "pins"]) => Some((200, json!([]))),
+
         ("POST", ["channels", channel, "messages"]) => {
             let mut message = json!({
                 "id": shared.next_snowflake().to_string(),

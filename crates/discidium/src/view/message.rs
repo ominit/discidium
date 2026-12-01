@@ -485,6 +485,10 @@ fn media(preview: &Preview, images: &Images, scale: f32, p: &Palette) -> El {
     }
 }
 
+pub(super) fn small_rendered(rendered: &Rendered, p: &Palette) -> El {
+    styled(rendered, SMALL, p.text, None, Emojis::default(), p)
+}
+
 fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
     if embed.media_only
         && let Some(preview) = embed.thumbnail.as_ref().or(embed.image.as_ref())

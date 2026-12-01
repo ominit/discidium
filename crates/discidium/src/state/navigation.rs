@@ -105,6 +105,20 @@ impl State {
         client.refresh();
     }
 
+    pub fn toggle_pins(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.pins_open = !client.pins_open;
+        client.profile = None;
+        if client.pins_open
+            && let Some(channel) = client.channel
+        {
+            client.session.load_pins(channel);
+        }
+        client.refresh();
+    }
+
     pub fn toggle_folder(&mut self, folder: i64) {
         if let Some(client) = self.client_mut()
             && !client.open_folders.remove(&folder)
@@ -136,6 +150,12 @@ impl State {
             client.refresh();
             return true;
         }
+        if client.pins_open {
+            client.pins_open = false;
+            client.refresh();
+            return true;
+        }
+
         if client.draft == Draft::Message {
             return false;
         }

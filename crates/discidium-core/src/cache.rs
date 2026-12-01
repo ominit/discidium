@@ -132,6 +132,7 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    pins: BTreeMap<ChannelId, Vec<Message>>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
     relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
@@ -297,6 +298,9 @@ impl Cache {
                 self.relationships.remove(&relationship.id);
             }
             Event::GuildSettingsUpdate(settings) => self.apply_guild_settings(settings),
+            Event::ChannelPinsUpdate(update) => {
+                self.pins.remove(&update.channel_id);
+            }
             Event::VoiceStateUpdate(state) => {
                 if let Some(guild) = state.guild_id {
                     self.set_voice_state(guild, state);
@@ -465,6 +469,18 @@ impl Cache {
             messages.remove(message);
             self.version = self.version.wrapping_add(1);
         }
+    }
+
+    pub fn pins(&self, channel: ChannelId) -> Option<&[Message]> {
+        self.pins.get(&channel).map(Vec::as_slice)
+    }
+
+    pub fn set_pins(&mut self, channel: ChannelId, messages: Vec<Message>) {
+        self.version = self.version.wrapping_add(1);
+        for message in &messages {
+            self.users.insert(message.author.id, message.author.clone());
+        }
+        self.pins.insert(channel, messages);
     }
 
     pub fn confirm_sent(&mut self, message: Message) {

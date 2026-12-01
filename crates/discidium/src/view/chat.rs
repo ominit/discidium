@@ -117,7 +117,19 @@ fn header(channel: &ChannelView, p: &Palette) -> El {
                 .min_w(0.0),
         );
     }
-    header
+    header.child(el().grow(1.0)).child(
+        el().key("pins-button")
+            .size(32.0, 32.0)
+            .radius(4.0)
+            .center()
+            .hover(p.hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Pinned messages")
+            .focusable(true)
+            .on_press(|s: &mut State| s.toggle_pins())
+            .child(text("📌").font(BODY).color(p.muted)),
+    )
 }
 
 fn messages(channel: &ChannelView, _p: &Palette) -> El {

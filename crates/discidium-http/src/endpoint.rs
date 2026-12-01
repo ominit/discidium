@@ -111,6 +111,9 @@ pub enum Endpoint {
     AcceptFriend {
         user: discidium_model::UserId,
     },
+    GetPins {
+        channel: ChannelId,
+    },
     AckBulk {
         read_states: Vec<(ChannelId, MessageId)>,
     },
@@ -131,9 +134,10 @@ pub enum Endpoint {
 impl Endpoint {
     pub const fn method(&self) -> Method {
         match self {
-            Self::CurrentUser | Self::GetMessages { .. } | Self::GetGuildChannels { .. } => {
-                Method::Get
-            }
+            Self::CurrentUser
+            | Self::GetMessages { .. }
+            | Self::GetGuildChannels { .. }
+            | Self::GetPins { .. } => Method::Get,
             Self::CreateMessage { .. }
             | Self::UploadMessage { .. }
             | Self::TriggerTyping { .. }
@@ -195,6 +199,7 @@ impl Endpoint {
                 format!("/users/@me/relationships/{user}")
             }
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
+            Self::GetPins { channel } => format!("/channels/{channel}/pins"),
             Self::UpdateGuildSettings { guild, .. } => {
                 format!("/users/@me/guilds/{guild}/settings")
             }
@@ -245,6 +250,7 @@ impl Endpoint {
             | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }
             | Self::RemoveRelationship { .. }
+            | Self::GetPins { .. }
             | Self::Raw { body: None, .. } => Ok(None),
         }
     }
