@@ -13,6 +13,7 @@ mod role;
 mod settings;
 pub mod traffic;
 mod user;
+mod voice;
 
 pub use channel::{Channel, ChannelKind, ThreadMember, ThreadMetadata};
 pub use guild::{Guild, GuildEmoji};
@@ -27,3 +28,4 @@ pub use role::{Member, Role};
 
 pub use settings::{GuildFolder, LegacyUserSettings, UserSettings};
 pub use user::User;
+pub use voice::VoiceState;

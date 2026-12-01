@@ -359,3 +359,19 @@ fn home_lists_friends_and_requests() {
             .is_empty()
     );
 }
+
+#[test]
+fn voice_channels_list_who_is_connected() {
+    let guild = snapshot(Place::Guild(GuildId::new(2000)), Some(2101));
+    let lounge = guild
+        .channels
+        .iter()
+        .find(|item| item.label == "Lounge")
+        .unwrap();
+    let voice: Vec<(&str, bool, bool)> = lounge
+        .voice
+        .iter()
+        .map(|user| (user.name.as_str(), user.muted, user.streaming))
+        .collect();
+    assert_eq!(voice, [("Ada", true, false), ("Grace", false, true)]);
+}

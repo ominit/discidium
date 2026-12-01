@@ -348,6 +348,13 @@ impl State {
                     .filter_map(|item| item.avatar.clone()),
             )
             .chain(
+                snapshot
+                    .channels
+                    .iter()
+                    .flat_map(|item| &item.voice)
+                    .filter_map(|user| user.avatar.clone()),
+            )
+            .chain(
                 messages
                     .clone()
                     .filter_map(|message| message.avatar.clone()),

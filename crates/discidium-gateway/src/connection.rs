@@ -449,6 +449,7 @@ impl Connection<'_> {
             | Event::RelationshipAdd(_)
             | Event::RelationshipUpdate(_)
             | Event::RelationshipRemove(_)
+            | Event::VoiceStateUpdate(_)
             | Event::MessageCreate(_)
             | Event::MessageUpdate(_)
             | Event::MessageDelete(_)

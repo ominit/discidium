@@ -165,6 +165,18 @@ pub struct ChannelItem {
     pub platforms: Vec<Platform>,
     pub unread: bool,
     pub mentions: u32,
+    pub voice: Vec<VoiceUser>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceUser {
+    pub id: UserId,
+    pub name: String,
+    pub initials: String,
+    pub avatar: Option<String>,
+    pub muted: bool,
+    pub deafened: bool,
+    pub streaming: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -489,6 +501,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         platforms,
         unread: cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
+        voice: Vec::new(),
     }
 }
 
@@ -525,6 +538,28 @@ fn guild_item(
         platforms: Vec::new(),
         unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
+        voice: cache
+            .voice_members(channel)
+            .into_iter()
+            .map(|state| {
+                let user = cache.user(state.user_id);
+                let name = channel
+                    .guild_id
+                    .and_then(|guild| cache.nickname(guild, state.user_id))
+                    .or_else(|| user.map(User::display_name))
+                    .unwrap_or("someone")
+                    .to_owned();
+                VoiceUser {
+                    id: state.user_id,
+                    initials: initials(&name),
+                    name,
+                    avatar: user.and_then(|user| user.avatar_url(AVATAR_SIZE)),
+                    muted: state.muted(),
+                    deafened: state.deafened(),
+                    streaming: state.streaming(),
+                }
+            })
+            .collect(),
     }
 }
 

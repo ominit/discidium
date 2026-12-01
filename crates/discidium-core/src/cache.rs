@@ -132,6 +132,7 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
     relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
@@ -294,6 +295,11 @@ impl Cache {
             }
             Event::RelationshipRemove(relationship) => {
                 self.relationships.remove(&relationship.id);
+            }
+            Event::VoiceStateUpdate(state) => {
+                if let Some(guild) = state.guild_id {
+                    self.set_voice_state(guild, state);
+                }
             }
             Event::GuildEmojisUpdate(update) => {
                 if let Some(info) = self.guilds.get_mut(&update.guild_id) {
@@ -610,6 +616,7 @@ impl Cache {
             }
             self.channels.insert(channel.id, channel);
         }
+        self.reset_voice(guild);
         if guild.members.len() > 1 && !self.has_lazy_member_list(guild.id) {
             self.list_from_members(guild.id, &guild.members);
         }
@@ -617,6 +624,7 @@ impl Cache {
 
     fn remove_guild(&mut self, id: GuildId) {
         self.guild_order.retain(|guild| *guild != id);
+        self.voice.retain(|(guild, _), _| *guild != id);
         if let Some(info) = self.guilds.remove(&id) {
             for channel in info.channels {
                 self.channels.remove(&channel);
@@ -702,3 +710,4 @@ mod read_state;
 #[cfg(test)]
 mod tests;
 mod threads;
+mod voice;

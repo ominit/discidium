@@ -5,7 +5,7 @@ use crate::{
     Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, LegacyUserSettings,
     Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, Presence,
     ReactionEmoji, ReadState, Relationship, Role, RoleId, Status, ThreadMember, User, UserId,
-    UserSettings,
+    UserSettings, VoiceState,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -178,6 +178,7 @@ pub enum Event {
     RelationshipAdd(Box<Relationship>),
     RelationshipUpdate(Box<Relationship>),
     RelationshipRemove(Box<Relationship>),
+    VoiceStateUpdate(Box<VoiceState>),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -223,6 +224,7 @@ impl Event {
             "RELATIONSHIP_ADD" => Self::RelationshipAdd(serde_json::from_str(json)?),
             "RELATIONSHIP_UPDATE" => Self::RelationshipUpdate(serde_json::from_str(json)?),
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(serde_json::from_str(json)?),
+            "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(serde_json::from_str(json)?),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 Self::UserSettingsProtoUpdate(serde_json::from_str(json)?)
             }
@@ -274,6 +276,7 @@ impl Event {
             Self::RelationshipAdd(_) => "RELATIONSHIP_ADD",
             Self::RelationshipUpdate(_) => "RELATIONSHIP_UPDATE",
             Self::RelationshipRemove(_) => "RELATIONSHIP_REMOVE",
+            Self::VoiceStateUpdate(_) => "VOICE_STATE_UPDATE",
 
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",

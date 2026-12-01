@@ -642,3 +642,35 @@ fn knows_member_nicknames_role_colors_and_role_mentions() {
     assert_eq!(cache.nickname(guild, UserId::new(2)), None);
     assert_eq!(cache.role_color(guild, UserId::new(2)), None);
 }
+
+#[test]
+fn tracks_who_is_in_voice_channels() {
+    let mut cache = ready_cache();
+    let voice = |cache: &Cache| -> Vec<u64> {
+        cache
+            .voice_members(cache.channel(ChannelId::new(112)).unwrap())
+            .into_iter()
+            .map(|state| state.user_id.get())
+            .collect()
+    };
+    cache.apply(&event(
+        "VOICE_STATE_UPDATE",
+        &json!({"guild_id": "100", "channel_id": "112", "user_id": "3", "self_mute": true}),
+    ));
+    cache.apply(&event(
+        "VOICE_STATE_UPDATE",
+        &json!({"guild_id": "100", "channel_id": "112", "user_id": "2"}),
+    ));
+    assert_eq!(voice(&cache), [2, 3]);
+    cache.apply(&event(
+        "VOICE_STATE_UPDATE",
+        &json!({"guild_id": "100", "channel_id": null, "user_id": "3"}),
+    ));
+    assert_eq!(voice(&cache), [2]);
+    cache.apply(&event("GUILD_DELETE", &json!({"id": "100"})));
+    cache.apply(&event(
+        "GUILD_CREATE",
+        &json!({"id": "100", "name": "Guild", "channels": [{"id": "112", "type": 2, "name": "voice"}]}),
+    ));
+    assert!(voice(&cache).is_empty());
+}

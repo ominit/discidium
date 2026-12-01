@@ -1,11 +1,12 @@
 use discidium_core::ConnectionState;
-use discidium_core::model::Status;
+use discidium_core::model::{ChannelId, Status};
+
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::{avatar, badge};
 use crate::images::Images;
-use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
-use crate::snapshot::{ChannelItem, ChannelLook, Place, Platform};
+use crate::palette::{BADGE, CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
+use crate::snapshot::{ChannelItem, ChannelLook, Place, Platform, VoiceUser};
 use crate::state::{ClientScreen, State};
 
 pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
@@ -177,7 +178,54 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, images: &Images, p
             .focusable(true)
             .on_press(move |s: &mut State| s.select_channel(id));
     }
-    entry
+    if item.voice.is_empty() {
+        return entry;
+    }
+    col()
+        .key(format!("voice-{id}"))
+        .w_full()
+        .child(entry)
+        .children(item.voice.iter().map(|user| voice_row(id, user, images, p)))
+}
+
+fn voice_row(channel: ChannelId, user: &VoiceUser, images: &Images, p: &Palette) -> El {
+    let image = user.avatar.as_deref().and_then(|url| images.get(url));
+    let mut line = row()
+        .key(format!("voice-{channel}-{}", user.id))
+        .w_full()
+        .h(28.0)
+        .pl(32.0)
+        .pr(8.0)
+        .gap(8.0)
+        .center_y()
+        .child(avatar(&user.initials, user.id.get(), 22.0, image))
+        .child(
+            text(user.name.as_str())
+                .font(SMALL)
+                .color(p.muted)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        );
+    if user.streaming {
+        line = line.child(
+            row()
+                .h(16.0)
+                .px(4.0)
+                .radius(4.0)
+                .center()
+                .fill(p.danger)
+                .child(text("LIVE").font(BADGE).color(Color::WHITE)),
+        );
+    }
+    if user.muted {
+        line = line.child(text("🔇").font(SMALL).color(p.faint));
+    }
+    if user.deafened {
+        line = line.child(text("🔕").font(SMALL).color(p.faint));
+    }
+    line
 }
 
 fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
