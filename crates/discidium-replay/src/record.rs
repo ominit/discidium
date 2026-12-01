@@ -43,7 +43,9 @@ pub enum Entry {
 
 impl Entry {
     fn from_traffic(traffic: Traffic<'_>) -> Self {
-        let parse = |text: &str| serde_json::from_str(text).unwrap_or_else(|_not_json| Value::String(text.to_owned()));
+        let parse = |text: &str| {
+            serde_json::from_str(text).unwrap_or_else(|_not_json| Value::String(text.to_owned()))
+        };
         match traffic {
             Traffic::GatewayConnected { url } => Self::GatewayConnected {
                 url: url.split('?').next().unwrap_or_default().to_owned(),
@@ -165,19 +167,19 @@ impl Recording {
         Self::from_lines(BufReader::new(File::open(path)?).lines())
     }
 
-    fn from_lines(
-        lines: impl Iterator<Item = std::io::Result<String>>,
-    ) -> Result<Self, LoadError> {
+    fn from_lines(lines: impl Iterator<Item = std::io::Result<String>>) -> Result<Self, LoadError> {
         let mut entries = Vec::new();
         for (index, line) in lines.enumerate() {
             let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
-            entries.push(serde_json::from_str(&line).map_err(|source| LoadError::Parse {
-                line: index + 1,
-                source,
-            })?);
+            entries.push(
+                serde_json::from_str(&line).map_err(|source| LoadError::Parse {
+                    line: index + 1,
+                    source,
+                })?,
+            );
         }
         Ok(Self { entries })
     }

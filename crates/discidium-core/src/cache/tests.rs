@@ -97,7 +97,10 @@ fn moves_a_dm_up_when_a_message_arrives() {
 fn keeps_messages_sorted_and_deduplicated() {
     let mut cache = ready_cache();
     let author = user("2", "friend");
-    cache.apply(&event("MESSAGE_CREATE", &message("30", "111", &author, "c")));
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("30", "111", &author, "c"),
+    ));
     cache.merge_history(
         ChannelId::new(111),
         vec![
@@ -125,7 +128,13 @@ fn replaces_a_pending_message_by_nonce() {
     let nonce = MessageId::new(77);
     assert!(cache.add_pending(channel, nonce, "hello".to_owned()));
     assert_eq!(
-        cache.messages(channel).unwrap().entries().first().unwrap().state,
+        cache
+            .messages(channel)
+            .unwrap()
+            .entries()
+            .first()
+            .unwrap()
+            .state,
         MessageState::Pending
     );
     let mut sent = message("90", "111", &user("1", "me"), "hello");
@@ -148,7 +157,13 @@ fn marks_failed_sends() {
     cache.add_pending(channel, nonce, "hello".to_owned());
     cache.fail_pending(channel, nonce, "blocked".to_owned());
     assert_eq!(
-        cache.messages(channel).unwrap().entries().first().unwrap().state,
+        cache
+            .messages(channel)
+            .unwrap()
+            .entries()
+            .first()
+            .unwrap()
+            .state,
         MessageState::Failed("blocked".to_owned())
     );
 }
@@ -157,7 +172,10 @@ fn marks_failed_sends() {
 fn applies_edits_and_deletes() {
     let mut cache = ready_cache();
     let author = user("2", "friend");
-    cache.apply(&event("MESSAGE_CREATE", &message("30", "111", &author, "old")));
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("30", "111", &author, "old"),
+    ));
     cache.apply(&event(
         "MESSAGE_UPDATE",
         &json!({"id": "30", "channel_id": "111", "content": "new", "edited_timestamp": "t"}),
@@ -173,7 +191,13 @@ fn applies_edits_and_deletes() {
         "MESSAGE_DELETE",
         &json!({"id": "30", "channel_id": "111"}),
     ));
-    assert!(cache.messages(ChannelId::new(111)).unwrap().entries().is_empty());
+    assert!(
+        cache
+            .messages(ChannelId::new(111))
+            .unwrap()
+            .entries()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -194,7 +218,11 @@ fn tracks_typing_until_the_message_lands() {
         .map(|user| user.username.as_str())
         .collect();
     assert_eq!(typing, ["friend"]);
-    assert!(cache.typing(ChannelId::new(111), now + Duration::from_secs(11)).is_empty());
+    assert!(
+        cache
+            .typing(ChannelId::new(111), now + Duration::from_secs(11))
+            .is_empty()
+    );
     cache.apply(&event(
         "MESSAGE_CREATE",
         &message("40", "111", &user("2", "friend"), "done"),

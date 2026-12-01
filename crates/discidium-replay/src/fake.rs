@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -192,13 +192,16 @@ async fn rest(
             .collect();
         match matching.as_slice() {
             [] => None,
-            [only] => routes.get(*only).map(|route| (route.status, route.body.clone())),
+            [only] => routes
+                .get(*only)
+                .map(|route| (route.status, route.body.clone())),
             [first, ..] => routes
                 .remove(*first)
                 .map(|route| (route.status, route.body)),
         }
     };
-    let Some((status, body)) = route.or_else(|| fallback(&shared, &method, &path, body.as_ref())) else {
+    let Some((status, body)) = route.or_else(|| fallback(&shared, &method, &path, body.as_ref()))
+    else {
         return (
             StatusCode::NOT_FOUND,
             json!({"message": "no recorded response", "code": 0}).to_string(),
@@ -287,9 +290,7 @@ fn with_seq(mut payload: Value, seq: u64) -> Value {
 }
 
 async fn send(socket: &mut WebSocket, value: &Value) -> Result<(), axum::Error> {
-    socket
-        .send(WsMessage::Text(value.to_string().into()))
-        .await
+    socket.send(WsMessage::Text(value.to_string().into())).await
 }
 
 #[cfg(test)]
@@ -322,11 +323,21 @@ fn fallback(
                 .and_then(|ready| ready.pointer("/d/user"))
                 .cloned()
                 .unwrap_or_else(|| json!({"id": "0", "username": "you"}));
-            let field = |name: &str| body.and_then(|body| body.get(name)).cloned().unwrap_or(Value::Null);
+            let field = |name: &str| {
+                body.and_then(|body| body.get(name))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX));
-            let id = (now.saturating_sub(1_420_070_400_000) << 22) | (shared.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0x3f_ffff);
+                .map_or(0, |elapsed| {
+                    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+                });
+            let id = (now.saturating_sub(1_420_070_400_000) << 22)
+                | (shared
+                    .next_id
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    & 0x3f_ffff);
             let message = json!({
                 "id": id.to_string(),
                 "channel_id": channel,
@@ -336,7 +347,9 @@ fn fallback(
                 "timestamp": "2026-12-01T00:00:00.000000+00:00",
                 "type": 0,
             });
-            let _ = shared.live.send(json!({"op": 0, "t": "MESSAGE_CREATE", "d": message}));
+            let _ = shared
+                .live
+                .send(json!({"op": 0, "t": "MESSAGE_CREATE", "d": message}));
             Some((200, message))
         }
         _ => None,

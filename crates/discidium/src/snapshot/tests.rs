@@ -1,0 +1,117 @@
+use discidium_replay::Recording;
+
+use super::*;
+use crate::demo;
+
+fn snapshot(place: Place, channel: Option<u64>) -> Snapshot {
+    let cache = demo::cache(&Recording::demo());
+    build(
+        &cache,
+        place,
+        channel.map(ChannelId::new),
+        Instant::now(),
+        &ZonedDateTime::now(),
+    )
+}
+
+#[test]
+fn home_lists_direct_messages_with_presence() {
+    let home = snapshot(Place::Home, None);
+    assert!(home.home_selected);
+    assert_eq!(home.sidebar_title, "Direct Messages");
+    let dms: Vec<(&str, Option<Status>)> = home
+        .channels
+        .iter()
+        .map(|item| (item.label.as_str(), item.status))
+        .collect();
+    assert_eq!(dms, [("Ada", Some(Status::Online)), ("Grace, linus", None)]);
+    assert_eq!(home.me.unwrap().name, "You");
+}
+
+#[test]
+fn guild_channels_follow_categories() {
+    let guild = snapshot(Place::Guild(GuildId::new(2000)), Some(2101));
+    assert_eq!(guild.sidebar_title, "Rust Corner");
+    let rows: Vec<(&str, ChannelLook, bool)> = guild
+        .channels
+        .iter()
+        .map(|item| (item.label.as_str(), item.look, item.selected))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Text Channels", ChannelLook::Category, false),
+            ("general", ChannelLook::Text, true),
+            ("help", ChannelLook::Text, false),
+            ("announcements", ChannelLook::Text, false),
+            ("Voice Channels", ChannelLook::Category, false),
+            ("Lounge", ChannelLook::Voice, false),
+        ]
+    );
+    assert!(guild.guilds.first().unwrap().selected);
+}
+
+#[test]
+fn groups_messages_by_author() {
+    let guild = snapshot(Place::Guild(GuildId::new(2000)), Some(2101));
+    let channel = guild.channel.unwrap();
+    assert_eq!(channel.title, "#general");
+    assert_eq!(channel.placeholder, "Message #general");
+    assert_eq!(channel.topic.as_deref(), Some("Anything goes"));
+    let authors: Vec<(&str, bool)> = channel
+        .messages
+        .iter()
+        .map(|message| (message.author.as_str(), message.header))
+        .collect();
+    assert_eq!(
+        authors,
+        [
+            ("helperbot", true),
+            ("You", true),
+            ("Ada", true),
+            ("linus", true),
+            ("Grace", true),
+        ]
+    );
+    assert!(channel.history_loaded);
+}
+
+#[test]
+fn consecutive_messages_from_one_author_share_a_header() {
+    let mut cache = demo::cache(&Recording::demo());
+    let channel = ChannelId::new(2101);
+    let first = MessageId::from_timestamp_ms(1_800_000_000_000);
+    let second = MessageId::from_timestamp_ms(1_800_000_060_000);
+    for id in [first, second] {
+        cache.add_pending(channel, id, "hi".to_owned());
+    }
+    let view = build(
+        &cache,
+        Place::Guild(GuildId::new(2000)),
+        Some(channel),
+        Instant::now(),
+        &ZonedDateTime::now(),
+    )
+    .channel
+    .unwrap();
+    let last_two: Vec<(bool, &Delivery)> = view
+        .messages
+        .iter()
+        .rev()
+        .take(2)
+        .map(|message| (message.header, &message.delivery))
+        .collect();
+    assert_eq!(
+        last_two,
+        [(false, &Delivery::Pending), (true, &Delivery::Pending)]
+    );
+}
+
+#[test]
+fn direct_messages_are_titled_by_recipient() {
+    let home = snapshot(Place::Home, Some(5000));
+    let channel = home.channel.unwrap();
+    assert_eq!(channel.title, "Ada");
+    assert_eq!(channel.placeholder, "Message @Ada");
+    assert_eq!(channel.messages.len(), 2);
+}

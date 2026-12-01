@@ -36,7 +36,10 @@ async fn wait_for(
     .unwrap()
 }
 
-async fn connected(fake: &FakeDiscord, kind: AccountKind) -> (Session, UnboundedReceiver<ClientEvent>) {
+async fn connected(
+    fake: &FakeDiscord,
+    kind: AccountKind,
+) -> (Session, UnboundedReceiver<ClientEvent>) {
     let session = Session::start(config(fake, kind)).unwrap();
     let mut events = session.subscribe();
     wait_for(&mut events, |event| {
@@ -52,7 +55,10 @@ async fn fills_the_cache_from_ready() {
     let (session, _events) = connected(&fake, AccountKind::User).await;
     let cache = session.cache();
     assert_eq!(cache.me().map(|me| me.username.as_str()), Some("you"));
-    let guilds: Vec<_> = cache.guilds().filter_map(|guild| guild.name.clone()).collect();
+    let guilds: Vec<_> = cache
+        .guilds()
+        .filter_map(|guild| guild.name.clone())
+        .collect();
     assert_eq!(guilds, ["Rust Corner", "Game Night"]);
     assert!(!cache.channel_entries(GuildId::new(2000)).is_empty());
     assert_eq!(cache.private_channels().len(), 2);
@@ -110,9 +116,10 @@ async fn sends_a_message_and_confirms_it() {
     let nonce = session.send_message(channel, "hello".to_owned()).unwrap();
     let pending = session.cache().messages(channel).cloned().unwrap();
     assert_eq!(pending.entries().last().unwrap().message.id, nonce);
-    wait_for(&mut events, |event| {
-        matches!(event, ClientEvent::MessageSent { nonce: sent, .. } if *sent == nonce)
-    })
+    wait_for(
+        &mut events,
+        |event| matches!(event, ClientEvent::MessageSent { nonce: sent, .. } if *sent == nonce),
+    )
     .await;
     let request = fake
         .requests()
@@ -122,7 +129,10 @@ async fn sends_a_message_and_confirms_it() {
     assert_eq!(request.body.unwrap()["content"], "hello");
     let messages = session.cache().messages(channel).cloned().unwrap();
     assert_eq!(messages.entries().len(), 1);
-    assert_eq!(messages.entries().first().unwrap().state, MessageState::Sent);
+    assert_eq!(
+        messages.entries().first().unwrap().state,
+        MessageState::Sent
+    );
 }
 
 #[tokio::test]
@@ -137,7 +147,10 @@ async fn marks_a_rejected_message_as_failed() {
     let (session, mut events) = connected(&fake, AccountKind::User).await;
     let channel = ChannelId::new(2101);
     session.send_message(channel, "hello".to_owned()).unwrap();
-    wait_for(&mut events, |event| matches!(event, ClientEvent::SendFailed { .. })).await;
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::SendFailed { .. })
+    })
+    .await;
     let messages = session.cache().messages(channel).cloned().unwrap();
     let entry = messages.entries().last().unwrap();
     assert!(
@@ -155,9 +168,10 @@ async fn live_events_update_the_cache() {
         "CHANNEL_CREATE",
         json!({"id": "2104", "type": 0, "name": "new-channel", "guild_id": "2000", "position": 3, "parent_id": "2100"}),
     );
-    wait_for(&mut events, |event| {
-        matches!(event, ClientEvent::Gateway(event) if event.name() == "CHANNEL_CREATE")
-    })
+    wait_for(
+        &mut events,
+        |event| matches!(event, ClientEvent::Gateway(event) if event.name() == "CHANNEL_CREATE"),
+    )
     .await;
     assert!(
         session

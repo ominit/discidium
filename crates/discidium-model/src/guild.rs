@@ -51,10 +51,7 @@ impl<'de> Deserialize<'de> for Guild {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
         let (name, icon) = match wire.properties {
-            Some(properties) => (
-                properties.name.or(wire.name),
-                properties.icon.or(wire.icon),
-            ),
+            Some(properties) => (properties.name.or(wire.name), properties.icon.or(wire.icon)),
             None => (wire.name, wire.icon),
         };
         let mut channels = wire.channels;

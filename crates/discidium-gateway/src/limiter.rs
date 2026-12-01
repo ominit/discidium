@@ -30,7 +30,10 @@ impl Limiter {
             return None;
         }
         let oldest = *self.sent.front()?;
-        Some(self.window.saturating_sub(now.saturating_duration_since(oldest)))
+        Some(
+            self.window
+                .saturating_sub(now.saturating_duration_since(oldest)),
+        )
     }
 
     pub fn record(&mut self, now: Instant) {

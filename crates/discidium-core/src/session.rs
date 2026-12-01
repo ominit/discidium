@@ -13,7 +13,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
 
 use crate::middleware::{self, Middleware, Outbound};
-use crate::{Account, AccountKind, Cache, Capabilities, ClientEvent, ClientProperties, ConnectionState};
+use crate::{
+    Account, AccountKind, Cache, Capabilities, ClientEvent, ClientProperties, ConnectionState,
+};
 
 const HISTORY_PAGE: u8 = 50;
 
@@ -237,7 +239,9 @@ impl Session {
                 }
                 Err(error) => {
                     let error = error.to_string();
-                    shared.cache_mut().fail_pending(channel, nonce, error.clone());
+                    shared
+                        .cache_mut()
+                        .fail_pending(channel, nonce, error.clone());
                     shared.publish(&ClientEvent::SendFailed {
                         channel,
                         nonce,
@@ -259,16 +263,16 @@ impl Session {
     }
 
     pub fn load_history(&self, channel: ChannelId) {
-        let (before, reached_start) = self.cache().messages(channel).map_or(
-            (None, false),
-            |messages| {
-                let before = messages
-                    .history_loaded
-                    .then(|| messages.oldest_sent())
-                    .flatten();
-                (before, messages.reached_start)
-            },
-        );
+        let (before, reached_start) =
+            self.cache()
+                .messages(channel)
+                .map_or((None, false), |messages| {
+                    let before = messages
+                        .history_loaded
+                        .then(|| messages.oldest_sent())
+                        .flatten();
+                    (before, messages.reached_start)
+                });
         if reached_start {
             return;
         }

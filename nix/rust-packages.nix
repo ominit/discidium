@@ -3,6 +3,7 @@
     lib,
     pkgs,
     rustToolchain,
+    runtimeLibraries,
     withMold,
     ...
   }: let
@@ -76,6 +77,11 @@
     mkCargoNix = release:
       pkgs.callPackage ../Cargo.nix {
         inherit release buildRustCrateForPkgs;
+        defaultCrateOverrides =
+          pkgs.defaultCrateOverrides
+          // {
+            xkbcommon = _: {buildInputs = [pkgs.libxkbcommon];};
+          };
       };
 
     unifiedCrates = import ./unified-crates.nix {
@@ -168,10 +174,23 @@
       };
 
     testChecks = lib.genAttrs' memberNames (name: lib.nameValuePair "test-${name}" (debugCrates.withTests name {}));
+    discidium = let
+      crate = releaseCrates.crates.discidium;
+    in
+      pkgs.runCommand "discidium-${crate.version}" {
+        nativeBuildInputs = [pkgs.makeWrapper];
+        passthru.unwrapped = crate;
+        meta.mainProgram = "discidium";
+      } ''
+        mkdir -p "$out/bin"
+        makeWrapper ${crate}/bin/discidium "$out/bin/discidium" ${
+          lib.optionalString (runtimeLibraries != []) "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}"
+        }
+      '';
   in {
     packages = {
-      inherit (releaseCrates.crates) discidium;
-      default = releaseCrates.crates.discidium;
+      inherit discidium;
+      default = discidium;
     };
 
     checks =

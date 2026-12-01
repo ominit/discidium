@@ -1,0 +1,438 @@
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use discidium_core::model::{ChannelId, GuildId};
+use discidium_core::{
+    Account, AccountKind, ClientEvent, ConnectionState, Session, SessionConfig, SessionId,
+};
+use discidium_replay::{FakeDiscord, Recorder};
+use discidium_silent_typing::SilentTyping;
+use jiff::ZonedDateTime;
+use rune::{TextEdit, Tx};
+use tokio::runtime::Handle;
+use tracing::warn;
+
+use crate::keychain;
+use crate::snapshot::{self, Place, Snapshot};
+
+const TYPING_REPEAT: Duration = Duration::from_secs(8);
+
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+pub enum Inbox {
+    Client {
+        session: SessionId,
+        event: ClientEvent,
+    },
+    StoredAccount(Option<Account>),
+}
+
+pub struct LoginForm {
+    pub token: TextEdit,
+    pub bot: bool,
+    pub error: Option<String>,
+}
+
+impl LoginForm {
+    fn new(error: Option<String>) -> Self {
+        let mut token = TextEdit::new("").secure();
+        token.focused = true;
+        Self {
+            token,
+            bot: false,
+            error,
+        }
+    }
+}
+
+pub struct ClientScreen {
+    pub session: Session,
+    pub connection: ConnectionState,
+    pub place: Place,
+    pub channel: Option<ChannelId>,
+    pub composer: TextEdit,
+    pub snapshot: Snapshot,
+    seen_version: Option<u64>,
+    last_draft: String,
+    last_typing: Option<Instant>,
+    save_on_connect: bool,
+    connected_once: bool,
+    token: String,
+}
+
+pub enum Screen {
+    Starting,
+    Login(Box<LoginForm>),
+    Client(Box<ClientScreen>),
+}
+
+pub struct Backend {
+    pub runtime: Handle,
+    pub wake: Wake,
+    pub keychain: bool,
+    pub replay: Option<FakeDiscord>,
+    pub recorder: Option<Arc<Recorder>>,
+}
+
+pub struct State {
+    backend: Backend,
+    inbox_tx: Sender<Inbox>,
+    inbox: Receiver<Inbox>,
+    pub screen: Screen,
+    pub silent_typing: Arc<SilentTyping>,
+    scratch: TextEdit,
+}
+
+impl State {
+    pub fn new(backend: Backend) -> Self {
+        let (inbox_tx, inbox) = channel();
+        let mut state = Self {
+            backend,
+            inbox_tx,
+            inbox,
+            screen: Screen::Starting,
+            silent_typing: Arc::new(SilentTyping::new(false)),
+            scratch: TextEdit::new(""),
+        };
+        if state.backend.replay.is_some() {
+            state.start_session(
+                Account {
+                    kind: AccountKind::User,
+                    token: "replay".to_owned(),
+                },
+                false,
+            );
+        } else if state.backend.keychain {
+            keychain::load(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
+        } else {
+            state.screen = Screen::Login(Box::new(LoginForm::new(None)));
+        }
+        state
+    }
+
+    pub fn client(&self) -> Option<&ClientScreen> {
+        match &self.screen {
+            Screen::Client(client) => Some(client),
+            Screen::Starting | Screen::Login(_) => None,
+        }
+    }
+
+    fn client_mut(&mut self) -> Option<&mut ClientScreen> {
+        match &mut self.screen {
+            Screen::Client(client) => Some(client),
+            Screen::Starting | Screen::Login(_) => None,
+        }
+    }
+
+    pub fn token_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Login(form) => &mut form.token,
+            Screen::Starting | Screen::Client(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn composer_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => &mut client.composer,
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn login_form_mut(&mut self) -> Option<&mut LoginForm> {
+        match &mut self.screen {
+            Screen::Login(form) => Some(form),
+            Screen::Starting | Screen::Client(_) => None,
+        }
+    }
+
+    pub fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        while let Ok(message) = self.inbox.try_recv() {
+            changed = true;
+            self.receive(message);
+        }
+        let Some(client) = self.client_mut() else {
+            return changed;
+        };
+        client.notice_draft();
+        let stale = client.seen_version != Some(client.session.cache().version());
+        let typing = client
+            .snapshot
+            .channel
+            .as_ref()
+            .is_some_and(|channel| channel.typing.is_some());
+        if stale || typing {
+            client.refresh();
+            changed = true;
+        }
+        if client
+            .snapshot
+            .channel
+            .as_ref()
+            .is_some_and(|channel| channel.typing.is_some())
+        {
+            tx.wake_after(Duration::from_secs(1));
+        }
+        changed
+    }
+
+    fn receive(&mut self, message: Inbox) {
+        match message {
+            Inbox::StoredAccount(Some(account)) => self.start_session(account, false),
+            Inbox::StoredAccount(None) => {
+                if matches!(self.screen, Screen::Starting) {
+                    self.screen = Screen::Login(Box::new(LoginForm::new(None)));
+                }
+            }
+            Inbox::Client { session, event } => self.client_event(session, event),
+        }
+    }
+
+    fn client_event(&mut self, session: SessionId, event: ClientEvent) {
+        let keychain = self.backend.keychain;
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if client.session.id() != session {
+            return;
+        }
+        let ClientEvent::Connection(connection) = event else {
+            return;
+        };
+        match &connection {
+            ConnectionState::Connected => {
+                client.connected_once = true;
+                if client.save_on_connect && keychain {
+                    client.save_on_connect = false;
+                    keychain::save(client.session.kind(), client.session_token());
+                }
+            }
+            ConnectionState::Failed { reason } if !client.connected_once => {
+                let reason = reason.clone();
+                self.screen = Screen::Login(Box::new(LoginForm::new(Some(reason))));
+                return;
+            }
+            ConnectionState::Failed { .. }
+            | ConnectionState::Connecting
+            | ConnectionState::Reconnecting { .. } => {}
+        }
+        client.connection = connection;
+    }
+
+    pub fn login(&mut self) {
+        let Some(form) = self.login_form_mut() else {
+            return;
+        };
+        let token = form.token.text.trim().to_owned();
+        if token.is_empty() {
+            form.error = Some("Paste a token first.".to_owned());
+            return;
+        }
+        let kind = if form.bot {
+            AccountKind::Bot
+        } else {
+            AccountKind::User
+        };
+        self.start_session(Account { kind, token }, true);
+    }
+
+    pub fn toggle_bot(&mut self) {
+        if let Some(form) = self.login_form_mut() {
+            form.bot = !form.bot;
+        }
+    }
+
+    fn start_session(&mut self, account: Account, save_on_connect: bool) {
+        let token = account.token.clone();
+        let mut config = SessionConfig::new(account);
+        config.middleware.push(Arc::clone(&self.silent_typing) as _);
+        if let Some(recorder) = &self.backend.recorder {
+            config.tap = Some(Arc::clone(recorder) as _);
+        }
+        if let Some(replay) = &self.backend.replay {
+            config.endpoints.api = replay.api_url();
+            config.endpoints.gateway = replay.gateway_url();
+            config.compress = false;
+        }
+        let started = {
+            let _entered = self.backend.runtime.enter();
+            Session::start(config)
+        };
+        let session = match started {
+            Ok(session) => session,
+            Err(error) => {
+                self.screen = Screen::Login(Box::new(LoginForm::new(Some(error.to_string()))));
+                return;
+            }
+        };
+        let mut events = session.subscribe();
+        let inbox = self.inbox_tx.clone();
+        let wake = Arc::clone(&self.backend.wake);
+        let id = session.id();
+        self.backend.runtime.spawn(async move {
+            while let Some(event) = events.recv().await {
+                if inbox.send(Inbox::Client { session: id, event }).is_err() {
+                    return;
+                }
+                wake();
+            }
+        });
+        let client = ClientScreen {
+            session,
+            connection: ConnectionState::Connecting,
+            place: Place::Home,
+            channel: None,
+            composer: TextEdit::new(""),
+            snapshot: Snapshot::default(),
+            seen_version: None,
+            last_draft: String::new(),
+            last_typing: None,
+            save_on_connect,
+            connected_once: false,
+            token,
+        };
+        self.screen = Screen::Client(Box::new(client));
+    }
+
+    pub fn logout(&mut self) {
+        if self.backend.keychain {
+            keychain::forget();
+        }
+        self.screen = Screen::Login(Box::new(LoginForm::new(None)));
+    }
+
+    pub fn select_home(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.place = Place::Home;
+            client.channel = None;
+            client.refresh();
+        }
+    }
+
+    pub fn select_guild(&mut self, guild: GuildId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.place = Place::Guild(guild);
+        client.channel = None;
+        client.refresh();
+        let first = client
+            .snapshot
+            .channels
+            .iter()
+            .find(|item| item.openable)
+            .map(|item| item.id);
+        if let Some(first) = first {
+            client.open(first);
+        }
+    }
+
+    pub fn select_channel(&mut self, channel: ChannelId) {
+        if let Some(client) = self.client_mut() {
+            client.open(channel);
+        }
+    }
+
+    pub fn send(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        let content = client.composer.text.trim().to_owned();
+        client.composer.clear();
+        client.last_draft.clear();
+        client.last_typing = None;
+        if content.is_empty() {
+            return;
+        }
+        if client.session.send_message(channel, content).is_none() {
+            warn!("tried to send before the session was ready");
+        }
+        client.refresh();
+    }
+
+    pub fn load_older(&mut self) {
+        if let Some(client) = self.client()
+            && let Some(channel) = client.channel
+        {
+            client.session.load_history(channel);
+        }
+    }
+
+    pub fn toggle_silent_typing(&mut self) {
+        self.silent_typing
+            .set_enabled(!self.silent_typing.is_enabled());
+    }
+}
+
+impl ClientScreen {
+    fn session_token(&self) -> String {
+        self.token.clone()
+    }
+
+    pub fn refresh(&mut self) {
+        if let Place::Guild(guild) = self.place
+            && self.session.cache().guild(guild).is_none()
+        {
+            self.place = Place::Home;
+            self.channel = None;
+        }
+        let cache = self.session.cache();
+        let version = cache.version();
+        let snapshot = snapshot::build(
+            &cache,
+            self.place,
+            self.channel,
+            Instant::now(),
+            &ZonedDateTime::now(),
+        );
+        drop(cache);
+        self.seen_version = Some(version);
+        self.snapshot = snapshot;
+    }
+
+    fn open(&mut self, channel: ChannelId) {
+        self.channel = Some(channel);
+        self.composer = TextEdit::new("");
+        self.composer.focused = true;
+        self.last_draft.clear();
+        self.last_typing = None;
+        self.refresh();
+        let needs_history = self
+            .snapshot
+            .channel
+            .as_ref()
+            .is_some_and(|view| !view.history_loaded);
+        if needs_history {
+            self.session.load_history(channel);
+        }
+    }
+
+    fn notice_draft(&mut self) {
+        if self.composer.text == self.last_draft {
+            return;
+        }
+        self.last_draft.clone_from(&self.composer.text);
+        let Some(channel) = self.channel else {
+            return;
+        };
+        if self.composer.text.trim().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last_typing
+            .is_some_and(|sent| now.duration_since(sent) < TYPING_REPEAT)
+        {
+            return;
+        }
+        self.last_typing = Some(now);
+        self.session.start_typing(channel);
+    }
+}
+
+#[cfg(test)]
+mod tests;

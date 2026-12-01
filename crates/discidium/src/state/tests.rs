@@ -1,0 +1,158 @@
+use discidium_replay::Recording;
+use rune::{App, Env, Key, KeyEvent, Mods, Runtime};
+
+use super::*;
+
+struct Harness {
+    rt: Runtime<State>,
+    _tokio: tokio::runtime::Runtime,
+}
+
+impl Harness {
+    fn demo() -> Self {
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let handle = tokio.handle().clone();
+        let replay = tokio
+            .block_on(FakeDiscord::start(&Recording::demo()))
+            .unwrap();
+        let rt = App::new(crate::spec())
+            .init(move || {
+                State::new(Backend {
+                    runtime: handle,
+                    wake: Arc::new(|| {}),
+                    keychain: false,
+                    replay: Some(replay),
+                    recorder: None,
+                })
+            })
+            .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
+        Self { rt, _tokio: tokio }
+    }
+
+    fn frames_until(&mut self, mut done: impl FnMut(&mut Runtime<State>) -> bool) {
+        for _ in 0..500 {
+            self.rt.frame(1.0 / 60.0);
+            if done(&mut self.rt) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the UI never reached the expected state");
+    }
+
+    fn click(&mut self, key: &str) {
+        let (x, y) = self
+            .rt
+            .find(key)
+            .unwrap_or_else(|| panic!("no element keyed {key}"));
+        self.rt.pointer_down(x, y);
+        self.rt.pointer_up(x, y);
+        self.rt.frame(0.0);
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.rt
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect()
+    }
+}
+
+fn connected(rt: &mut Runtime<State>) -> bool {
+    rt.state
+        .client()
+        .is_some_and(|client| client.snapshot.me.is_some())
+}
+
+#[test]
+fn opens_a_guild_and_reads_its_history() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    assert!(h.rt.find("guild-2000").is_some());
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let texts = h.texts();
+    assert!(
+        texts.iter().any(|text| text.contains("borrow checker")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().any(|text| text == "#general"));
+}
+
+#[test]
+fn sends_a_message_from_the_composer() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Text("hello from the test".into()),
+        mods: Mods::default(),
+    });
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.snapshot.channel.as_ref().is_some_and(|channel| {
+                channel.messages.iter().any(|message| {
+                    message.content == "hello from the test"
+                        && message.delivery == crate::snapshot::Delivery::Sent
+                })
+            })
+        })
+    });
+    assert!(h.rt.state.client().unwrap().composer.text.is_empty());
+}
+
+#[test]
+fn opens_direct_messages_from_home() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.frames_until(|rt| rt.find("channel-5000").is_some());
+    h.click("channel-5000");
+    h.frames_until(|rt| rt.find("msg-5003").is_some());
+    assert!(h.texts().iter().any(|text| text == "Ada"));
+}
+
+#[test]
+fn toggles_silent_typing() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    assert!(!h.rt.state.silent_typing.is_enabled());
+    h.click("silent-typing");
+    assert!(h.rt.state.silent_typing.is_enabled());
+}
+
+#[test]
+fn login_needs_a_token() {
+    let tokio = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let handle = tokio.handle().clone();
+    let mut rt = App::new(crate::spec())
+        .init(move || {
+            State::new(Backend {
+                runtime: handle,
+                wake: Arc::new(|| {}),
+                keychain: false,
+                replay: None,
+                recorder: None,
+            })
+        })
+        .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("login").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert!(rt.find("login-error").is_some());
+}

@@ -3,8 +3,8 @@ use crate::ChannelKind;
 
 #[test]
 fn parses_hello() {
-    let payload = Payload::parse(r#"{"op":10,"d":{"heartbeat_interval":41250},"s":null,"t":null}"#)
-        .unwrap();
+    let payload =
+        Payload::parse(r#"{"op":10,"d":{"heartbeat_interval":41250},"s":null,"t":null}"#).unwrap();
     assert_eq!(payload.opcode(), Opcode::Hello);
     let hello: Hello = payload.data().unwrap();
     assert_eq!(hello.heartbeat_interval, 41_250);

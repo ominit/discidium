@@ -5,6 +5,7 @@
     pkgs,
     rustToolchain,
     withMold,
+    runtimeLibraries,
     ...
   }: {
     devShells.default =
@@ -26,7 +27,11 @@
             just
             pkg-config
           ]
+          ++ runtimeLibraries
           ++ lib.optionals stdenv.hostPlatform.isDarwin [darwin.cctools];
+        env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibraries;
+        };
       };
   };
 }

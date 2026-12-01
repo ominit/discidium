@@ -1,0 +1,331 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Instant;
+
+use discidium_core::model::{
+    Channel, ChannelId, ChannelKind, GuildId, MessageId, Status, User, UserId,
+};
+use discidium_core::{Cache, MessageState};
+use jiff::ZonedDateTime;
+
+use crate::format::{initials, parse_timestamp_ms, render_content, time_label};
+
+const GROUP_GAP_MS: u64 = 7 * 60 * 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Home,
+    Guild(GuildId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Person {
+    pub id: UserId,
+    pub name: String,
+    pub initials: String,
+    pub status: Option<Status>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuildItem {
+    pub id: GuildId,
+    pub name: String,
+    pub initials: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelLook {
+    Text,
+    Voice,
+    Category,
+    Person,
+    Group,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelItem {
+    pub id: ChannelId,
+    pub label: String,
+    pub look: ChannelLook,
+    pub depth: u8,
+    pub selected: bool,
+    pub openable: bool,
+    pub status: Option<Status>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Delivery {
+    Sent,
+    Pending,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageItem {
+    pub id: MessageId,
+    pub key: String,
+    pub author: String,
+    pub author_id: UserId,
+    pub initials: String,
+    pub time: String,
+    pub content: String,
+    pub header: bool,
+    pub edited: bool,
+    pub delivery: Delivery,
+    pub attachments: Vec<String>,
+    pub reply: Option<String>,
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelView {
+    pub id: ChannelId,
+    pub title: String,
+    pub topic: Option<String>,
+    pub placeholder: String,
+    pub messages: Vec<MessageItem>,
+    pub history_loaded: bool,
+    pub reached_start: bool,
+    pub typing: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub me: Option<Person>,
+    pub home_selected: bool,
+    pub guilds: Vec<GuildItem>,
+    pub sidebar_title: String,
+    pub channels: Vec<ChannelItem>,
+    pub channel: Option<ChannelView>,
+}
+
+pub fn build(
+    cache: &Cache,
+    place: Place,
+    selected: Option<ChannelId>,
+    now: Instant,
+    today: &ZonedDateTime,
+) -> Snapshot {
+    let me = cache.me().map(|me| Person {
+        id: me.id,
+        name: me.display_name().to_owned(),
+        initials: initials(me.display_name()),
+        status: cache.presence(me.id).map(|presence| presence.status),
+    });
+    let guilds = cache
+        .guilds()
+        .map(|guild| {
+            let name = guild
+                .name
+                .clone()
+                .unwrap_or_else(|| "Unavailable server".to_owned());
+            GuildItem {
+                id: guild.id,
+                initials: initials(&name),
+                name,
+                selected: place == Place::Guild(guild.id),
+            }
+        })
+        .collect();
+    let (sidebar_title, channels) = match place {
+        Place::Home => (
+            "Direct Messages".to_owned(),
+            cache
+                .private_channels()
+                .into_iter()
+                .map(|channel| dm_item(cache, channel, selected))
+                .collect(),
+        ),
+        Place::Guild(guild) => (
+            cache
+                .guild(guild)
+                .and_then(|guild| guild.name.clone())
+                .unwrap_or_default(),
+            cache
+                .channel_entries(guild)
+                .into_iter()
+                .map(|entry| guild_item(entry.channel, entry.depth, selected))
+                .collect(),
+        ),
+    };
+    let channel = selected
+        .and_then(|id| cache.channel(id))
+        .map(|channel| channel_view(cache, channel, now, today));
+    Snapshot {
+        me,
+        home_selected: place == Place::Home,
+        guilds,
+        sidebar_title,
+        channels,
+        channel,
+    }
+}
+
+fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> ChannelItem {
+    let recipients = cache.recipients(channel);
+    let status = match recipients.as_slice() {
+        [only] => Some(
+            cache
+                .presence(only.id)
+                .map_or(Status::Offline, |presence| presence.status),
+        ),
+        _ => None,
+    };
+    ChannelItem {
+        id: channel.id,
+        label: cache.channel_label(channel),
+        look: if channel.kind == ChannelKind::GroupDm {
+            ChannelLook::Group
+        } else {
+            ChannelLook::Person
+        },
+        depth: 0,
+        selected: selected == Some(channel.id),
+        openable: true,
+        status,
+    }
+}
+
+fn guild_item(channel: &Channel, depth: u8, selected: Option<ChannelId>) -> ChannelItem {
+    let look = match channel.kind {
+        ChannelKind::Category => ChannelLook::Category,
+        ChannelKind::Voice | ChannelKind::Stage => ChannelLook::Voice,
+        ChannelKind::Text
+        | ChannelKind::Dm
+        | ChannelKind::GroupDm
+        | ChannelKind::Announcement
+        | ChannelKind::AnnouncementThread
+        | ChannelKind::PublicThread
+        | ChannelKind::PrivateThread
+        | ChannelKind::Directory
+        | ChannelKind::Forum
+        | ChannelKind::Media
+        | ChannelKind::Unknown(_) => ChannelLook::Text,
+    };
+    ChannelItem {
+        id: channel.id,
+        label: channel.name.clone().unwrap_or_default(),
+        look,
+        depth,
+        selected: selected == Some(channel.id),
+        openable: channel.kind.has_text(),
+        status: None,
+    }
+}
+
+fn channel_view(
+    cache: &Cache,
+    channel: &Channel,
+    now: Instant,
+    today: &ZonedDateTime,
+) -> ChannelView {
+    let label = cache.channel_label(channel);
+    let (title, placeholder) = if channel.kind.is_private() {
+        (label.clone(), format!("Message @{label}"))
+    } else {
+        (format!("#{label}"), format!("Message #{label}"))
+    };
+    let user_name = |id: UserId| cache.user(id).map(|user| user.display_name().to_owned());
+    let channel_name = |id: ChannelId| {
+        cache
+            .channel(id)
+            .map(|channel| cache.channel_label(channel))
+    };
+    let entries = cache
+        .messages(channel.id)
+        .map(|messages| messages.entries())
+        .unwrap_or_default();
+    let mut messages = Vec::with_capacity(entries.len());
+    let mut previous: Option<(UserId, u64)> = None;
+    for entry in entries {
+        let message = &entry.message;
+        let sent_at =
+            parse_timestamp_ms(&message.timestamp).unwrap_or_else(|| message.id.timestamp_ms());
+        let header = previous.is_none_or(|(author, at)| {
+            author != message.author.id || sent_at.saturating_sub(at) > GROUP_GAP_MS
+        });
+        previous = Some((message.author.id, sent_at));
+        let delivery = match &entry.state {
+            MessageState::Sent => Delivery::Sent,
+            MessageState::Pending => Delivery::Pending,
+            MessageState::Failed(error) => Delivery::Failed(error.clone()),
+        };
+        let author = author_name(cache, &message.author);
+        let content = render_content(&message.content, user_name, channel_name);
+        let attachments: Vec<String> = message
+            .attachments
+            .iter()
+            .map(|attachment| attachment.filename.clone())
+            .collect();
+        let reply = message.referenced_message.as_ref().map(|replied| {
+            format!(
+                "{}: {}",
+                author_name(cache, &replied.author),
+                render_content(&replied.content, user_name, channel_name)
+            )
+        });
+        let edited = message.edited_timestamp.is_some();
+        let mut hasher = DefaultHasher::new();
+        (
+            &content,
+            &delivery,
+            header,
+            edited,
+            &attachments,
+            &reply,
+            &author,
+        )
+            .hash(&mut hasher);
+        messages.push(MessageItem {
+            id: message.id,
+            key: format!("msg-{}", message.id),
+            author_id: message.author.id,
+            initials: initials(&author),
+            author,
+            time: time_label(sent_at, today),
+            content,
+            header,
+            edited,
+            delivery,
+            attachments,
+            reply,
+            version: hasher.finish(),
+        });
+    }
+    let typing = typing_line(&cache.typing(channel.id, now));
+    let state = cache.messages(channel.id);
+    ChannelView {
+        id: channel.id,
+        title,
+        topic: channel.topic.clone().filter(|topic| !topic.is_empty()),
+        placeholder,
+        messages,
+        history_loaded: state.is_some_and(|state| state.history_loaded),
+        reached_start: state.is_some_and(|state| state.reached_start),
+        typing,
+    }
+}
+
+fn author_name(cache: &Cache, author: &User) -> String {
+    cache
+        .user(author.id)
+        .unwrap_or(author)
+        .display_name()
+        .to_owned()
+}
+
+fn typing_line(users: &[&User]) -> Option<String> {
+    match users {
+        [] => None,
+        [one] => Some(format!("{} is typing...", one.display_name())),
+        [one, two] => Some(format!(
+            "{} and {} are typing...",
+            one.display_name(),
+            two.display_name()
+        )),
+        [_, _, _, ..] => Some("Several people are typing...".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -62,7 +62,10 @@ async fn replays_dispatches_after_identify() {
         .await
         .unwrap();
     let ready = next_json(&mut socket).await;
-    assert_eq!((ready["t"].as_str(), ready["s"].as_u64()), (Some("READY"), Some(1)));
+    assert_eq!(
+        (ready["t"].as_str(), ready["s"].as_u64()),
+        (Some("READY"), Some(1))
+    );
 
     socket
         .send(Message::Text(r#"{"op":1,"d":1}"#.into()))
@@ -72,7 +75,10 @@ async fn replays_dispatches_after_identify() {
 
     fake.dispatch("TYPING_START", json!({"channel_id": "1"}));
     let pushed = next_json(&mut socket).await;
-    assert_eq!((pushed["t"].as_str(), pushed["s"].as_u64()), (Some("TYPING_START"), Some(2)));
+    assert_eq!(
+        (pushed["t"].as_str(), pushed["s"].as_u64()),
+        (Some("TYPING_START"), Some(2))
+    );
     assert_eq!(fake.sent().len(), 2);
 }
 
@@ -100,7 +106,9 @@ async fn reqwest_like_get(url: &str) -> String {
     let (host, path) = url.split_once('/').unwrap();
     let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
     stream
-        .write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes())
+        .write_all(
+            format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
         .await
         .unwrap();
     let mut response = String::new();

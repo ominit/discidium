@@ -39,10 +39,11 @@ impl Inflater {
             }
             let before_in = self.decompress.total_in();
             let remaining = input.get(consumed..).unwrap_or_default();
-            let status = self
-                .decompress
-                .decompress_vec(remaining, &mut output, FlushDecompress::Sync)?;
-            let read = usize::try_from(self.decompress.total_in() - before_in).unwrap_or(usize::MAX);
+            let status =
+                self.decompress
+                    .decompress_vec(remaining, &mut output, FlushDecompress::Sync)?;
+            let read =
+                usize::try_from(self.decompress.total_in() - before_in).unwrap_or(usize::MAX);
             consumed = consumed.saturating_add(read);
             let input_done = consumed >= input.len();
             let output_full = output.len() == output.capacity();

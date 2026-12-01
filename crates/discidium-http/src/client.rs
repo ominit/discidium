@@ -8,9 +8,9 @@ use serde::de::DeserializeOwned;
 use tokio::time::{Instant, sleep};
 use tracing::debug;
 
+use crate::Endpoint;
 use crate::endpoint::{Method, route_key};
 use crate::ratelimit::{Limiter, seconds};
-use crate::Endpoint;
 
 #[derive(Clone)]
 pub enum Auth {

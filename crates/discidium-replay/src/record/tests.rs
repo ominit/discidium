@@ -54,5 +54,9 @@ fn records_and_loads_round_trip() {
 fn the_demo_recording_parses() {
     let demo = Recording::demo();
     assert!(demo.dispatches().any(|payload| payload["t"] == "READY"));
-    assert!(demo.entries.iter().any(|entry| matches!(entry, Entry::Http { .. })));
+    assert!(
+        demo.entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Http { .. }))
+    );
 }

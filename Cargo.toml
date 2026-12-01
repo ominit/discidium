@@ -79,6 +79,21 @@ lto = true
 opt-level = 3
 strip = true
 
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.parley_engine]
+opt-level = 3
+
+[profile.dev.package.rune]
+opt-level = 3
+
+[profile.dev.package.rune-image]
+opt-level = 3
+
+[profile.dev.package.rune-text]
+opt-level = 3
+
 [workspace.dependencies]
 discidium-core = { path = "crates/discidium-core" }
 discidium-gateway = { path = "crates/discidium-gateway" }
@@ -86,6 +101,7 @@ discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
 discidium-replay = { path = "crates/discidium-replay" }
 discidium-silent-typing = { path = "crates/discidium-silent-typing" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 
 axum = { default-features = false, features = [
   "http1",
@@ -94,12 +110,13 @@ axum = { default-features = false, features = [
 ], version = "0.8.9" }
 reqwest = "0.13.5"
 
-serde = { features = ["derive"], version = "1.0.229" }
-serde_json = { features = ["raw_value"], version = "1.0.154" }
 base64 = "0.23.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
+jiff = "1.0.2"
+serde = { features = ["derive"], version = "1.0.229" }
+serde_json = { features = ["raw_value"], version = "1.0.154" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { features = ["full"], version = "1.54.1" }
@@ -107,3 +124,14 @@ tokio-tungstenite = { features = [
   "rustls-tls-native-roots",
 ], version = "0.30.0" }
 tracing = "0.1.44"
+tracing-subscriber = { features = ["env-filter", "fmt"], version = "0.3.23" }
+
+[patch.crates-io]
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }

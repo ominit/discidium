@@ -118,7 +118,8 @@ impl<'de, T> Deserialize<'de> for Id<T> {
             }
 
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<u64, E> {
-                u64::try_from(v).map_err(|_negative| E::invalid_value(de::Unexpected::Signed(v), &self))
+                u64::try_from(v)
+                    .map_err(|_negative| E::invalid_value(de::Unexpected::Signed(v), &self))
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<u64, E> {

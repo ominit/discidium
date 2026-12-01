@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use discidium_model::gateway::{Event, Ready};
 use discidium_model::{
-    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Message, MessageId,
-    Presence, PresenceUser, Status, User, UserId,
+    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildId, Message, MessageId, Presence,
+    PresenceUser, Status, User, UserId,
 };
 use serde_json::value::RawValue;
 
@@ -129,9 +129,7 @@ impl Cache {
     }
 
     pub fn guilds(&self) -> impl Iterator<Item = &GuildInfo> {
-        self.guild_order
-            .iter()
-            .filter_map(|id| self.guilds.get(id))
+        self.guild_order.iter().filter_map(|id| self.guilds.get(id))
     }
 
     pub fn guild(&self, id: GuildId) -> Option<&GuildInfo> {
@@ -309,13 +307,13 @@ impl Cache {
             Event::ChannelDelete(channel) => self.remove_channel(channel.id),
             Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
             Event::MessageUpdate(update) => {
-                if let Some(entry) = self
-                    .messages
-                    .get_mut(&update.channel_id)
-                    .and_then(|messages| {
-                        let index = messages.position(update.id).ok()?;
-                        messages.entries.get_mut(index)
-                    })
+                if let Some(entry) =
+                    self.messages
+                        .get_mut(&update.channel_id)
+                        .and_then(|messages| {
+                            let index = messages.position(update.id).ok()?;
+                            messages.entries.get_mut(index)
+                        })
                 {
                     update.as_ref().clone().apply(&mut entry.message);
                 }
@@ -345,11 +343,15 @@ impl Cache {
         }
     }
 
-    pub fn merge_history(&mut self, channel: ChannelId, messages: Vec<Message>, reached_start: bool) {
+    pub fn merge_history(
+        &mut self,
+        channel: ChannelId,
+        messages: Vec<Message>,
+        reached_start: bool,
+    ) {
         self.version = self.version.wrapping_add(1);
         for message in &messages {
-            self.users
-                .insert(message.author.id, message.author.clone());
+            self.users.insert(message.author.id, message.author.clone());
         }
         let entry = self.messages.entry(channel).or_default();
         entry.history_loaded = true;
@@ -528,7 +530,9 @@ impl Cache {
 
     fn remove_channel(&mut self, id: ChannelId) {
         if let Some(channel) = self.channels.remove(&id)
-            && let Some(info) = channel.guild_id.and_then(|guild| self.guilds.get_mut(&guild))
+            && let Some(info) = channel
+                .guild_id
+                .and_then(|guild| self.guilds.get_mut(&guild))
         {
             info.channels.retain(|channel| *channel != id);
         }
@@ -536,8 +540,7 @@ impl Cache {
     }
 
     fn insert_message(&mut self, message: Message) {
-        self.users
-            .insert(message.author.id, message.author.clone());
+        self.users.insert(message.author.id, message.author.clone());
         if let Some(channel) = self.channels.get_mut(&message.channel_id) {
             channel.last_message_id = Some(
                 channel

@@ -23,7 +23,10 @@ fn user_identify_looks_like_a_browser() {
 fn bot_identify_sends_intents() {
     let identify = ClientProperties::default().identify(&account(AccountKind::Bot), None);
     assert_eq!(identify.capabilities, None);
-    assert_eq!(identify.intents.map(|intents| intents & (1 << 15)), Some(1 << 15));
+    assert_eq!(
+        identify.intents.map(|intents| intents & (1 << 15)),
+        Some(1 << 15)
+    );
     assert_eq!(identify.token, "secret");
 }
 

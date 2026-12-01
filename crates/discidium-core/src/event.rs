@@ -15,8 +15,21 @@ pub enum ConnectionState {
 pub enum ClientEvent {
     Gateway(Arc<Event>),
     Connection(ConnectionState),
-    HistoryLoaded { channel: ChannelId },
-    HistoryFailed { channel: ChannelId, error: String },
-    MessageSent { channel: ChannelId, nonce: MessageId, id: MessageId },
-    SendFailed { channel: ChannelId, nonce: MessageId, error: String },
+    HistoryLoaded {
+        channel: ChannelId,
+    },
+    HistoryFailed {
+        channel: ChannelId,
+        error: String,
+    },
+    MessageSent {
+        channel: ChannelId,
+        nonce: MessageId,
+        id: MessageId,
+    },
+    SendFailed {
+        channel: ChannelId,
+        nonce: MessageId,
+        error: String,
+    },
 }
