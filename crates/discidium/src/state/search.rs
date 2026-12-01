@@ -26,6 +26,7 @@ pub enum SearchResults {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Search {
+    pub scope: SearchScope,
     pub query: String,
     pub results: SearchResults,
 }
@@ -84,10 +85,11 @@ impl ClientScreen {
         };
         match event {
             ClientEvent::SearchResults {
+                scope,
                 query,
                 total,
                 messages,
-            } if *query == search.query => {
+            } if *query == search.query && *scope == search.scope => {
                 let cache = self.session.cache();
                 let today = ZonedDateTime::now();
                 let hits = messages
@@ -100,7 +102,11 @@ impl ClientScreen {
                     hits,
                 };
             }
-            ClientEvent::SearchFailed { query, error } if *query == search.query => {
+            ClientEvent::SearchFailed {
+                scope,
+                query,
+                error,
+            } if *query == search.query && *scope == search.scope => {
                 search.results = SearchResults::Failed(error.clone());
             }
             ClientEvent::Gateway(_)
@@ -139,6 +145,7 @@ impl State {
         }
         client.profile = None;
         client.search = Some(Search {
+            scope,
             query: query.clone(),
             results: SearchResults::Loading,
         });
@@ -153,14 +160,10 @@ impl State {
     }
 
     pub fn open_search_hit(&mut self, channel: ChannelId, message: MessageId) {
-        let Some(client) = self.client_mut() else {
-            return;
-        };
-        if client.channel != Some(channel) {
-            let search = client.search.take();
-            client.open(channel);
+        let search = self.client_mut().and_then(|client| client.search.take());
+        self.open_link(channel, Some(message));
+        if let Some(client) = self.client_mut() {
             client.search = search;
         }
-        client.jump_to(message);
     }
 }

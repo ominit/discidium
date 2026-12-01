@@ -111,7 +111,7 @@ impl Cache {
         info.roles
             .iter()
             .filter(|role| role.color != 0 && member.roles.contains(&role.id))
-            .max_by_key(|role| (role.position, role.id))
+            .max_by_key(|role| (role.position, std::cmp::Reverse(role.id)))
             .map(|role| role.color)
     }
 
@@ -212,7 +212,7 @@ impl Cache {
             .iter()
             .filter(|role| role.id.get() != guild.get() && member.roles.contains(&role.id))
             .collect();
-        roles.sort_by_key(|role| std::cmp::Reverse((role.position, role.id)));
+        roles.sort_by_key(|role| (std::cmp::Reverse(role.position), role.id));
         roles
     }
 }

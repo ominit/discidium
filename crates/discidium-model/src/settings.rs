@@ -16,13 +16,23 @@ pub struct GuildFolder {
 pub struct UserSettings {
     pub folders: Option<Vec<GuildFolder>>,
     pub custom_status: Option<String>,
+    pub custom_status_expires_ms: Option<u64>,
+    pub has_status: bool,
 }
 
 impl UserSettings {
     pub fn from_proto(encoded: &str) -> Option<Self> {
         let bytes = STANDARD.decode(encoded.trim()).ok()?;
         let settings = <proto::Preloaded as prost::Message>::decode(bytes.as_slice()).ok()?;
+        let custom = settings
+            .status
+            .as_ref()
+            .and_then(|status| status.custom_status.as_ref());
         Some(Self {
+            has_status: settings.status.is_some(),
+            custom_status_expires_ms: custom
+                .map(|custom| custom.expires_at_ms)
+                .filter(|expires| *expires > 0),
             folders: settings.guild_folders.map(|folders| {
                 folders
                     .folders
@@ -40,10 +50,8 @@ impl UserSettings {
                     })
                     .collect()
             }),
-            custom_status: settings
-                .status
-                .and_then(|status| status.custom_status)
-                .map(|custom| custom.text)
+            custom_status: custom
+                .map(|custom| custom.text.clone())
                 .filter(|text| !text.is_empty()),
         })
     }
@@ -53,6 +61,7 @@ impl UserSettings {
             status: self.custom_status.as_ref().map(|text| proto::Status {
                 custom_status: Some(proto::CustomStatus {
                     text: text.clone(),
+                    expires_at_ms: self.custom_status_expires_ms.unwrap_or_default(),
                     ..proto::CustomStatus::default()
                 }),
             }),
@@ -123,6 +132,8 @@ impl From<LegacyUserSettings> for UserSettings {
                 .custom_status
                 .and_then(|status| status.text)
                 .filter(|text| !text.is_empty()),
+            custom_status_expires_ms: None,
+            has_status: true,
         }
     }
 }

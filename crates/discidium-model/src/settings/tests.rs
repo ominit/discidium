@@ -58,6 +58,7 @@ fn round_trips_through_the_proto() {
             guilds: vec![GuildId::new(1), GuildId::new(2)],
         }]),
         custom_status: None,
+        ..UserSettings::default()
     };
     assert_eq!(
         UserSettings::from_proto(&settings.to_proto()),

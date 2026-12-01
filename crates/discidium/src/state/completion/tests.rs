@@ -68,7 +68,10 @@ fn editing_turns_tags_back_into_pills() {
 #[test]
 fn suggests_custom_emoji_after_two_letters() {
     assert_eq!(labels(":fe", 2101), [":ferris:"]);
-    assert_eq!(labels(":pa", 4101), [":party_parrot:"]);
+    assert!(
+        labels(":pa", 4101).is_empty(),
+        "other servers' emoji need Nitro"
+    );
     assert!(labels(":f", 2101).is_empty());
     let cache = demo::cache(&Recording::demo());
     let channel = cache.channel(ChannelId::new(2101)).unwrap();

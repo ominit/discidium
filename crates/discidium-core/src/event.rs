@@ -43,11 +43,13 @@ pub enum ClientEvent {
         channel: ChannelId,
     },
     SearchResults {
+        scope: crate::SearchScope,
         query: String,
         total: u32,
         messages: Vec<Message>,
     },
     SearchFailed {
+        scope: crate::SearchScope,
         query: String,
         error: String,
     },

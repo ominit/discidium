@@ -151,6 +151,18 @@ impl Cache {
     }
 
     pub fn custom_status(&self) -> Option<&str> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
+        if self
+            .settings
+            .custom_status_expires_ms
+            .is_some_and(|expires| expires <= now)
+        {
+            return None;
+        }
         self.settings.custom_status.as_deref()
     }
 
@@ -320,8 +332,10 @@ impl Cache {
                         if settings.folders.is_some() {
                             self.settings.folders = settings.folders;
                         }
-                        if settings.custom_status.is_some() {
+                        if settings.has_status {
                             self.settings.custom_status = settings.custom_status;
+                            self.settings.custom_status_expires_ms =
+                                settings.custom_status_expires_ms;
                         }
                     } else {
                         self.settings = settings;
@@ -396,18 +410,8 @@ impl Cache {
         reached_start: bool,
     ) {
         self.version = self.version.wrapping_add(1);
-        let guild = self.channels.get(&channel).and_then(|c| c.guild_id);
         for message in &messages {
-            self.users.insert(message.author.id, message.author.clone());
-            if let (Some(guild), Some(member)) = (message.guild_id.or(guild), &message.member) {
-                self.guild_members.insert(
-                    (guild, message.author.id),
-                    GuildMember {
-                        nick: member.nick.clone(),
-                        roles: member.roles.clone(),
-                    },
-                );
-            }
+            self.remember_author(message);
         }
 
         let entry = self.messages.entry(channel).or_default();
@@ -423,7 +427,7 @@ impl Cache {
     pub fn show_around(&mut self, channel: ChannelId, messages: Vec<Message>) {
         self.version = self.version.wrapping_add(1);
         for message in &messages {
-            self.users.insert(message.author.id, message.author.clone());
+            self.remember_author(message);
         }
         let mut window = Messages {
             history_loaded: true,
@@ -503,7 +507,7 @@ impl Cache {
     pub fn set_pins(&mut self, channel: ChannelId, messages: Vec<Message>) {
         self.version = self.version.wrapping_add(1);
         for message in &messages {
-            self.users.insert(message.author.id, message.author.clone());
+            self.remember_author(message);
         }
         self.pins.insert(channel, messages);
     }
@@ -579,13 +583,26 @@ impl Cache {
             friends: Vec<Merged>,
         }
         #[derive(serde::Deserialize)]
+        struct SupplementalGuild {
+            id: GuildId,
+            #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+            voice_states: Vec<discidium_model::VoiceState>,
+        }
+        #[derive(serde::Deserialize)]
         struct Supplemental {
             #[serde(default)]
             merged_presences: Option<MergedPresences>,
+            #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+            guilds: Vec<SupplementalGuild>,
         }
         let Ok(supplemental) = serde_json::from_str::<Supplemental>(data.get()) else {
             return;
         };
+        for guild in &supplemental.guilds {
+            for state in &guild.voice_states {
+                self.set_voice_state(guild.id, state);
+            }
+        }
         for friend in supplemental
             .merged_presences
             .map(|merged| merged.friends)
@@ -695,9 +712,14 @@ impl Cache {
         self.joined_threads.remove(&id);
     }
 
-    fn insert_message(&mut self, message: Message) {
+    fn remember_author(&mut self, message: &Message) {
         self.users.insert(message.author.id, message.author.clone());
-        if let (Some(guild), Some(member)) = (message.guild_id, &message.member) {
+        let guild = message.guild_id.or_else(|| {
+            self.channels
+                .get(&message.channel_id)
+                .and_then(|channel| channel.guild_id)
+        });
+        if let (Some(guild), Some(member)) = (guild, &message.member) {
             self.guild_members.insert(
                 (guild, message.author.id),
                 GuildMember {
@@ -706,6 +728,10 @@ impl Cache {
                 },
             );
         }
+    }
+
+    fn insert_message(&mut self, message: Message) {
+        self.remember_author(&message);
         self.note_read_state(&message);
         if let Some(channel) = self.channels.get_mut(&message.channel_id) {
             channel.last_message_id = Some(

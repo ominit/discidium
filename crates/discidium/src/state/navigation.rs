@@ -5,6 +5,7 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.place = Place::Home;
             client.channel = None;
+            client.search = None;
             client.refresh();
         }
     }
@@ -15,6 +16,7 @@ impl State {
         };
         client.place = Place::Guild(guild);
         client.channel = None;
+        client.search = None;
         client.refresh();
         let first = client
             .snapshot

@@ -522,6 +522,11 @@ fn a_thread_list_sync_drops_threads_that_ended() {
         &json!({"guild_id": "100", "channel_ids": ["111"], "threads": [second]}),
     ));
     assert_eq!(thread_names(&cache), vec![("second".to_owned(), 2)]);
+    assert!(
+        cache
+            .channel(ChannelId::new(120))
+            .is_some_and(Channel::is_archived)
+    );
 }
 
 #[test]
@@ -548,6 +553,7 @@ fn arranges_the_rail_by_folders() {
             },
         ]),
         custom_status: Some("away for lunch".to_owned()),
+        ..UserSettings::default()
     };
     let guild =
         |id: &str| json!({"id": id, "properties": {"name": format!("g{id}")}, "channels": []});
@@ -593,6 +599,7 @@ fn arranges_the_rail_by_folders() {
             ],
         }]),
         custom_status: None,
+        ..UserSettings::default()
     };
     cache.apply(&event(
         "USER_SETTINGS_PROTO_UPDATE",
@@ -713,4 +720,71 @@ fn an_older_window_stays_detached_until_reset() {
     );
     cache.reset_messages(ChannelId::new(111));
     assert!(cache.messages(ChannelId::new(111)).is_none());
+}
+
+#[test]
+fn reads_voice_states_from_ready_supplemental() {
+    let mut cache = ready_cache();
+    cache.apply(&event(
+        "READY_SUPPLEMENTAL",
+        &json!({
+            "merged_presences": {"friends": [], "guilds": []},
+            "guilds": [{"id": "100", "voice_states": [{"user_id": "2", "channel_id": "112"}]}],
+        }),
+    ));
+    let voice = cache.voice_members(cache.channel(ChannelId::new(112)).unwrap());
+    assert_eq!(voice.len(), 1);
+}
+
+#[test]
+fn a_partial_settings_update_can_clear_the_custom_status() {
+    let start = UserSettings {
+        custom_status: Some("busy".to_owned()),
+        ..UserSettings::default()
+    };
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({"user": user("1", "me"), "session_id": "s", "user_settings_proto": start.to_proto()}),
+    ));
+    assert_eq!(cache.custom_status(), Some("busy"));
+    let status = [0x5a, 0x00];
+    let cleared = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, status);
+    cache.apply(&event(
+        "USER_SETTINGS_PROTO_UPDATE",
+        &json!({"settings": {"type": 1, "proto": cleared}, "partial": true}),
+    ));
+    assert_eq!(cache.custom_status(), None);
+
+    let expired = UserSettings {
+        custom_status: Some("lunch".to_owned()),
+        custom_status_expires_ms: Some(1),
+        ..UserSettings::default()
+    };
+    cache.apply(&event(
+        "USER_SETTINGS_PROTO_UPDATE",
+        &json!({"settings": {"type": 1, "proto": expired.to_proto()}, "partial": false}),
+    ));
+    assert_eq!(cache.custom_status(), None);
+}
+
+#[test]
+fn guild_settings_updates_replace_channel_mutes() {
+    let mut cache = ready_cache();
+    let muted = |cache: &Cache, id: u64| cache.is_channel_muted(ChannelId::new(id));
+    cache.apply(&event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        &json!({"guild_id": "100", "muted": false, "channel_overrides": [
+            {"channel_id": "111", "muted": true},
+            {"channel_id": "113", "muted": true, "mute_config": {"end_time": "2000-01-01T00:00:00Z"}},
+        ]}),
+    ));
+    assert!(muted(&cache, 111));
+    assert!(!muted(&cache, 113));
+    cache.apply(&event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        &json!({"guild_id": "100", "muted": true, "mute_config": {"end_time": null}, "channel_overrides": []}),
+    ));
+    assert!(!muted(&cache, 111));
+    assert!(cache.is_guild_muted(GuildId::new(100)));
 }

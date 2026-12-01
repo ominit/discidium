@@ -735,20 +735,23 @@ impl ClientScreen {
                     self.jump = None;
                     return true;
                 }
+                let Some(channel) = self.channel else {
+                    self.jump = None;
+                    return false;
+                };
+                if self.session.history_loading(channel) {
+                    return false;
+                }
                 if !requested {
-                    if let Some(channel) = self.channel {
-                        self.session.load_around(channel, id);
-                    }
+                    self.session.load_around(channel, id);
                     self.jump = Some(Jump::Message {
                         id,
                         requested: true,
                     });
                     return false;
                 }
-                let loading = self
-                    .channel
-                    .is_some_and(|channel| self.session.history_loading(channel));
-                if !loading {
+                let current = self.seen_version == Some(self.session.cache().version());
+                if current {
                     self.jump = None;
                     self.notice = Some("That message couldn't be found.".to_owned());
                     return true;

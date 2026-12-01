@@ -22,7 +22,7 @@ pub use member_list::{ListGroup, ListItem, ListMember, ListOp, ListPresence, Mem
 pub use message::{Attachment, Message, MessageUpdate, Reaction, ReactionEmoji, StickerItem};
 pub use permissions::{Overwrite, Permissions, Viewer};
 pub use presence::{ClientStatus, Presence, PresenceUser, Status};
-pub use read_state::{ChannelOverride, Entries, GuildSettings, MessageAck, ReadState};
+pub use read_state::{ChannelOverride, Entries, GuildSettings, MessageAck, MuteConfig, ReadState};
 pub use relationship::{Relationship, RelationshipKind};
 pub use role::{Member, Role};
 

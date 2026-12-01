@@ -128,6 +128,8 @@ impl Cache {
             .filter_map(|id| self.channels.get(id))
             .filter(|channel| {
                 channel.kind.has_text()
+                    && (!channel.kind.is_thread() || self.joined_threads.contains(&channel.id))
+                    && self.can_view(channel)
                     && (self.is_unread(channel) || self.mentions(channel.id) > 0)
             })
             .filter_map(|channel| Some((channel.id, channel.last_message_id?)))
@@ -135,15 +137,26 @@ impl Cache {
     }
 
     pub(super) fn apply_guild_settings(&mut self, settings: &GuildSettings) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
         if let Some(guild) = settings.guild_id {
-            if settings.muted {
+            if settings.muted_at(now) {
                 self.muted_guilds.insert(guild);
             } else {
                 self.muted_guilds.remove(&guild);
             }
+            let channels = &self.channels;
+            self.muted_channels.retain(|id| {
+                channels
+                    .get(id)
+                    .is_none_or(|channel| channel.guild_id != Some(guild))
+            });
         }
         for channel in &settings.channel_overrides {
-            if channel.muted {
+            if channel.muted_at(now) {
                 self.muted_channels.insert(channel.channel_id);
             } else {
                 self.muted_channels.remove(&channel.channel_id);

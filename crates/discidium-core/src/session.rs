@@ -20,6 +20,7 @@ use crate::{
 };
 
 const HISTORY_PAGE: u8 = 50;
+const ACK_BATCH: usize = 100;
 
 pub type SessionId = u64;
 
@@ -95,6 +96,13 @@ struct Shared {
 }
 
 impl Shared {
+    fn finish_history(&self, channel: ChannelId) {
+        self.loading_history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&channel);
+    }
+
     fn publish(&self, event: &ClientEvent) {
         let mut subscribers = self
             .subscribers
@@ -326,10 +334,17 @@ impl Session {
             }
             unread
         };
-        if read_states.is_empty() || !self.capabilities().server_read_state {
+        if !self.capabilities().server_read_state {
             return;
         }
-        self.background_request(Endpoint::AckBulk { read_states }, "mark the server as read");
+        for batch in read_states.chunks(ACK_BATCH) {
+            self.background_request(
+                Endpoint::AckBulk {
+                    read_states: batch.to_vec(),
+                },
+                "mark the server as read",
+            );
+        }
     }
 
     pub fn set_guild_muted(&self, guild: GuildId, muted: bool) {
@@ -538,18 +553,21 @@ impl Session {
                             })
                             .collect();
                         ClientEvent::SearchResults {
+                            scope,
                             query,
                             total: found.total_results,
                             messages,
                         }
                     }
                     Err(_) => ClientEvent::SearchFailed {
+                        scope,
                         query,
                         error: "Discord is still indexing these messages. Try again soon."
                             .to_owned(),
                     },
                 },
                 Err(error) => ClientEvent::SearchFailed {
+                    scope,
                     query,
                     error: error.to_string(),
                 },
@@ -571,11 +589,6 @@ impl Session {
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             let loaded = shared.request(Endpoint::GetPins { channel }).await;
-            shared
-                .loading_pins
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&channel);
             match loaded {
                 Ok(response) => {
                     let pins: Vec<Message> =
@@ -585,13 +598,21 @@ impl Session {
                             .filter_map(|item| serde_json::from_value(item).ok())
                             .collect();
                     shared.cache_mut().set_pins(channel, pins);
-                    shared.publish(&ClientEvent::PinsLoaded { channel });
                 }
-                Err(error) => shared.publish(&ClientEvent::RequestFailed {
-                    action: "load the pinned messages".to_owned(),
-                    error: error.to_string(),
-                }),
+                Err(error) => {
+                    shared.cache_mut().set_pins(channel, Vec::new());
+                    shared.publish(&ClientEvent::RequestFailed {
+                        action: "load the pinned messages".to_owned(),
+                        error: error.to_string(),
+                    });
+                }
             }
+            shared
+                .loading_pins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&channel);
+            shared.publish(&ClientEvent::PinsLoaded { channel });
         });
     }
 
@@ -614,11 +635,6 @@ impl Session {
                     limit: HISTORY_PAGE,
                 })
                 .await;
-            shared
-                .loading_history
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&channel);
             match loaded {
                 Ok(response) => {
                     let messages: Vec<Message> =
@@ -628,12 +644,16 @@ impl Session {
                             .filter_map(|item| serde_json::from_value(item).ok())
                             .collect();
                     shared.cache_mut().show_around(channel, messages);
+                    shared.finish_history(channel);
                     shared.publish(&ClientEvent::HistoryLoaded { channel });
                 }
-                Err(error) => shared.publish(&ClientEvent::HistoryFailed {
-                    channel,
-                    error: error.to_string(),
-                }),
+                Err(error) => {
+                    shared.finish_history(channel);
+                    shared.publish(&ClientEvent::HistoryFailed {
+                        channel,
+                        error: error.to_string(),
+                    });
+                }
             }
         });
     }
@@ -692,23 +712,22 @@ impl Session {
                     .map_err(|error| Error::Http(discidium_http::Error::Decode(error))),
                 Err(error) => Err(error),
             };
-            shared
-                .loading_history
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&channel);
             match loaded {
                 Ok(messages) => {
                     let reached_start = messages.len() < usize::from(HISTORY_PAGE);
                     shared
                         .cache_mut()
                         .merge_history(channel, messages, reached_start);
+                    shared.finish_history(channel);
                     shared.publish(&ClientEvent::HistoryLoaded { channel });
                 }
-                Err(error) => shared.publish(&ClientEvent::HistoryFailed {
-                    channel,
-                    error: error.to_string(),
-                }),
+                Err(error) => {
+                    shared.finish_history(channel);
+                    shared.publish(&ClientEvent::HistoryFailed {
+                        channel,
+                        error: error.to_string(),
+                    });
+                }
             }
         });
     }

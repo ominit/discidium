@@ -72,8 +72,11 @@ impl Cache {
             .map(|channel| channel.id)
             .collect();
         for id in stale {
-            self.remove_channel(id);
+            if let Some(thread) = self.channels.get_mut(&id) {
+                thread.thread_metadata.get_or_insert_default().archived = true;
+            }
         }
+
         for thread in &sync.threads {
             let mut thread = thread.clone();
             thread.guild_id = Some(sync.guild_id);
