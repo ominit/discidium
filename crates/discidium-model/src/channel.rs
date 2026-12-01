@@ -108,10 +108,10 @@ pub struct Channel {
     pub topic: Option<String>,
     #[serde(default)]
     pub last_message_id: Option<MessageId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub recipients: Vec<User>,
     #[serde(default)]
     pub recipient_ids: Vec<UserId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub permission_overwrites: Vec<Overwrite>,
 }

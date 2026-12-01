@@ -44,15 +44,15 @@ struct Wire {
     icon: Option<String>,
     #[serde(default)]
     properties: Option<Properties>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     channels: Vec<Channel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     threads: Vec<Channel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     roles: Vec<Role>,
     #[serde(default)]
     owner_id: Option<UserId>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     members: Vec<Member>,
     #[serde(default)]
     unavailable: bool,

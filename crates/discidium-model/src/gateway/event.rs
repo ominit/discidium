@@ -12,13 +12,13 @@ pub struct Ready {
     pub session_id: String,
     #[serde(default)]
     pub resume_gateway_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub guilds: Vec<Guild>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub private_channels: Vec<Channel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub users: Vec<User>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub presences: Vec<Presence>,
     #[serde(default)]
     pub merged_members: Vec<Vec<Member>>,
@@ -58,7 +58,7 @@ pub struct TypingStart {
 pub struct GuildMemberUpdate {
     pub guild_id: GuildId,
     pub user: User,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub roles: Vec<RoleId>,
     #[serde(default)]
     pub nick: Option<String>,

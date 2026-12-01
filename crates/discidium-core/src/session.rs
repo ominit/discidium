@@ -367,7 +367,14 @@ impl Session {
                 limit: HISTORY_PAGE,
             };
             let loaded = match shared.request(endpoint).await {
-                Ok(response) => response.json::<Vec<Message>>().map_err(Error::from),
+                Ok(response) => serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
+                    .map(|items| {
+                        items
+                            .into_iter()
+                            .filter_map(|item| serde_json::from_value::<Message>(item).ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .map_err(|error| Error::Http(discidium_http::Error::Decode(error))),
                 Err(error) => Err(error),
             };
             shared

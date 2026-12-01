@@ -31,11 +31,11 @@ pub struct Message {
     pub timestamp: String,
     #[serde(default)]
     pub edited_timestamp: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub embeds: Vec<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub mentions: Vec<User>,
     #[serde(default)]
     pub mention_everyone: bool,

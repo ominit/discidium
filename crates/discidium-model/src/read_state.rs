@@ -11,14 +11,15 @@ impl<T> Default for Entries<T> {
     }
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Entries<T> {
+impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for Entries<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(untagged)]
+        #[serde(bound = "T: serde::de::DeserializeOwned")]
         enum Shape<T> {
-            List(Vec<T>),
+            List(#[serde(deserialize_with = "crate::lenient::vec")] Vec<T>),
             Wrapped {
-                #[serde(default = "Vec::new")]
+                #[serde(default, deserialize_with = "crate::lenient::vec")]
                 entries: Vec<T>,
             },
         }

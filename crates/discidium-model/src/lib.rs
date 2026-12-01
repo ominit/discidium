@@ -2,6 +2,7 @@ mod channel;
 pub mod gateway;
 mod guild;
 mod id;
+pub mod lenient;
 mod message;
 mod permissions;
 mod presence;

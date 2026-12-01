@@ -102,3 +102,30 @@ fn reads_read_state_in_both_shapes() {
     .unwrap();
     assert_eq!(listed.read_state.0.len(), 1);
 }
+
+#[test]
+fn skips_entries_that_do_not_parse() {
+    let ready: Ready = serde_json::from_str(
+        r#"{"user":{"id":"1","username":"me"},"session_id":"s",
+        "guilds":[
+          {"id":"10","name":"Good","channels":[{"id":"11","type":0},{"id":"oops","type":0},{"id":"12","type":0}]},
+          {"id":"not-a-snowflake"},
+          {"id":"20","name":"Also good","roles":[{"id":"20","permissions":"bad"}]}
+        ],
+        "private_channels":null,
+        "users":[{"id":"2","username":"ok"},{"username":"missing id"}],
+        "read_state":{"entries":[{"id":"11"},{"nope":true}]}}"#,
+    )
+    .unwrap();
+    let guilds: Vec<_> = ready
+        .guilds
+        .iter()
+        .map(|guild| guild.name.as_deref())
+        .collect();
+    assert_eq!(guilds, [Some("Good"), Some("Also good")]);
+    assert_eq!(ready.guilds.first().unwrap().channels.len(), 2);
+    assert!(ready.guilds.last().unwrap().roles.is_empty());
+    assert!(ready.private_channels.is_empty());
+    assert_eq!(ready.users.len(), 1);
+    assert_eq!(ready.read_state.0.len(), 1);
+}
