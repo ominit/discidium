@@ -1005,6 +1005,7 @@ dependencies = [
  "fastrand",
  "flate2",
  "futures-util",
+ "rustls",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

@@ -3349,6 +3349,12 @@ rec {
             features = [ "sink" ];
           }
           {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "aws_lc_rs" "std" ];
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
             features = [ "raw_value" ];

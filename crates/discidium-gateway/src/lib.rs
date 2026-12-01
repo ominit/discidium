@@ -48,6 +48,7 @@ pub struct Gateway {
 
 impl Gateway {
     pub fn spawn(config: Config) -> (Self, mpsc::UnboundedReceiver<GatewayEvent>) {
+        let _already_installed = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (events, event_rx) = mpsc::unbounded_channel();
         tokio::spawn(run(config, command_rx, events));

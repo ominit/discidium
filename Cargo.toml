@@ -121,6 +121,10 @@ fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
 jiff = "1.0.2"
+rustls = { default-features = false, features = [
+  "aws_lc_rs",
+  "std",
+], version = "0.23.46" }
 serde = { features = ["derive"], version = "1.0.229" }
 serde_json = { features = ["raw_value"], version = "1.0.154" }
 sysinfo = { default-features = false, features = [
