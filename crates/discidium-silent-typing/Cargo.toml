@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-silent-typing"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+discidium-core = { workspace = true }
+
+[dev-dependencies]
+discidium-replay = { workspace = true }
+tokio = { workspace = true }

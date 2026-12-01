@@ -5,6 +5,8 @@ members = [
   "crates/discidium-gateway",
   "crates/discidium-http",
   "crates/discidium-model",
+  "crates/discidium-replay",
+  "crates/discidium-silent-typing",
 ]
 resolver = "3"
 
@@ -82,6 +84,8 @@ discidium-core = { path = "crates/discidium-core" }
 discidium-gateway = { path = "crates/discidium-gateway" }
 discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
+discidium-replay = { path = "crates/discidium-replay" }
+discidium-silent-typing = { path = "crates/discidium-silent-typing" }
 
 axum = { default-features = false, features = [
   "http1",
@@ -96,6 +100,7 @@ base64 = "0.23.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { features = ["full"], version = "1.54.1" }
 tokio-tungstenite = { features = [

@@ -20,7 +20,7 @@ Most of the repo is written by agents, so existing code is not proof of a delibe
 ## Architecture
 
 - The UI talks to the core only through its public interface: events, commands, and cache queries. It never reaches into gateway or HTTP internals.
-- Every outgoing REST request and gateway op passes through the outbound middleware, so plugins can filter or rewrite it.
+- Every REST request and gateway command the client chooses to send passes through the outbound middleware, so plugins can filter or rewrite it. Heartbeats and resumes are protocol upkeep and skip it.
 - Sessions are values, not globals. Several accounts, including bot accounts, can run at once.
 
 ## Discord
