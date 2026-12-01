@@ -229,6 +229,7 @@ fn mentions_light_up_until_the_channel_is_opened() {
         })
     };
     h.frames_until(|rt| guild_mentions(rt) == 1);
+    assert_eq!(h.rt.state.title, "(1) Discidium");
     h.click("guild-2000");
     let help = |rt: &Runtime<State>| {
         rt.state.client().and_then(|client| {

@@ -121,6 +121,7 @@ pub struct State {
     pub images: Images,
     pub games: Games,
     started: Instant,
+    title: String,
     scratch: TextEdit,
 }
 
@@ -149,6 +150,7 @@ impl State {
             images,
             games: Games::new(saved.share_games),
             started: Instant::now(),
+            title: String::new(),
             scratch: TextEdit::new(""),
         };
         if state.backend.notifications {
@@ -279,8 +281,30 @@ impl State {
         }
         if changed {
             self.request_images();
+            self.update_title(tx);
         }
         changed
+    }
+
+    fn update_title(&mut self, tx: &mut Tx) {
+        let mentions: u32 = self.client().map_or(0, |client| {
+            client.snapshot.home_mentions
+                + client
+                    .snapshot
+                    .guilds
+                    .iter()
+                    .map(|guild| guild.mentions)
+                    .sum::<u32>()
+        });
+        let title = if mentions > 0 {
+            format!("({mentions}) Discidium")
+        } else {
+            "Discidium".to_owned()
+        };
+        if title != self.title {
+            tx.set_title(title.clone());
+            self.title = title;
+        }
     }
 
     fn request_images(&mut self) {
