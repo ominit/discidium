@@ -59,6 +59,21 @@ impl Shared {
             .unwrap_or_else(|| json!({"id": "0", "username": "you"}))
     }
 
+    fn user(&self, id: &str) -> Value {
+        self.dispatches
+            .iter()
+            .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
+            .and_then(|ready| ready.pointer("/d/users"))
+            .and_then(Value::as_array)
+            .and_then(|users| {
+                users
+                    .iter()
+                    .find(|user| user.get("id").and_then(Value::as_str) == Some(id))
+                    .cloned()
+            })
+            .unwrap_or_else(|| json!({"id": id, "username": "someone"}))
+    }
+
     fn next_snowflake(&self) -> u64 {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -441,6 +456,17 @@ fn fallback(
                 if verb == "PUT" { "MESSAGE_REACTION_ADD" } else { "MESSAGE_REACTION_REMOVE" },
                 json!({"channel_id": channel, "message_id": id, "user_id": user_id, "emoji": emoji}),
             );
+            Some((204, Value::Null))
+        }
+        ("PUT", ["users", "@me", "relationships", id]) => {
+            shared.broadcast(
+                "RELATIONSHIP_ADD",
+                json!({"id": id, "type": 1, "user": shared.user(id)}),
+            );
+            Some((204, Value::Null))
+        }
+        ("DELETE", ["users", "@me", "relationships", id]) => {
+            shared.broadcast("RELATIONSHIP_REMOVE", json!({"id": id, "type": 0}));
             Some((204, Value::Null))
         }
         ("DELETE", ["channels", channel, "messages", id]) => {

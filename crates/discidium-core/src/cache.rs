@@ -132,6 +132,7 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
     version: u64,
@@ -288,6 +289,12 @@ impl Cache {
                 }
             }
             Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
+            Event::RelationshipAdd(relationship) | Event::RelationshipUpdate(relationship) => {
+                self.set_relationship(relationship);
+            }
+            Event::RelationshipRemove(relationship) => {
+                self.relationships.remove(&relationship.id);
+            }
             Event::GuildEmojisUpdate(update) => {
                 if let Some(info) = self.guilds.get_mut(&update.guild_id) {
                     info.emojis.clone_from(&update.emojis);
@@ -500,6 +507,9 @@ impl Cache {
             }
         }
         self.settings = ready.settings().unwrap_or_default();
+        for relationship in &ready.relationships {
+            self.set_relationship(relationship);
+        }
         for settings in &ready.user_guild_settings.0 {
             if let Some(guild) = settings.guild_id
                 && settings.muted
@@ -686,6 +696,8 @@ pub use layout::RailEntry;
 mod members;
 use members::GuildMember;
 mod reactions;
+mod relationships;
+
 mod read_state;
 #[cfg(test)]
 mod tests;

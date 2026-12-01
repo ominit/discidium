@@ -108,6 +108,12 @@ pub enum Endpoint {
     GetGuildChannels {
         guild: GuildId,
     },
+    AcceptFriend {
+        user: discidium_model::UserId,
+    },
+    RemoveRelationship {
+        user: discidium_model::UserId,
+    },
     Raw {
         method: Method,
         path: String,
@@ -126,9 +132,11 @@ impl Endpoint {
             | Self::TriggerTyping { .. }
             | Self::AckMessage { .. } => Method::Post,
             Self::EditMessage { .. } => Method::Patch,
-            Self::AddReaction { .. } => Method::Put,
+            Self::AddReaction { .. } | Self::AcceptFriend { .. } => Method::Put,
             Self::OpenDm { .. } => Method::Post,
-            Self::DeleteMessage { .. } | Self::RemoveReaction { .. } => Method::Delete,
+            Self::DeleteMessage { .. }
+            | Self::RemoveReaction { .. }
+            | Self::RemoveRelationship { .. } => Method::Delete,
             Self::Raw { method, .. } => *method,
         }
     }
@@ -175,6 +183,9 @@ impl Endpoint {
                 percent_encode(emoji)
             ),
             Self::GetGuildChannels { guild } => format!("/guilds/{guild}/channels"),
+            Self::AcceptFriend { user } | Self::RemoveRelationship { user } => {
+                format!("/users/@me/relationships/{user}")
+            }
             Self::Raw { path, .. } => path.clone(),
         }
     }
@@ -183,6 +194,7 @@ impl Endpoint {
         match self {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
             Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
+            Self::AcceptFriend { .. } => Ok(Some("{}".to_owned())),
             Self::OpenDm { recipient, as_bot } => {
                 let body = if *as_bot {
                     serde_json::json!({ "recipient_id": recipient })
@@ -205,6 +217,7 @@ impl Endpoint {
             | Self::AddReaction { .. }
             | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }
+            | Self::RemoveRelationship { .. }
             | Self::Raw { body: None, .. } => Ok(None),
         }
     }

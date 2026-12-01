@@ -2,7 +2,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use discidium_core::model::{
-    Channel, ChannelId, ChannelKind, GuildId, MessageId, RoleId, Status, User, UserId,
+    Channel, ChannelId, ChannelKind, GuildId, MessageId, RelationshipKind, RoleId, Status, User,
+    UserId,
 };
 use discidium_core::{Cache, GuildInfo, MessageState, RailEntry};
 use jiff::ZonedDateTime;
@@ -38,6 +39,42 @@ pub struct GuildItem {
     pub selected: bool,
     pub unread: bool,
     pub mentions: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FriendsTab {
+    #[default]
+    Online,
+    All,
+    Pending,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FriendItem {
+    pub id: UserId,
+    pub name: String,
+    pub username: String,
+    pub initials: String,
+    pub avatar: Option<String>,
+    pub status: Status,
+    pub platforms: Vec<Platform>,
+    pub kind: RelationshipKind,
+}
+
+impl FriendItem {
+    pub fn shown_in(&self, tab: FriendsTab) -> bool {
+        match tab {
+            FriendsTab::Online => {
+                self.kind == RelationshipKind::Friend
+                    && !matches!(self.status, Status::Offline | Status::Invisible)
+            }
+            FriendsTab::All => self.kind == RelationshipKind::Friend,
+            FriendsTab::Pending => matches!(
+                self.kind,
+                RelationshipKind::Incoming | RelationshipKind::Outgoing
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,6 +272,7 @@ pub struct Snapshot {
     pub home_selected: bool,
     pub home_mentions: u32,
     pub rail: Vec<RailItem>,
+    pub friends: Vec<FriendItem>,
     pub custom_status: Option<String>,
     pub sidebar_title: String,
     pub channels: Vec<ChannelItem>,
@@ -347,11 +385,36 @@ pub fn build(
         home_mentions,
         members,
         rail,
+        friends: if place == Place::Home {
+            friend_items(cache)
+        } else {
+            Vec::new()
+        },
         custom_status: cache.custom_status().map(str::to_owned),
         sidebar_title,
         channels,
         channel,
     }
+}
+
+fn friend_items(cache: &Cache) -> Vec<FriendItem> {
+    cache
+        .relationships()
+        .into_iter()
+        .filter(|(_, kind)| *kind != RelationshipKind::Blocked)
+        .map(|(user, kind)| FriendItem {
+            id: user.id,
+            name: user.display_name().to_owned(),
+            username: user.username.clone(),
+            initials: initials(user.display_name()),
+            avatar: user.avatar_url(AVATAR_SIZE),
+            status: cache
+                .presence(user.id)
+                .map_or(Status::Offline, |presence| presence.status),
+            platforms: platforms(cache, user.id),
+            kind,
+        })
+        .collect()
 }
 
 type Lookup<'a, T> = Box<dyn Fn(T) -> Option<String> + 'a>;

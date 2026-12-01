@@ -27,6 +27,30 @@ impl State {
         }
     }
 
+    pub fn show_friends(&mut self, tab: Option<crate::snapshot::FriendsTab>) {
+        if let Some(client) = self.client_mut() {
+            client.place = Place::Home;
+            client.channel = None;
+            client.settings_open = false;
+            if let Some(tab) = tab {
+                client.friends_tab = tab;
+            }
+            client.refresh();
+        }
+    }
+
+    pub fn accept_friend(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client() {
+            client.session.accept_friend(user);
+        }
+    }
+
+    pub fn remove_friend(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client() {
+            client.session.remove_relationship(user);
+        }
+    }
+
     pub fn toggle_folder(&mut self, folder: i64) {
         if let Some(client) = self.client_mut()
             && !client.open_folders.remove(&folder)

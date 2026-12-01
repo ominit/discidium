@@ -4,7 +4,8 @@ use serde_json::value::RawValue;
 use crate::{
     Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, LegacyUserSettings,
     Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, Presence,
-    ReactionEmoji, ReadState, Role, RoleId, Status, ThreadMember, User, UserId, UserSettings,
+    ReactionEmoji, ReadState, Relationship, Role, RoleId, Status, ThreadMember, User, UserId,
+    UserSettings,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -29,6 +30,8 @@ pub struct Ready {
     pub user_guild_settings: Entries<GuildSettings>,
     #[serde(default)]
     pub sessions: Vec<SessionInfo>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub relationships: Vec<Relationship>,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub user_settings_proto: Option<String>,
     #[serde(default, deserialize_with = "crate::lenient::option")]
@@ -172,6 +175,9 @@ pub enum Event {
     ThreadMembersUpdate(Box<ThreadMembersUpdate>),
     UserSettingsProtoUpdate(Box<SettingsProtoUpdate>),
     GuildEmojisUpdate(Box<GuildEmojisUpdate>),
+    RelationshipAdd(Box<Relationship>),
+    RelationshipUpdate(Box<Relationship>),
+    RelationshipRemove(Box<Relationship>),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -214,6 +220,9 @@ impl Event {
             "THREAD_MEMBER_UPDATE" => Self::ThreadMemberUpdate(serde_json::from_str(json)?),
             "THREAD_MEMBERS_UPDATE" => Self::ThreadMembersUpdate(serde_json::from_str(json)?),
             "GUILD_EMOJIS_UPDATE" => Self::GuildEmojisUpdate(serde_json::from_str(json)?),
+            "RELATIONSHIP_ADD" => Self::RelationshipAdd(serde_json::from_str(json)?),
+            "RELATIONSHIP_UPDATE" => Self::RelationshipUpdate(serde_json::from_str(json)?),
+            "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(serde_json::from_str(json)?),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 Self::UserSettingsProtoUpdate(serde_json::from_str(json)?)
             }
@@ -262,6 +271,9 @@ impl Event {
             Self::ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
             Self::UserSettingsProtoUpdate(_) => "USER_SETTINGS_PROTO_UPDATE",
             Self::GuildEmojisUpdate(_) => "GUILD_EMOJIS_UPDATE",
+            Self::RelationshipAdd(_) => "RELATIONSHIP_ADD",
+            Self::RelationshipUpdate(_) => "RELATIONSHIP_UPDATE",
+            Self::RelationshipRemove(_) => "RELATIONSHIP_REMOVE",
 
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",

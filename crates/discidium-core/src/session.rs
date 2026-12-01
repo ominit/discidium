@@ -309,6 +309,29 @@ impl Session {
         });
     }
 
+    pub fn accept_friend(&self, user: discidium_model::UserId) {
+        self.relationship_request(Endpoint::AcceptFriend { user }, "accept the friend request");
+    }
+
+    pub fn remove_relationship(&self, user: discidium_model::UserId) {
+        self.relationship_request(
+            Endpoint::RemoveRelationship { user },
+            "update the friend list",
+        );
+    }
+
+    fn relationship_request(&self, endpoint: Endpoint, action: &'static str) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            if let Err(error) = shared.request(endpoint).await {
+                shared.publish(&ClientEvent::RequestFailed {
+                    action: action.to_owned(),
+                    error: error.to_string(),
+                });
+            }
+        });
+    }
+
     pub fn toggle_reaction(
         &self,
         channel: ChannelId,

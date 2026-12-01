@@ -8,6 +8,7 @@ mod message;
 mod permissions;
 mod presence;
 mod read_state;
+mod relationship;
 mod role;
 mod settings;
 pub mod traffic;
@@ -21,6 +22,8 @@ pub use message::{Attachment, Message, MessageUpdate, Reaction, ReactionEmoji, S
 pub use permissions::{Overwrite, Permissions, Viewer};
 pub use presence::{ClientStatus, Presence, PresenceUser, Status};
 pub use read_state::{ChannelOverride, Entries, GuildSettings, MessageAck, ReadState};
+pub use relationship::{Relationship, RelationshipKind};
 pub use role::{Member, Role};
+
 pub use settings::{GuildFolder, LegacyUserSettings, UserSettings};
 pub use user::User;

@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub friends_tab: crate::snapshot::FriendsTab,
     pub completion: Option<completion::Completion>,
     completion_key: Option<(String, (usize, usize))>,
     completion_dismissed: Option<usize>,
@@ -526,6 +527,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            friends_tab: crate::snapshot::FriendsTab::default(),
+
             completion: None,
             completion_key: None,
             completion_dismissed: None,

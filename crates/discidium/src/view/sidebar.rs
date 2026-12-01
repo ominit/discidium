@@ -5,7 +5,7 @@ use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 use super::{avatar, badge};
 use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
-use crate::snapshot::{ChannelItem, ChannelLook, Platform};
+use crate::snapshot::{ChannelItem, ChannelLook, Place, Platform};
 use crate::state::{ClientScreen, State};
 
 pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
@@ -25,6 +25,34 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
                 .color(p.text)
                 .truncate(),
         );
+    let friends = (client.place == Place::Home).then(|| {
+        let selected = client.channel.is_none() && !client.settings_open;
+        row()
+            .key("friends-entry")
+            .w_full()
+            .h(42.0)
+            .px(8.0)
+            .gap(12.0)
+            .center_y()
+            .radius(4.0)
+            .fill(if selected {
+                p.selected
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(p.hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Friends")
+            .focusable(true)
+            .on_press(|s: &mut State| s.show_friends(None))
+            .child(text("👥").font(CHANNEL).color(p.muted))
+            .child(
+                text("Friends")
+                    .font(CHANNEL)
+                    .color(if selected { p.text } else { p.muted }),
+            )
+    });
     let channels = col()
         .key("channels")
         .w_full()
@@ -34,6 +62,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .padding(8.0)
         .gap(2.0)
         .scroll(ScrollSpec::default())
+        .children(friends)
         .children(
             snapshot
                 .channels
@@ -286,12 +315,9 @@ fn status_menu(s: &State, p: &Palette) -> El {
                 .wrap(),
         );
     }
-    for (status, label) in [
-        (Status::Online, "Online"),
-        (Status::Idle, "Idle"),
-        (Status::Dnd, "Do Not Disturb"),
-        (Status::Invisible, "Invisible"),
-    ] {
+    for status in [Status::Online, Status::Idle, Status::Dnd, Status::Invisible] {
+        let label = crate::format::status_label(status);
+
         menu = menu.child(
             row()
                 .key(format!("status-{label}"))

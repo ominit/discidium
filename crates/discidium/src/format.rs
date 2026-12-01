@@ -1,6 +1,16 @@
-use discidium_core::model::{ChannelId, RoleId, UserId};
+use discidium_core::model::{ChannelId, RoleId, Status, UserId};
 
 use jiff::{Timestamp, ZonedDateTime};
+
+pub const fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Online => "Online",
+        Status::Idle => "Idle",
+        Status::Dnd => "Do Not Disturb",
+        Status::Invisible => "Invisible",
+        Status::Offline | Status::Unknown => "Offline",
+    }
+}
 
 pub fn initials(name: &str) -> String {
     let mut words = name.split_whitespace();

@@ -1,4 +1,5 @@
 mod chat;
+mod friends;
 mod login;
 mod members;
 mod message;
@@ -38,7 +39,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             .child(if client.settings_open {
                 settings::view(s, p)
             } else {
-                chat::view(client, &s.images, p)
+                chat::view(client, s.platform_indicators, &s.images, p)
             })
             .children(
                 (!client.settings_open

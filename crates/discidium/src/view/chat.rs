@@ -8,14 +8,15 @@ use super::palette;
 use super::switcher::switcher_panel;
 use crate::images::Images;
 use crate::palette::{BODY, Palette, SMALL, TITLE};
-use crate::snapshot::ChannelView;
+use crate::snapshot::{ChannelView, Place};
+
 use crate::state::completion::{Completion, ItemKind};
 
 use crate::state::{ClientScreen, Draft, State};
 
 const TOP_ROW: &str = "history-top";
 
-pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
+pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) -> El {
     let mut pane = col()
         .key("chat")
         .on_drop_files(
@@ -59,6 +60,9 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         return pane.child(switcher_panel(switcher, p));
     }
     let Some(channel) = &client.snapshot.channel else {
+        if client.place == Place::Home {
+            return pane.child(super::friends::view(client, platforms, images, p));
+        }
         return pane.child(
             col().key("no-channel").w_full().grow(1.0).center().child(
                 text("Pick a channel to start chatting.")

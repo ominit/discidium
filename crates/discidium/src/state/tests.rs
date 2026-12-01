@@ -737,3 +737,21 @@ fn typing_at_suggests_people_and_sends_a_mention() {
             })
     });
 }
+
+#[test]
+fn accepting_a_friend_request_moves_it_to_friends() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.frames_until(|rt| rt.find("friend-1001").is_some());
+    assert!(h.rt.find("friend-1003").is_none());
+    h.click("friends-pending");
+    h.frames_until(|rt| rt.find("accept-1003").is_some());
+    h.click("accept-1003");
+    h.frames_until(|rt| rt.find("friend-1003").is_none());
+    h.click("friends-all");
+    h.frames_until(|rt| rt.find("message-1003").is_some());
+    h.click("friends-pending");
+    h.frames_until(|rt| rt.find("cancel-1005").is_some());
+    h.click("cancel-1005");
+    h.frames_until(|rt| rt.find("friend-1005").is_none());
+}

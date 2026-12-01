@@ -328,3 +328,34 @@ fn marks_new_messages_mentions_and_role_colors() {
         ]
     );
 }
+
+#[test]
+fn home_lists_friends_and_requests() {
+    let home = snapshot(Place::Home, None);
+    let friends: Vec<(&str, RelationshipKind, Status)> = home
+        .friends
+        .iter()
+        .map(|friend| (friend.name.as_str(), friend.kind, friend.status))
+        .collect();
+    assert_eq!(
+        friends,
+        [
+            ("Ada", RelationshipKind::Friend, Status::Online),
+            ("Alan", RelationshipKind::Outgoing, Status::Offline),
+            ("Grace", RelationshipKind::Friend, Status::Idle),
+            ("linus", RelationshipKind::Incoming, Status::Offline),
+        ]
+    );
+    let online: Vec<&str> = home
+        .friends
+        .iter()
+        .filter(|friend| friend.shown_in(FriendsTab::Online))
+        .map(|friend| friend.name.as_str())
+        .collect();
+    assert_eq!(online, ["Ada", "Grace"]);
+    assert!(
+        snapshot(Place::Guild(GuildId::new(2000)), None)
+            .friends
+            .is_empty()
+    );
+}
