@@ -7,7 +7,10 @@ use discidium_core::model::{
 use discidium_core::{Cache, GuildInfo, MessageState, RailEntry};
 use jiff::ZonedDateTime;
 
-use crate::format::{day_label, initials, parse_timestamp_ms, render_content, time_label};
+use crate::format::{
+    day_label, initials, parse_timestamp_ms, render_content, render_mentions, time_label,
+};
+
 use crate::markdown::{self, Rendered};
 
 const GROUP_GAP_MS: u64 = 7 * 60 * 1000;
@@ -141,6 +144,7 @@ pub struct ReactionItem {
     pub label: String,
     pub count: u32,
     pub me: bool,
+    pub image: Option<String>,
     pub emoji: discidium_core::model::ReactionEmoji,
 }
 
@@ -476,11 +480,12 @@ fn channel_view(
                 let formatted = crate::markdown::Rendered {
                     styles: vec![(0, line.len(), crate::markdown::Style::Italic)],
                     text: line.clone(),
+                    emojis: Vec::new(),
                 };
                 (line, formatted)
             }
             None => {
-                let mut content = render_content(&message.content, user_name, channel_name);
+                let mut content = render_mentions(&message.content, user_name, channel_name);
                 for sticker in &message.sticker_items {
                     if !content.is_empty() {
                         content.push('\n');
@@ -503,6 +508,11 @@ fn channel_view(
                 },
                 count: reaction.count,
                 me: reaction.me,
+                image: reaction
+                    .emoji
+                    .id
+                    .map(|id| markdown::Emoji::url_for(id.get())),
+
                 emoji: reaction.emoji.clone(),
             })
             .collect();

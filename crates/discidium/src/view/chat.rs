@@ -166,6 +166,19 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                                     .and_then(|preview| s.images.get(&preview.url))
                             })
                             .collect(),
+                        emojis: message
+                            .formatted
+                            .emojis
+                            .iter()
+                            .map(|(_, _, emoji)| s.images.get(&emoji.url()))
+                            .collect(),
+                        reactions: message
+                            .reactions
+                            .iter()
+                            .map(|reaction| {
+                                reaction.image.as_deref().and_then(|url| s.images.get(url))
+                            })
+                            .collect(),
                     };
                     memo(
                         message.key.as_str(),
@@ -177,6 +190,11 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             view.image.is_some(),
                             view.revealed,
                             view.previews.iter().filter(|image| image.is_some()).count(),
+                            view.emojis.iter().filter(|image| image.is_some()).count(),
+                            view.reactions
+                                .iter()
+                                .filter(|image| image.is_some())
+                                .count(),
                         ),
                         || message_row(message, &view, palette()),
                     )

@@ -1,5 +1,7 @@
 use rune::tok::TextStyle;
-use rune::{Color, Cursor, El, Link, PointerPress, Span, Tx, col, el, rich, row, text};
+use rune::{
+    Color, Cursor, El, InlineImage, Link, PointerPress, Span, Tx, col, el, rich, row, text,
+};
 
 use discidium_core::model::MessageId;
 
@@ -15,7 +17,15 @@ pub(super) struct RowView<'a> {
     pub(super) confirming: bool,
     pub(super) image: Option<&'a rune::image::Image>,
     pub(super) previews: Vec<Option<&'a rune::image::Image>>,
+    pub(super) emojis: Vec<Option<&'a rune::image::Image>>,
+    pub(super) reactions: Vec<Option<&'a rune::image::Image>>,
     pub(super) revealed: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Emojis<'a> {
+    images: &'a [Option<&'a rune::image::Image>],
+    jumbo: bool,
 }
 
 fn preview_size(points: u32) -> f32 {
@@ -49,6 +59,10 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         );
     }
     if !message.content.is_empty() {
+        let emojis = Emojis {
+            images: &view.emojis,
+            jumbo: message.formatted.only_emoji(),
+        };
         let mut formatted = message.formatted.clone();
         if message.edited {
             let start = formatted.text.len();
@@ -58,7 +72,8 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
                 .push((start, formatted.text.len(), Style::Strike));
         }
         let hide = (!view.revealed).then_some(message.id);
-        body = body.child(styled(&formatted, BODY, content_color, hide, p).selectable(true));
+        body =
+            body.child(styled(&formatted, BODY, content_color, hide, emojis, p).selectable(true));
     }
     for embed in &message.embeds {
         body = body.child(embed_card(embed, p));
@@ -81,44 +96,48 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     }
     if !message.reactions.is_empty() {
         let id = message.id;
-        body =
-            body.child(
-                row().pt(4.0).gap(4.0).flex_wrap().children(
-                    message
-                        .reactions
-                        .iter()
-                        .enumerate()
-                        .map(|(index, reaction)| {
-                            row()
-                                .key(format!("reaction-{id}-{index}"))
-                                .h(24.0)
-                                .px(8.0)
-                                .gap(6.0)
-                                .center_y()
-                                .radius(8.0)
-                                .fill(if reaction.me {
-                                    p.accent.alpha(0.25)
+        body = body.child(
+            row().pt(4.0).gap(4.0).flex_wrap().children(
+                message
+                    .reactions
+                    .iter()
+                    .zip(&view.reactions)
+                    .enumerate()
+                    .map(|(index, (reaction, image))| {
+                        let face = image.map_or_else(
+                            || text(reaction.label.as_str()).font(SMALL).color(p.text),
+                            |image| el().size(18.0, 18.0).pixels(image.pixels()),
+                        );
+                        row()
+                            .key(format!("reaction-{id}-{index}"))
+                            .h(24.0)
+                            .px(8.0)
+                            .gap(6.0)
+                            .center_y()
+                            .radius(8.0)
+                            .fill(if reaction.me {
+                                p.accent.alpha(0.25)
+                            } else {
+                                p.sidebar
+                            })
+                            .border(
+                                1.0,
+                                if reaction.me {
+                                    p.accent
                                 } else {
-                                    p.sidebar
-                                })
-                                .border(
-                                    1.0,
-                                    if reaction.me {
-                                        p.accent
-                                    } else {
-                                        Color::TRANSPARENT
-                                    },
-                                )
-                                .hover(p.hover)
-                                .cursor(Cursor::Pointer)
-                                .role("button")
-                                .label(format!("{} {}", reaction.label, reaction.count))
-                                .on_press(move |s: &mut State| s.toggle_reaction(id, index))
-                                .child(text(reaction.label.as_str()).font(SMALL).color(p.text))
-                                .child(text(reaction.count.to_string()).font(SMALL).color(p.text))
-                        }),
-                ),
-            );
+                                    Color::TRANSPARENT
+                                },
+                            )
+                            .hover(p.hover)
+                            .cursor(Cursor::Pointer)
+                            .role("button")
+                            .label(format!("{} {}", reaction.label, reaction.count))
+                            .on_press(move |s: &mut State| s.toggle_reaction(id, index))
+                            .child(face)
+                            .child(text(reaction.count.to_string()).font(SMALL).color(p.text))
+                    }),
+            ),
+        );
     }
     if let Delivery::Failed(error) = &message.delivery {
         body = body.child(
@@ -258,6 +277,7 @@ fn styled(
     font: TextStyle,
     color: Color,
     hide_spoilers: Option<MessageId>,
+    emojis: Emojis<'_>,
     p: &Palette,
 ) -> El {
     let spans = rendered
@@ -303,6 +323,15 @@ fn styled(
         .font(font)
         .color(color)
         .wrap();
+    let size = if emojis.jumbo { 48.0 } else { 22.0 };
+    for (&(start, end, _), image) in rendered.emojis.iter().zip(emojis.images) {
+        if let Some(image) = image {
+            element = element.inline_image(
+                start..end,
+                InlineImage::new(image.pixels().clone(), size, size * 0.8, size * 0.2),
+            );
+        }
+    }
     let mut linked = false;
     for &(start, end, style) in &rendered.styles {
         if style == Style::Link
@@ -352,7 +381,14 @@ fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
         }
     }
     if let Some(description) = &embed.description {
-        card = card.child(styled(description, SMALL, p.text, None, p));
+        card = card.child(styled(
+            description,
+            SMALL,
+            p.text,
+            None,
+            Emojis::default(),
+            p,
+        ));
     }
     for (name, value) in &embed.fields {
         card = card.child(
@@ -360,7 +396,7 @@ fn embed_card(embed: &EmbedItem, p: &Palette) -> El {
                 .pt(4.0)
                 .gap(2.0)
                 .child(text(name.as_str()).font(LABEL).color(p.text).wrap())
-                .child(styled(value, SMALL, p.text, None, p)),
+                .child(styled(value, SMALL, p.text, None, Emojis::default(), p)),
         );
     }
     if let Some(footer) = &embed.footer {

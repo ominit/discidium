@@ -56,6 +56,23 @@ pub fn render_content(
     user: impl Fn(UserId) -> Option<String>,
     channel: impl Fn(ChannelId) -> Option<String>,
 ) -> String {
+    render(content, &user, &channel, false)
+}
+
+pub fn render_mentions(
+    content: &str,
+    user: impl Fn(UserId) -> Option<String>,
+    channel: impl Fn(ChannelId) -> Option<String>,
+) -> String {
+    render(content, &user, &channel, true)
+}
+
+fn render(
+    content: &str,
+    user: &impl Fn(UserId) -> Option<String>,
+    channel: &impl Fn(ChannelId) -> Option<String>,
+    keep_emoji: bool,
+) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;
     while let Some(start) = rest.find('<') {
@@ -67,7 +84,7 @@ pub fn render_content(
         };
         let (inner, after) = tag.split_at(end);
         let inner = inner.get(1..).unwrap_or_default();
-        match render_tag(inner, &user, &channel) {
+        match render_tag(inner, user, channel, keep_emoji) {
             Some(rendered) => {
                 out.push_str(&rendered);
                 rest = after.get(1..).unwrap_or_default();
@@ -86,6 +103,7 @@ fn render_tag(
     inner: &str,
     user: &impl Fn(UserId) -> Option<String>,
     channel: &impl Fn(ChannelId) -> Option<String>,
+    keep_emoji: bool,
 ) -> Option<String> {
     if let Some(id) = inner.strip_prefix("@&") {
         id.parse::<u64>().ok()?;
@@ -105,12 +123,12 @@ fn render_tag(
             channel(id).unwrap_or_else(|| "unknown-channel".to_owned())
         ));
     }
-    let emoji = inner
-        .strip_prefix("a:")
-        .or_else(|| inner.strip_prefix(':'))?;
-    let (name, id) = emoji.split_once(':')?;
-    id.parse::<u64>().ok()?;
-    Some(format!(":{name}:"))
+    let emoji = crate::markdown::Emoji::parse(inner)?;
+    Some(if keep_emoji {
+        format!("<{inner}>")
+    } else {
+        format!(":{}:", emoji.name)
+    })
 }
 
 #[cfg(test)]

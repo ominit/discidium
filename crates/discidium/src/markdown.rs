@@ -13,6 +13,55 @@ pub enum Style {
 pub struct Rendered {
     pub text: String,
     pub styles: Vec<(usize, usize, Style)>,
+    pub emojis: Vec<(usize, usize, Emoji)>,
+}
+
+impl Rendered {
+    pub fn only_emoji(&self) -> bool {
+        if self.emojis.is_empty() || self.emojis.len() > JUMBO_LIMIT {
+            return false;
+        }
+        let mut rest = self.text.clone();
+        for &(start, end, _) in self.emojis.iter().rev() {
+            rest.replace_range(start..end, "");
+        }
+        rest.trim().is_empty()
+    }
+}
+
+const JUMBO_LIMIT: usize = 30;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Emoji {
+    pub id: u64,
+    pub name: String,
+    pub animated: bool,
+}
+
+impl Emoji {
+    pub fn parse(inner: &str) -> Option<Self> {
+        let (animated, emoji) = match inner.strip_prefix("a:") {
+            Some(emoji) => (true, emoji),
+            None => (false, inner.strip_prefix(':')?),
+        };
+        let (name, id) = emoji.split_once(':')?;
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        Some(Self {
+            id: id.parse().ok()?,
+            name: name.to_owned(),
+            animated,
+        })
+    }
+
+    pub fn url(&self) -> String {
+        Self::url_for(self.id)
+    }
+
+    pub fn url_for(id: u64) -> String {
+        format!("https://cdn.discordapp.com/emojis/{id}.png?size=48")
+    }
 }
 
 const WRAPPERS: [(&str, Style); 6] = [
@@ -44,6 +93,20 @@ fn parse(input: &str, out: &mut Rendered) {
         {
             push_styled(out, after.get(..end).unwrap_or_default(), Style::Code);
             rest = after.get(end + 1..).unwrap_or_default();
+            continue;
+        }
+        if let Some(inner) = rest
+            .strip_prefix('<')
+            .and_then(|after| after.split_once('>'))
+            .map(|(inner, _)| inner)
+            && let Some(emoji) = Emoji::parse(inner)
+        {
+            let start = out.text.len();
+            out.text.push(':');
+            out.text.push_str(&emoji.name);
+            out.text.push(':');
+            out.emojis.push((start, out.text.len(), emoji));
+            rest = rest.get(inner.len() + 2..).unwrap_or_default();
             continue;
         }
         if rest.starts_with("https://") || rest.starts_with("http://") {

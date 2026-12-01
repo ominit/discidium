@@ -339,6 +339,19 @@ impl State {
             .map(|url| (url, AVATAR_PT))
             .chain(
                 messages
+                    .clone()
+                    .flat_map(|message| &message.formatted.emojis)
+                    .map(|(_, _, emoji)| (emoji.url(), 48.0)),
+            )
+            .chain(
+                messages
+                    .clone()
+                    .flat_map(|message| &message.reactions)
+                    .filter_map(|reaction| reaction.image.clone())
+                    .map(|url| (url, 48.0)),
+            )
+            .chain(
+                messages
                     .flat_map(|message| &message.attachments)
                     .filter_map(|attachment| attachment.preview.as_ref())
                     .map(|preview| {

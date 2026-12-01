@@ -44,3 +44,9 @@ fn parses_discord_timestamps() {
     );
     assert_eq!(parse_timestamp_ms(""), None);
 }
+
+#[test]
+fn message_bodies_keep_custom_emoji_for_the_renderer() {
+    let rendered = render_mentions("<@1> <:wave:4>", |_| Some("ada".to_owned()), |_| None);
+    assert_eq!(rendered, "@ada <:wave:4>");
+}

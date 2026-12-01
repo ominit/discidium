@@ -66,3 +66,24 @@ fn handles_unicode() {
     assert_eq!(rendered.text, "héllo wörld 👋");
     assert_eq!(styled(&rendered), [("wörld", Style::Bold)]);
 }
+
+#[test]
+fn custom_emoji_keep_their_name_and_remember_where_they_are() {
+    let rendered = render("nice <:party:42> **<a:dance:7>** <:bad name:1> `<:raw:3>`");
+    assert_eq!(rendered.text, "nice :party: :dance: <:bad name:1> <:raw:3>");
+    let emojis: Vec<(&str, u64, bool)> = rendered
+        .emojis
+        .iter()
+        .map(|(start, end, emoji)| {
+            (
+                rendered.text.get(*start..*end).unwrap(),
+                emoji.id,
+                emoji.animated,
+            )
+        })
+        .collect();
+    assert_eq!(emojis, [(":party:", 42, false), (":dance:", 7, true)]);
+    assert!(!rendered.only_emoji());
+    assert!(render(" <:a:1> <:b:2> ").only_emoji());
+    assert!(!render("hello").only_emoji());
+}
