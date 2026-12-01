@@ -83,6 +83,8 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub highlight: Option<MessageId>,
+    jump: Option<Jump>,
     pub context: Option<ContextTarget>,
     pub profile: Option<discidium_core::model::UserId>,
     pub react_picker: Option<MessageId>,
@@ -105,6 +107,19 @@ pub struct ClientScreen {
 pub enum ContextTarget {
     Guild(GuildId),
     Channel(ChannelId),
+}
+
+const JUMP_PAGES: u8 = 20;
+const UNREAD_JUMP_AFTER: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Jump {
+    Message {
+        id: MessageId,
+        pages: u8,
+        oldest: Option<MessageId>,
+    },
+    Unread,
 }
 
 pub enum Screen {
@@ -294,6 +309,7 @@ impl State {
         {
             tx.wake_after(Duration::from_secs(1));
         }
+        changed |= client.follow_jump(tx);
         if changed {
             self.request_images();
             self.update_title(tx);
@@ -551,6 +567,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            highlight: None,
+            jump: None,
             context: None,
             profile: None,
 
@@ -634,6 +652,9 @@ impl ClientScreen {
         self.confirm_delete = None;
         self.channel = Some(channel);
         self.unread_from = self.session.cache().unread_since(channel);
+        self.highlight = None;
+        self.jump = self.unread_from.map(|_| Jump::Unread);
+
         self.composer = TextEdit::new("");
         self.composer.focused = true;
         self.last_draft.clear();
@@ -650,6 +671,67 @@ impl ClientScreen {
             .is_some_and(|view| !view.history_loaded);
         if needs_history {
             self.session.load_history(channel);
+        }
+    }
+
+    pub fn jump_to(&mut self, message: MessageId) {
+        self.jump = Some(Jump::Message {
+            id: message,
+            pages: 0,
+            oldest: None,
+        });
+    }
+
+    fn follow_jump(&mut self, tx: &mut Tx) -> bool {
+        let Some(jump) = self.jump else {
+            return false;
+        };
+        let Some(view) = self.snapshot.channel.as_ref() else {
+            self.jump = None;
+            return false;
+        };
+        if !view.history_loaded {
+            return false;
+        }
+        match jump {
+            Jump::Unread => {
+                self.jump = None;
+                let Some(index) = view.messages.iter().position(|message| message.new_divider)
+                else {
+                    return false;
+                };
+                if view.messages.len() - index > UNREAD_JUMP_AFTER
+                    && let Some(message) = view.messages.get(index)
+                {
+                    tx.scroll_center(message.key.clone());
+                }
+                false
+            }
+            Jump::Message { id, pages, oldest } => {
+                if let Some(message) = view.messages.iter().find(|message| message.id == id) {
+                    tx.scroll_center(message.key.clone());
+                    self.highlight = Some(id);
+                    self.jump = None;
+                    return true;
+                }
+                if view.reached_start || pages >= JUMP_PAGES {
+                    self.jump = None;
+                    self.notice = Some("That message is too far back to jump to.".to_owned());
+                    return true;
+                }
+                let first = view.messages.first().map(|message| message.id);
+                if first != oldest {
+                    if let Some(channel) = self.channel {
+                        self.session.load_history(channel);
+                    }
+                    self.jump = Some(Jump::Message {
+                        id,
+                        pages: pages.saturating_add(1),
+                        oldest: first,
+                    });
+                }
+                false
+            }
         }
     }
 

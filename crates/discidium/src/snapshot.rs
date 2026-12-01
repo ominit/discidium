@@ -287,6 +287,7 @@ pub struct MessageItem {
     pub delivery: Delivery,
     pub attachments: Vec<AttachmentItem>,
     pub reply: Option<String>,
+    pub reply_to: Option<MessageId>,
     pub platforms: Vec<Platform>,
     pub version: u64,
 }
@@ -855,8 +856,13 @@ fn channel_view(
             edited,
             delivery,
             attachments,
+            reply_to: message
+                .referenced_message
+                .as_ref()
+                .map(|replied| replied.id),
             reply,
             platforms: author_platforms,
+
             version: hasher.finish(),
         });
     }

@@ -24,6 +24,8 @@ pub(super) struct RowView<'a> {
     pub(super) reactions: Vec<Option<&'a rune::image::Image>>,
     pub(super) picker: Option<Picker<'a>>,
     pub(super) images: &'a Images,
+    pub(super) highlighted: bool,
+
     pub(super) revealed: bool,
 }
 
@@ -104,12 +106,20 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         body = body.child(heading.child(text(message.time.as_str()).font(SMALL).color(p.faint)));
     }
     if let Some(reply) = &message.reply {
-        body = body.child(
+        let mut line = row().key(format!("reply-to-{}", message.id)).child(
             text(format!("↪ {reply}"))
                 .font(SMALL)
                 .color(p.muted)
                 .truncate(),
         );
+        if let Some(target) = message.reply_to {
+            line = line
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label(format!("Jump to {reply}"))
+                .on_press(move |s: &mut State| s.jump_to(target));
+        }
+        body = body.child(line);
     }
     if !message.content.is_empty() {
         let emojis = Emojis {
@@ -241,7 +251,7 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         .pt(if message.header { 16.0 } else { 2.0 })
         .pb(2.0)
         .gap(16.0)
-        .fill(if view.menu_open {
+        .fill(if view.menu_open || view.highlighted {
             p.hover
         } else if message.mentioned {
             p.idle.alpha(0.1)

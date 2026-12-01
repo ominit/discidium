@@ -899,3 +899,56 @@ fn clicking_elsewhere_closes_the_context_menu() {
     h.rt.frame(0.0);
     assert!(h.rt.find("context-menu").is_none());
 }
+
+#[test]
+fn clicking_a_reply_jumps_to_the_original() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "3100", "channel_id": "2101", "content": "agreed", "timestamp": "",
+            "type": 19,
+            "author": {"id": "1001", "username": "ada"},
+            "referenced_message": {
+                "id": "3001", "channel_id": "2101", "content": "Welcome", "timestamp": "",
+                "author": {"id": "1004", "username": "helperbot"},
+            },
+        }),
+    );
+    h.frames_until(|rt| rt.find("reply-to-3100").is_some());
+    h.click("reply-to-3100");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.highlight == Some(MessageId::new(3001)))
+    });
+
+    fake_reply_to_missing(&mut h);
+}
+
+fn fake_reply_to_missing(h: &mut Harness) {
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "3101", "channel_id": "2101", "content": "old news", "timestamp": "",
+            "type": 19,
+            "author": {"id": "1001", "username": "ada"},
+            "referenced_message": {
+                "id": "2999", "channel_id": "2101", "content": "ancient", "timestamp": "",
+                "author": {"id": "1004", "username": "helperbot"},
+            },
+        }),
+    );
+    h.frames_until(|rt| rt.find("reply-to-3101").is_some());
+    h.click("reply-to-3101");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.notice.is_some())
+    });
+}

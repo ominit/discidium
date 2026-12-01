@@ -287,6 +287,12 @@ impl State {
         }
     }
 
+    pub fn jump_to(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.jump_to(message);
+        }
+    }
+
     pub fn load_older(&mut self) {
         if let Some(client) = self.client()
             && let Some(channel) = client.channel
