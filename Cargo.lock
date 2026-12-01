@@ -304,6 +304,21 @@ name = "discidium"
 version = "0.1.0"
 
 [[package]]
+name = "discidium-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "discidium-gateway",
+ "discidium-http",
+ "discidium-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "discidium-gateway"
 version = "0.1.0"
 dependencies = [

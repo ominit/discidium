@@ -1,0 +1,379 @@
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use discidium_gateway::{Config as GatewayConfig, Gateway, GatewayEvent};
+use discidium_http::{Auth, Client, Config as HttpConfig, CreateMessage, Endpoint, Response};
+use discidium_model::gateway::{Command, Event, PresenceUpdate};
+use discidium_model::traffic::Tap;
+use discidium_model::{ChannelId, Message, MessageId};
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tracing::debug;
+
+use crate::middleware::{self, Middleware, Outbound};
+use crate::{Account, AccountKind, Cache, Capabilities, ClientEvent, ClientProperties, ConnectionState};
+
+const HISTORY_PAGE: u8 = 50;
+
+pub type SessionId = u64;
+
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoints {
+    pub api: String,
+    pub gateway: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            api: "https://discord.com/api".to_owned(),
+            gateway: "wss://gateway.discord.gg".to_owned(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct SessionConfig {
+    pub account: Account,
+    pub endpoints: Endpoints,
+    pub properties: ClientProperties,
+    pub middleware: Vec<Arc<dyn Middleware>>,
+    pub tap: Option<Arc<dyn Tap>>,
+    pub presence: Option<PresenceUpdate>,
+    pub compress: bool,
+}
+
+impl SessionConfig {
+    pub fn new(account: Account) -> Self {
+        Self {
+            account,
+            endpoints: Endpoints::default(),
+            properties: ClientProperties::default(),
+            middleware: Vec::new(),
+            tap: None,
+            presence: None,
+            compress: true,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("blocked by the {by} plugin")]
+    Blocked { by: String },
+    #[error(transparent)]
+    Http(#[from] discidium_http::Error),
+    #[error(transparent)]
+    Gateway(#[from] discidium_gateway::Closed),
+    #[error("start a session from inside a tokio runtime")]
+    NoRuntime,
+}
+
+struct Shared {
+    kind: AccountKind,
+    http: Client,
+    middleware: Vec<Arc<dyn Middleware>>,
+    cache: RwLock<Cache>,
+    subscribers: Mutex<Vec<UnboundedSender<ClientEvent>>>,
+    loading_history: Mutex<BTreeSet<ChannelId>>,
+}
+
+impl Shared {
+    fn publish(&self, event: &ClientEvent) {
+        let mut subscribers = self
+            .subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        subscribers.retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+
+    fn cache_mut(&self) -> RwLockWriteGuard<'_, Cache> {
+        self.cache.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn request(&self, endpoint: Endpoint) -> Result<Response, Error> {
+        let mut outbound = Outbound::Rest(endpoint);
+        middleware::run(&self.middleware, &mut outbound).map_err(|by| Error::Blocked { by })?;
+        let Outbound::Rest(endpoint) = outbound else {
+            return Err(Error::Blocked {
+                by: "a plugin that turned a request into a gateway command".to_owned(),
+            });
+        };
+        Ok(self.http.execute(&endpoint).await?)
+    }
+}
+
+#[derive(Clone)]
+pub struct Session {
+    id: SessionId,
+    gateway: Gateway,
+    shared: Arc<Shared>,
+    runtime: Handle,
+}
+
+impl Session {
+    pub fn start(config: SessionConfig) -> Result<Self, Error> {
+        let runtime = Handle::try_current().map_err(|_outside| Error::NoRuntime)?;
+        let kind = config.account.kind;
+        let version = kind.api_version();
+        let mut identify = Outbound::Gateway(Command::Identify(Box::new(
+            config
+                .properties
+                .identify(&config.account, config.presence.clone()),
+        )));
+        middleware::run(&config.middleware, &mut identify).map_err(|by| Error::Blocked { by })?;
+        let Outbound::Gateway(Command::Identify(identify)) = identify else {
+            return Err(Error::Blocked {
+                by: "a plugin that replaced the identify payload".to_owned(),
+            });
+        };
+
+        let auth = match kind {
+            AccountKind::User => Auth::User(config.account.token.clone()),
+            AccountKind::Bot => Auth::Bot(config.account.token.clone()),
+        };
+        let http = Client::new(HttpConfig {
+            base_url: format!("{}/v{version}", config.endpoints.api.trim_end_matches('/')),
+            auth,
+            user_agent: match kind {
+                AccountKind::User => config.properties.user_agent.clone(),
+                AccountKind::Bot => {
+                    "DiscordBot (https://github.com/ominit/discidium, 0.1.0)".to_owned()
+                }
+            },
+            super_properties: Some(config.properties.super_properties()),
+            tap: config.tap.clone(),
+            max_retries: 3,
+        })?;
+
+        let mut gateway_config = GatewayConfig::new(config.endpoints.gateway, version, *identify);
+        gateway_config.compress = config.compress;
+        gateway_config.tap = config.tap;
+        let (gateway, events) = {
+            let _entered = runtime.enter();
+            Gateway::spawn(gateway_config)
+        };
+
+        let shared = Arc::new(Shared {
+            kind,
+            http,
+            middleware: config.middleware,
+            cache: RwLock::new(Cache::default()),
+            subscribers: Mutex::new(Vec::new()),
+            loading_history: Mutex::new(BTreeSet::new()),
+        });
+        runtime.spawn(pump(events, Arc::clone(&shared)));
+        Ok(Self {
+            id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+            gateway,
+            shared,
+            runtime,
+        })
+    }
+
+    pub const fn id(&self) -> SessionId {
+        self.id
+    }
+
+    pub fn kind(&self) -> AccountKind {
+        self.shared.kind
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        self.shared.kind.capabilities()
+    }
+
+    pub fn subscribe(&self) -> UnboundedReceiver<ClientEvent> {
+        let (sender, receiver) = unbounded_channel();
+        let _ = sender.send(ClientEvent::Connection(ConnectionState::Connecting));
+        self.shared
+            .subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sender);
+        receiver
+    }
+
+    pub fn cache(&self) -> RwLockReadGuard<'_, Cache> {
+        self.shared
+            .cache
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn send_message(&self, channel: ChannelId, content: String) -> Option<MessageId> {
+        let nonce = MessageId::from_timestamp_ms(now_ms());
+        if !self
+            .shared
+            .cache_mut()
+            .add_pending(channel, nonce, content.clone())
+        {
+            return None;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let endpoint = Endpoint::CreateMessage {
+                channel,
+                message: CreateMessage {
+                    content,
+                    nonce: Some(nonce.to_string()),
+                    tts: false,
+                    flags: 0,
+                },
+            };
+            let sent = match shared.request(endpoint).await {
+                Ok(response) => response.json::<Message>().map_err(Error::from),
+                Err(error) => Err(error),
+            };
+            match sent {
+                Ok(message) => {
+                    let id = message.id;
+                    shared.cache_mut().confirm_sent(message);
+                    shared.publish(&ClientEvent::MessageSent { channel, nonce, id });
+                }
+                Err(error) => {
+                    let error = error.to_string();
+                    shared.cache_mut().fail_pending(channel, nonce, error.clone());
+                    shared.publish(&ClientEvent::SendFailed {
+                        channel,
+                        nonce,
+                        error,
+                    });
+                }
+            }
+        });
+        Some(nonce)
+    }
+
+    pub fn start_typing(&self, channel: ChannelId) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            if let Err(error) = shared.request(Endpoint::TriggerTyping { channel }).await {
+                debug!(%error, "typing indicator not sent");
+            }
+        });
+    }
+
+    pub fn load_history(&self, channel: ChannelId) {
+        let (before, reached_start) = self.cache().messages(channel).map_or(
+            (None, false),
+            |messages| {
+                let before = messages
+                    .history_loaded
+                    .then(|| messages.oldest_sent())
+                    .flatten();
+                (before, messages.reached_start)
+            },
+        );
+        if reached_start {
+            return;
+        }
+        let first_load = self
+            .shared
+            .loading_history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(channel);
+        if !first_load {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let endpoint = Endpoint::GetMessages {
+                channel,
+                before,
+                limit: HISTORY_PAGE,
+            };
+            let loaded = match shared.request(endpoint).await {
+                Ok(response) => response.json::<Vec<Message>>().map_err(Error::from),
+                Err(error) => Err(error),
+            };
+            shared
+                .loading_history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&channel);
+            match loaded {
+                Ok(messages) => {
+                    let reached_start = messages.len() < usize::from(HISTORY_PAGE);
+                    shared
+                        .cache_mut()
+                        .merge_history(channel, messages, reached_start);
+                    shared.publish(&ClientEvent::HistoryLoaded { channel });
+                }
+                Err(error) => shared.publish(&ClientEvent::HistoryFailed {
+                    channel,
+                    error: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    pub fn set_presence(&self, presence: PresenceUpdate) -> Result<(), Error> {
+        self.send_command(Command::PresenceUpdate(presence))
+    }
+
+    pub fn send_command(&self, command: Command) -> Result<(), Error> {
+        let mut outbound = Outbound::Gateway(command);
+        middleware::run(&self.shared.middleware, &mut outbound)
+            .map_err(|by| Error::Blocked { by })?;
+        match outbound {
+            Outbound::Gateway(command) => Ok(self.gateway.send(command)?),
+            Outbound::Rest(endpoint) => {
+                let shared = Arc::clone(&self.shared);
+                self.runtime.spawn(async move {
+                    if let Err(error) = shared.http.execute(&endpoint).await {
+                        debug!(%error, "rewritten request failed");
+                    }
+                });
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn request(&self, endpoint: Endpoint) -> Result<Response, Error> {
+        self.shared.request(endpoint).await
+    }
+}
+
+async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) {
+    while let Some(event) = events.recv().await {
+        match event {
+            GatewayEvent::Dispatch { event, .. } => {
+                let ready = matches!(event, Event::Ready(_) | Event::Resumed);
+                shared.cache_mut().apply(&event);
+                shared.publish(&ClientEvent::Gateway(Arc::new(event)));
+                if ready {
+                    shared.publish(&ClientEvent::Connection(ConnectionState::Connected));
+                }
+            }
+            GatewayEvent::Disconnected { reason, .. } => {
+                shared.publish(&ClientEvent::Connection(ConnectionState::Reconnecting {
+                    reason,
+                }));
+            }
+            GatewayEvent::Fatal { code, reason } => {
+                let reason = match code {
+                    4004 => "Discord rejected the token".to_owned(),
+                    4013 | 4014 => format!(
+                        "Discord rejected the bot's intents ({reason}). Enable the message content intent in the developer portal."
+                    ),
+                    _ => reason,
+                };
+                shared.publish(&ClientEvent::Connection(ConnectionState::Failed { reason }));
+            }
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}

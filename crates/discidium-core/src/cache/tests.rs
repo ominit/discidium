@@ -1,0 +1,244 @@
+use serde_json::{Value, json};
+
+use super::*;
+
+fn event(name: &str, data: &Value) -> Event {
+    let raw = RawValue::from_string(data.to_string()).unwrap();
+    Event::parse(name, &raw).unwrap()
+}
+
+fn user(id: &str, name: &str) -> Value {
+    json!({"id": id, "username": name})
+}
+
+fn message(id: &str, channel: &str, author: &Value, content: &str) -> Value {
+    json!({
+        "id": id,
+        "channel_id": channel,
+        "author": author,
+        "content": content,
+        "timestamp": "2026-11-30T12:00:00+00:00",
+    })
+}
+
+fn ready_cache() -> Cache {
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({
+            "user": user("1", "me"),
+            "session_id": "s",
+            "users": [user("2", "friend"), user("3", "other")],
+            "guilds": [{
+                "id": "100",
+                "properties": {"name": "Guild"},
+                "channels": [
+                    {"id": "110", "type": 4, "name": "Text Channels", "position": 1},
+                    {"id": "111", "type": 0, "name": "general", "position": 0, "parent_id": "110"},
+                    {"id": "112", "type": 2, "name": "voice", "position": 0, "parent_id": "110"},
+                    {"id": "113", "type": 0, "name": "rules", "position": 5},
+                    {"id": "114", "type": 0, "name": "memes", "position": 1, "parent_id": "110"},
+                    {"id": "115", "type": 4, "name": "Archive", "position": 0},
+                ],
+            }],
+            "private_channels": [
+                {"id": "200", "type": 1, "recipient_ids": ["2"], "last_message_id": "5"},
+                {"id": "201", "type": 3, "recipient_ids": ["2", "3"], "last_message_id": "9"},
+            ],
+        }),
+    ));
+    cache
+}
+
+#[test]
+fn orders_channels_like_the_official_client() {
+    let cache = ready_cache();
+    let names: Vec<(String, u8)> = cache
+        .channel_entries(GuildId::new(100))
+        .into_iter()
+        .map(|entry| (entry.channel.name.clone().unwrap(), entry.depth))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("rules".to_owned(), 0),
+            ("Archive".to_owned(), 0),
+            ("Text Channels".to_owned(), 0),
+            ("general".to_owned(), 1),
+            ("memes".to_owned(), 1),
+            ("voice".to_owned(), 1),
+        ]
+    );
+}
+
+#[test]
+fn labels_private_channels_by_recipient() {
+    let cache = ready_cache();
+    let labels: Vec<String> = cache
+        .private_channels()
+        .into_iter()
+        .map(|channel| cache.channel_label(channel))
+        .collect();
+    assert_eq!(labels, ["friend, other", "friend"]);
+}
+
+#[test]
+fn moves_a_dm_up_when_a_message_arrives() {
+    let mut cache = ready_cache();
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("50", "200", &user("2", "friend"), "hey"),
+    ));
+    let first = cache.private_channels().first().map(|channel| channel.id);
+    assert_eq!(first, Some(ChannelId::new(200)));
+}
+
+#[test]
+fn keeps_messages_sorted_and_deduplicated() {
+    let mut cache = ready_cache();
+    let author = user("2", "friend");
+    cache.apply(&event("MESSAGE_CREATE", &message("30", "111", &author, "c")));
+    cache.merge_history(
+        ChannelId::new(111),
+        vec![
+            serde_json::from_value(message("30", "111", &author, "c")).unwrap(),
+            serde_json::from_value(message("20", "111", &author, "b")).unwrap(),
+            serde_json::from_value(message("10", "111", &author, "a")).unwrap(),
+        ],
+        true,
+    );
+    let messages = cache.messages(ChannelId::new(111)).unwrap();
+    let contents: Vec<&str> = messages
+        .entries()
+        .iter()
+        .map(|entry| entry.message.content.as_str())
+        .collect();
+    assert_eq!(contents, ["a", "b", "c"]);
+    assert!(messages.history_loaded && messages.reached_start);
+    assert_eq!(messages.oldest_sent(), Some(MessageId::new(10)));
+}
+
+#[test]
+fn replaces_a_pending_message_by_nonce() {
+    let mut cache = ready_cache();
+    let channel = ChannelId::new(111);
+    let nonce = MessageId::new(77);
+    assert!(cache.add_pending(channel, nonce, "hello".to_owned()));
+    assert_eq!(
+        cache.messages(channel).unwrap().entries().first().unwrap().state,
+        MessageState::Pending
+    );
+    let mut sent = message("90", "111", &user("1", "me"), "hello");
+    sent["nonce"] = json!("77");
+    cache.apply(&event("MESSAGE_CREATE", &sent));
+    let entries = cache.messages(channel).unwrap().entries();
+    assert_eq!(entries.len(), 1);
+    let entry = entries.first().unwrap();
+    assert_eq!(
+        (entry.message.id, &entry.state),
+        (MessageId::new(90), &MessageState::Sent)
+    );
+}
+
+#[test]
+fn marks_failed_sends() {
+    let mut cache = ready_cache();
+    let channel = ChannelId::new(111);
+    let nonce = MessageId::new(77);
+    cache.add_pending(channel, nonce, "hello".to_owned());
+    cache.fail_pending(channel, nonce, "blocked".to_owned());
+    assert_eq!(
+        cache.messages(channel).unwrap().entries().first().unwrap().state,
+        MessageState::Failed("blocked".to_owned())
+    );
+}
+
+#[test]
+fn applies_edits_and_deletes() {
+    let mut cache = ready_cache();
+    let author = user("2", "friend");
+    cache.apply(&event("MESSAGE_CREATE", &message("30", "111", &author, "old")));
+    cache.apply(&event(
+        "MESSAGE_UPDATE",
+        &json!({"id": "30", "channel_id": "111", "content": "new", "edited_timestamp": "t"}),
+    ));
+    let entry = cache
+        .messages(ChannelId::new(111))
+        .unwrap()
+        .entries()
+        .first()
+        .unwrap();
+    assert_eq!(entry.message.content, "new");
+    cache.apply(&event(
+        "MESSAGE_DELETE",
+        &json!({"id": "30", "channel_id": "111"}),
+    ));
+    assert!(cache.messages(ChannelId::new(111)).unwrap().entries().is_empty());
+}
+
+#[test]
+fn tracks_typing_until_the_message_lands() {
+    let mut cache = ready_cache();
+    cache.apply(&event(
+        "TYPING_START",
+        &json!({"channel_id": "111", "user_id": "2", "timestamp": 1}),
+    ));
+    cache.apply(&event(
+        "TYPING_START",
+        &json!({"channel_id": "111", "user_id": "1", "timestamp": 1}),
+    ));
+    let now = Instant::now();
+    let typing: Vec<&str> = cache
+        .typing(ChannelId::new(111), now)
+        .into_iter()
+        .map(|user| user.username.as_str())
+        .collect();
+    assert_eq!(typing, ["friend"]);
+    assert!(cache.typing(ChannelId::new(111), now + Duration::from_secs(11)).is_empty());
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("40", "111", &user("2", "friend"), "done"),
+    ));
+    assert!(cache.typing(ChannelId::new(111), now).is_empty());
+}
+
+#[test]
+fn bot_guilds_fill_in_after_ready() {
+    let mut cache = Cache::default();
+    cache.apply(&event(
+        "READY",
+        &json!({"user": user("1", "bot"), "session_id": "s", "guilds": [{"id": "100", "unavailable": true}]}),
+    ));
+    assert!(cache.guild(GuildId::new(100)).unwrap().unavailable);
+    cache.apply(&event(
+        "GUILD_CREATE",
+        &json!({"id": "100", "name": "Guild", "channels": [{"id": "111", "type": 0, "name": "general"}]}),
+    ));
+    let guild = cache.guild(GuildId::new(100)).unwrap();
+    assert!(!guild.unavailable);
+    assert_eq!(guild.name.as_deref(), Some("Guild"));
+    assert_eq!(cache.channel_entries(GuildId::new(100)).len(), 1);
+}
+
+#[test]
+fn removes_a_guild_and_its_channels() {
+    let mut cache = ready_cache();
+    cache.apply(&event("GUILD_DELETE", &json!({"id": "100"})));
+    assert!(cache.guild(GuildId::new(100)).is_none());
+    assert!(cache.channel(ChannelId::new(111)).is_none());
+    assert_eq!(cache.guilds().count(), 0);
+}
+
+#[test]
+fn reads_friend_presences_from_ready_supplemental() {
+    let mut cache = ready_cache();
+    cache.apply(&event(
+        "READY_SUPPLEMENTAL",
+        &json!({"merged_presences": {"friends": [
+            {"user_id": "2", "status": "dnd", "client_status": {"mobile": "dnd"}}
+        ], "guilds": []}}),
+    ));
+    let presence = cache.presence(UserId::new(2)).unwrap();
+    assert_eq!(presence.status, Status::Dnd);
+    assert_eq!(presence.client_status.mobile, Some(Status::Dnd));
+}

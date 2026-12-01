@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/discidium",
+  "crates/discidium-core",
   "crates/discidium-gateway",
   "crates/discidium-http",
   "crates/discidium-model",
@@ -77,6 +78,7 @@ opt-level = 3
 strip = true
 
 [workspace.dependencies]
+discidium-core = { path = "crates/discidium-core" }
 discidium-gateway = { path = "crates/discidium-gateway" }
 discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
@@ -90,6 +92,7 @@ reqwest = "0.13.5"
 
 serde = { features = ["derive"], version = "1.0.229" }
 serde_json = { features = ["raw_value"], version = "1.0.154" }
+base64 = "0.23.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
