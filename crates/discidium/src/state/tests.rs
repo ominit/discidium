@@ -1081,3 +1081,37 @@ fn discord_message_links_open_in_the_app() {
         .link;
     assert_eq!(link, "https://discord.com/channels/2000/2102/3202");
 }
+
+#[test]
+fn alt_arrows_move_between_channels_and_servers() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let press = |h: &mut Harness, key: Key, mods: Mods| {
+        h.rt.key(KeyEvent { key, mods });
+        h.rt.frame(0.0);
+    };
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    let channel = |h: &Harness| h.rt.state.client().and_then(|client| client.channel);
+    press(&mut h, Key::Down, alt);
+    assert_eq!(channel(&h), Some(ChannelId::new(2110)));
+    press(&mut h, Key::Down, alt);
+    assert_eq!(channel(&h), Some(ChannelId::new(2102)));
+    press(&mut h, Key::Up, alt);
+    assert_eq!(channel(&h), Some(ChannelId::new(2110)));
+    press(&mut h, Key::Down, Mods { ctrl: true, ..alt });
+    assert_eq!(
+        h.rt.state.client().map(|client| client.place),
+        Some(Place::Guild(GuildId::new(4000)))
+    );
+    press(&mut h, Key::Up, Mods { ctrl: true, ..alt });
+    press(&mut h, Key::Up, Mods { ctrl: true, ..alt });
+    assert_eq!(
+        h.rt.state.client().map(|client| client.place),
+        Some(Place::Home)
+    );
+}

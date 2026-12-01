@@ -211,7 +211,81 @@ impl State {
             self.toggle_switcher();
             return true;
         }
-        event.key == rune::Key::Escape && self.escape()
+        if event.key == rune::Key::Escape {
+            return self.escape();
+        }
+        let forward = event.key == rune::Key::Down;
+        if !event.mods.alt || !(forward || event.key == rune::Key::Up) {
+            return false;
+        }
+
+        if event.mods.ctrl {
+            self.step_guild(forward);
+        } else {
+            self.step_channel(forward, event.mods.shift);
+        }
+        true
+    }
+
+    fn step_channel(&mut self, forward: bool, unread_only: bool) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let items: Vec<&crate::snapshot::ChannelItem> = client
+            .snapshot
+            .channels
+            .iter()
+            .filter(|item| item.openable)
+            .collect();
+        let current = items
+            .iter()
+            .position(|item| Some(item.id) == client.channel);
+        let candidates: Box<dyn Iterator<Item = (usize, &&crate::snapshot::ChannelItem)>> =
+            if forward {
+                Box::new(
+                    items
+                        .iter()
+                        .enumerate()
+                        .skip(current.map_or(0, |index| index + 1)),
+                )
+            } else {
+                Box::new(
+                    items
+                        .iter()
+                        .enumerate()
+                        .take(current.unwrap_or(items.len()))
+                        .rev(),
+                )
+            };
+        let next = candidates
+            .map(|(_, item)| item)
+            .find(|item| !unread_only || item.unread || item.mentions > 0)
+            .map(|item| item.id);
+        if let Some(next) = next {
+            self.select_channel(next);
+        }
+    }
+
+    fn step_guild(&mut self, forward: bool) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let mut places = vec![Place::Home];
+        places.extend(client.snapshot.guilds().map(|guild| Place::Guild(guild.id)));
+        let current = places
+            .iter()
+            .position(|place| *place == client.place)
+            .unwrap_or_default();
+        let next = if forward {
+            places.get(current + 1)
+        } else {
+            current.checked_sub(1).and_then(|index| places.get(index))
+        };
+        match next.copied() {
+            Some(Place::Home) => self.select_home(),
+            Some(Place::Guild(guild)) => self.select_guild(guild),
+            None => {}
+        }
     }
 
     pub fn toggle_settings(&mut self) {

@@ -497,7 +497,7 @@ fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &P
             .on_input_selection(|s: &mut State, _tx: &mut Tx| s.composer_changed())
             .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
                 s.completion_key(&event.key)
-                    || (event.key == rune::Key::Up && s.edit_last())
+                    || (event.key == rune::Key::Up && !event.mods.alt && s.edit_last())
                     || s.shortcut(event)
             })
             .on_submit(|s: &mut State, _tx| s.send())
