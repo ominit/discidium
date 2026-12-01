@@ -9,7 +9,8 @@ use super::avatar;
 use crate::markdown::{Rendered, Style};
 use crate::palette::{BADGE, BODY, LABEL, NAME, Palette, SMALL};
 
-use crate::snapshot::{Delivery, EmbedItem, MessageItem};
+use crate::snapshot::{Delivery, EmbedItem, MessageItem, ReactionChoice};
+
 use crate::state::State;
 
 pub(super) struct RowView<'a> {
@@ -20,7 +21,44 @@ pub(super) struct RowView<'a> {
     pub(super) previews: Vec<Option<&'a rune::image::Image>>,
     pub(super) emojis: Vec<Option<&'a rune::image::Image>>,
     pub(super) reactions: Vec<Option<&'a rune::image::Image>>,
+    pub(super) picker: Option<Picker<'a>>,
     pub(super) revealed: bool,
+}
+
+pub(super) struct Picker<'a> {
+    pub(super) choices: &'a [ReactionChoice],
+    pub(super) images: Vec<Option<&'a rune::image::Image>>,
+}
+
+fn picker(id: MessageId, picker: &Picker<'_>, p: &Palette) -> El {
+    row()
+        .key(format!("picker-{id}"))
+        .pt(4.0)
+        .gap(4.0)
+        .flex_wrap()
+        .max_w(560.0)
+        .children(picker.choices.iter().zip(&picker.images).enumerate().map(
+            |(index, (choice, image))| {
+                let face = image.map_or_else(
+                    || text(choice.label.as_str()).font(BODY).color(p.text),
+                    |image| el().size(22.0, 22.0).pixels(image.pixels()),
+                );
+                row()
+                    .key(format!("pick-{id}-{index}"))
+                    .h(34.0)
+                    .min_w(34.0)
+                    .px(6.0)
+                    .radius(6.0)
+                    .center()
+                    .fill(p.sidebar)
+                    .hover(p.hover)
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label(choice.label.clone())
+                    .on_press(move |s: &mut State| s.react(id, index))
+                    .child(face)
+            },
+        ))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -169,6 +207,9 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     if view.menu_open {
         body = body.child(actions(message, view.confirming, p));
     }
+    if let Some(choices) = &view.picker {
+        body = body.child(picker(message.id, choices, p));
+    }
     let gutter = if message.header {
         avatar(&message.initials, message.author_id.get(), 40.0, view.image)
     } else {
@@ -266,6 +307,10 @@ fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
         .child(
             action(format!("reply-{id}"), "Reply", p.text, p)
                 .on_press(move |s: &mut State| s.reply_to(id)),
+        )
+        .child(
+            action(format!("react-{id}"), "React", p.text, p)
+                .on_press(move |s: &mut State| s.open_react_picker(id)),
         )
         .child(
             action(format!("copy-{id}"), "Copy text", p.text, p).on_press_tx(

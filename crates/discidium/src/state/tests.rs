@@ -755,3 +755,34 @@ fn accepting_a_friend_request_moves_it_to_friends() {
     h.click("cancel-1005");
     h.frames_until(|rt| rt.find("friend-1005").is_none());
 }
+
+#[test]
+fn reacting_from_the_picker_adds_a_reaction() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3004").is_some());
+    let (x, y) = h.rt.find("msg-3004").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("react-3004");
+    h.frames_until(|rt| rt.find("pick-3004-11").is_some());
+    h.click("pick-3004-0");
+    assert!(h.rt.find("picker-3004").is_none());
+    h.frames_until(|rt| rt.find("reaction-3004-0").is_some());
+    let reactions = &h
+        .rt
+        .state
+        .client()
+        .unwrap()
+        .message(MessageId::new(3004))
+        .unwrap()
+        .reactions;
+    assert_eq!(reactions.len(), 1);
+    assert!(
+        reactions
+            .first()
+            .is_some_and(|reaction| reaction.me && reaction.label == "👍")
+    );
+}

@@ -186,6 +186,43 @@ pub enum Delivery {
     Failed(String),
 }
 
+const QUICK_REACTIONS: [&str; 10] = ["👍", "👎", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀", "✅"];
+const PICKER_CUSTOM: usize = 30;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReactionChoice {
+    pub label: String,
+    pub image: Option<String>,
+    pub emoji: discidium_core::model::ReactionEmoji,
+}
+
+fn reaction_choices(cache: &Cache, guild: Option<GuildId>) -> Vec<ReactionChoice> {
+    let quick = QUICK_REACTIONS.iter().map(|emoji| ReactionChoice {
+        label: (*emoji).to_owned(),
+        image: None,
+        emoji: discidium_core::model::ReactionEmoji {
+            id: None,
+            name: Some((*emoji).to_owned()),
+        },
+    });
+    let custom = guild
+        .and_then(|guild| cache.guild(guild))
+        .map(|info| info.emojis.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter(|emoji| emoji.available)
+        .take(PICKER_CUSTOM)
+        .map(|emoji| ReactionChoice {
+            label: format!(":{}:", emoji.name),
+            image: Some(markdown::Emoji::url_for(emoji.id.get())),
+            emoji: discidium_core::model::ReactionEmoji {
+                id: Some(emoji.id.cast()),
+                name: Some(emoji.name.clone()),
+            },
+        });
+    quick.chain(custom).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ReactionItem {
     pub label: String,
@@ -259,6 +296,7 @@ pub struct ChannelView {
     pub reached_start: bool,
     pub typing: Option<String>,
     pub can_send: bool,
+    pub reaction_choices: Vec<ReactionChoice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -743,6 +781,7 @@ fn channel_view(
         can_send: cache
             .permissions(channel)
             .contains(discidium_core::model::Permissions::SEND_MESSAGES),
+        reaction_choices: reaction_choices(cache, channel.guild_id),
         messages,
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),

@@ -3,7 +3,8 @@ use std::borrow::Cow;
 use discidium_core::ConnectionState;
 use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row, text, text_input};
 
-use super::message::{RowView, message_row};
+use super::message::{Picker, RowView, message_row};
+
 use super::palette;
 use super::switcher::switcher_panel;
 use crate::images::Images;
@@ -153,6 +154,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                 let show_platforms = s.platform_indicators;
                 let client = s.client();
                 let menu = client.and_then(|client| client.menu);
+                let picking = client.and_then(|client| client.react_picker);
                 let confirming = client.and_then(|client| client.confirm_delete);
                 channel.messages.get(index - 1).map_or_else(el, |message| {
                     let image = message.avatar.as_deref().and_then(|url| s.images.get(url));
@@ -186,6 +188,16 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                                 reaction.image.as_deref().and_then(|url| s.images.get(url))
                             })
                             .collect(),
+                        picker: (picking == Some(message.id)).then(|| Picker {
+                            choices: &channel.reaction_choices,
+                            images: channel
+                                .reaction_choices
+                                .iter()
+                                .map(|choice| {
+                                    choice.image.as_deref().and_then(|url| s.images.get(url))
+                                })
+                                .collect(),
+                        }),
                     };
                     memo(
                         message.key.as_str(),
@@ -202,6 +214,9 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                                 .iter()
                                 .filter(|image| image.is_some())
                                 .count(),
+                            view.picker.as_ref().map(|picker| {
+                                picker.images.iter().filter(|image| image.is_some()).count()
+                            }),
                         ),
                         || message_row(message, &view, palette()),
                     )

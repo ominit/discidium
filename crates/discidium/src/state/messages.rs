@@ -142,6 +142,40 @@ impl State {
         client.draft = Draft::Message;
     }
 
+    pub fn open_react_picker(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.react_picker = (client.react_picker != Some(message)).then_some(message);
+        }
+    }
+
+    pub fn react(&mut self, message: MessageId, choice: usize) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.react_picker = None;
+        client.menu = None;
+        let Some(channel) = client.channel else {
+            return;
+        };
+        let Some(emoji) = client
+            .snapshot
+            .channel
+            .as_ref()
+            .and_then(|view| view.reaction_choices.get(choice))
+            .map(|choice| choice.emoji.clone())
+        else {
+            return;
+        };
+        let mine = client.message(message).is_some_and(|item| {
+            item.reactions
+                .iter()
+                .any(|reaction| reaction.me && reaction.emoji.same(&emoji))
+        });
+        client
+            .session
+            .toggle_reaction(channel, message, &emoji, mine);
+    }
+
     pub fn toggle_reaction(&mut self, message: MessageId, index: usize) {
         let Some(client) = self.client() else {
             return;
