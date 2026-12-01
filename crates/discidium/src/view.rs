@@ -1,8 +1,10 @@
 mod chat;
 mod login;
+mod message;
 mod rail;
 mod settings;
 mod sidebar;
+mod switcher;
 
 use std::sync::OnceLock;
 

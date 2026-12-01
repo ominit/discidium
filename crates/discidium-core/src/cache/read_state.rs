@@ -1,0 +1,84 @@
+use super::*;
+
+impl Cache {
+    pub(super) fn note_read_state(&mut self, message: &Message) {
+        let Some(me) = self.me.as_ref().map(|me| me.id) else {
+            return;
+        };
+        if message.author.id == me {
+            self.read.insert(
+                message.channel_id,
+                ReadMark {
+                    last_read: Some(message.id),
+                    mentions: 0,
+                },
+            );
+            return;
+        }
+        let Some(channel) = self.channels.get(&message.channel_id) else {
+            return;
+        };
+        let mentioned = channel.kind.is_private()
+            || message.mention_everyone
+            || message.mentions.iter().any(|user| user.id == me);
+        let previous = channel.last_message_id;
+        let mark = self.read.entry(message.channel_id).or_insert(ReadMark {
+            last_read: previous,
+            mentions: 0,
+        });
+        if mentioned && mark.last_read.is_none_or(|read| read < message.id) {
+            mark.mentions = mark.mentions.saturating_add(1);
+        }
+    }
+
+    pub fn is_unread(&self, channel: &Channel) -> bool {
+        let Some(last) = channel.last_message_id else {
+            return false;
+        };
+        self.read
+            .get(&channel.id)
+            .is_some_and(|mark| mark.last_read.is_none_or(|read| read < last))
+    }
+
+    pub fn mentions(&self, channel: ChannelId) -> u32 {
+        self.read.get(&channel).map_or(0, |mark| mark.mentions)
+    }
+
+    pub fn is_muted(&self, channel: &Channel) -> bool {
+        self.muted_channels.contains(&channel.id)
+            || channel
+                .parent_id
+                .is_some_and(|parent| self.muted_channels.contains(&parent))
+            || channel
+                .guild_id
+                .is_some_and(|guild| self.muted_guilds.contains(&guild))
+    }
+
+    pub fn guild_activity(&self, guild: GuildId) -> (bool, u32) {
+        let Some(info) = self.guilds.get(&guild) else {
+            return (false, 0);
+        };
+        info.channels
+            .iter()
+            .filter_map(|id| self.channels.get(id))
+            .filter(|channel| channel.kind.has_text() && self.can_view(channel))
+            .fold((false, 0), |(unread, mentions), channel| {
+                (
+                    unread || (!self.is_muted(channel) && self.is_unread(channel)),
+                    mentions.saturating_add(self.mentions(channel.id)),
+                )
+            })
+    }
+
+    pub fn mark_read(&mut self, channel: ChannelId) -> Option<MessageId> {
+        let last = self.channels.get(&channel)?.last_message_id?;
+        let mark = self.read.entry(channel).or_default();
+        let changed = mark.last_read.is_none_or(|read| read < last) || mark.mentions > 0;
+        mark.last_read = Some(last);
+        mark.mentions = 0;
+        if changed {
+            self.version = self.version.wrapping_add(1);
+        }
+        changed.then_some(last)
+    }
+}

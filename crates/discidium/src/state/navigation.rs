@@ -1,0 +1,124 @@
+use super::*;
+
+impl State {
+    pub fn select_home(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.place = Place::Home;
+            client.channel = None;
+            client.refresh();
+        }
+    }
+
+    pub fn select_guild(&mut self, guild: GuildId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.place = Place::Guild(guild);
+        client.channel = None;
+        client.refresh();
+        let first = client
+            .snapshot
+            .channels
+            .iter()
+            .find(|item| item.openable)
+            .map(|item| item.id);
+        if let Some(first) = first {
+            client.open(first);
+        }
+    }
+
+    pub fn select_channel(&mut self, channel: ChannelId) {
+        if let Some(client) = self.client_mut() {
+            client.open(channel);
+        }
+    }
+
+    pub fn escape(&mut self) -> bool {
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        if client.switcher.take().is_some() {
+            return true;
+        }
+        if client.menu.take().is_some() {
+            client.confirm_delete = None;
+            return true;
+        }
+        if client.draft == Draft::Message {
+            return false;
+        }
+        self.cancel_draft();
+        true
+    }
+
+    pub fn toggle_switcher(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.switcher = match client.switcher.take() {
+                Some(_) => None,
+                None => {
+                    let mut switcher = Switcher::new();
+                    switcher.refresh(&client.session.cache());
+                    Some(switcher)
+                }
+            };
+        }
+    }
+
+    pub fn switcher_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => match &mut client.switcher {
+                Some(switcher) => &mut switcher.query,
+                None => &mut self.scratch,
+            },
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn step_switcher(&mut self, down: bool) {
+        if let Some(switcher) = self
+            .client_mut()
+            .and_then(|client| client.switcher.as_mut())
+        {
+            switcher.step(down);
+        }
+    }
+
+    pub fn pick(&mut self, channel: Option<ChannelId>) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = channel.or_else(|| client.switcher.as_ref()?.chosen()) else {
+            return;
+        };
+        client.switcher = None;
+        self.reveal_channel(channel);
+    }
+
+    pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {
+        if event.key == rune::Key::Command('k') {
+            self.toggle_switcher();
+            return true;
+        }
+        event.key == rune::Key::Escape && self.escape()
+    }
+
+    pub fn toggle_settings(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.settings_open = !client.settings_open;
+        }
+    }
+
+    pub(super) fn reveal_channel(&mut self, channel: ChannelId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let guild = client
+            .session
+            .cache()
+            .channel(channel)
+            .and_then(|channel| channel.guild_id);
+        client.place = guild.map_or(Place::Home, Place::Guild);
+        client.open(channel);
+        rune_notify::bring_to_front();
+    }
+}

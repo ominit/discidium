@@ -1,0 +1,217 @@
+use super::*;
+
+impl State {
+    pub fn send(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        let content = client.composer.text.trim().to_owned();
+        client.composer.clear();
+        client.last_draft.clear();
+        client.last_typing = None;
+        if content.is_empty() {
+            return;
+        }
+        let reply_to = match std::mem::replace(&mut client.draft, Draft::Message) {
+            Draft::Edit { id } => {
+                client.session.edit_message(channel, id, content);
+                client.refresh();
+                return;
+            }
+            Draft::Reply { id, .. } => Some(id),
+            Draft::Message => None,
+        };
+        if client
+            .session
+            .send_message(channel, content, reply_to)
+            .is_none()
+        {
+            warn!("tried to send before the session was ready");
+        }
+        client.refresh();
+    }
+
+    pub fn toggle_message_menu(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.menu = (client.menu != Some(message)).then_some(message);
+            client.confirm_delete = None;
+        }
+    }
+
+    pub fn reply_to(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(author) = client.message(message).map(|item| item.author.clone()) else {
+            return;
+        };
+        client.menu = None;
+        client.draft = Draft::Reply {
+            id: message,
+            author,
+        };
+        client.composer.focused = true;
+    }
+
+    pub fn start_edit(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(raw) = client.message(message).map(|item| item.raw.clone()) else {
+            return;
+        };
+        client.menu = None;
+        client.draft = Draft::Edit { id: message };
+        client.composer = TextEdit::new(raw);
+        client.composer.focused = true;
+        client.last_draft.clone_from(&client.composer.text);
+    }
+
+    pub fn delete(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        if client.confirm_delete == Some(message) {
+            client.menu = None;
+            client.confirm_delete = None;
+            client.session.delete_message(channel, message);
+        } else {
+            client.confirm_delete = Some(message);
+        }
+    }
+
+    pub fn cancel_draft(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if matches!(client.draft, Draft::Edit { .. }) {
+            client.composer.clear();
+            client.last_draft.clear();
+        }
+        client.draft = Draft::Message;
+    }
+
+    pub fn toggle_reaction(&mut self, message: MessageId, index: usize) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        let Some(reaction) = client
+            .message(message)
+            .and_then(|item| item.reactions.get(index))
+        else {
+            return;
+        };
+        client
+            .session
+            .toggle_reaction(channel, message, &reaction.emoji, reaction.me);
+    }
+
+    pub fn edit_last(&mut self) -> bool {
+        let Some(client) = self.client() else {
+            return false;
+        };
+        if !client.composer.text.is_empty() || client.draft != Draft::Message {
+            return false;
+        }
+        let Some(last) = client
+            .snapshot
+            .channel
+            .as_ref()
+            .and_then(|channel| channel.messages.iter().rev().find(|message| message.own))
+            .map(|message| message.id)
+        else {
+            return false;
+        };
+        self.start_edit(last);
+        true
+    }
+
+    pub fn reveal_spoilers(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.revealed.insert(message);
+        }
+    }
+
+    pub fn retry(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let (Some(channel), Some(content)) = (
+            client.channel,
+            client.message(message).map(|item| item.raw.clone()),
+        ) else {
+            return;
+        };
+        client.session.discard_failed(channel, message);
+        if client
+            .session
+            .send_message(channel, content, None)
+            .is_none()
+        {
+            warn!("tried to resend before the session was ready");
+        }
+        client.refresh();
+    }
+
+    pub fn discard(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if let Some(channel) = client.channel {
+            client.session.discard_failed(channel, message);
+            client.refresh();
+        }
+    }
+
+    pub fn open_dm(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client_mut() {
+            client.menu = None;
+            client.session.open_dm(user);
+        }
+    }
+
+    pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        if paths.is_empty()
+            || !client
+                .snapshot
+                .channel
+                .as_ref()
+                .is_some_and(|view| view.can_send)
+        {
+            return;
+        }
+        let content = client.composer.text.trim().to_owned();
+        client.composer.clear();
+        client.last_draft.clear();
+        client.session.send_files(channel, content, paths);
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.notice = None;
+        }
+    }
+
+    pub fn load_older(&mut self) {
+        if let Some(client) = self.client()
+            && let Some(channel) = client.channel
+        {
+            client.session.load_history(channel);
+        }
+    }
+}
