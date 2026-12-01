@@ -1,9 +1,10 @@
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::avatar;
 use crate::images::Images;
 use crate::palette::{CHANNEL, LABEL, Palette};
 use crate::snapshot::MemberRow;
+use crate::state::State;
 
 pub fn view(rows: &[MemberRow], images: &Images, p: &Palette) -> El {
     col()
@@ -33,6 +34,7 @@ pub fn view(rows: &[MemberRow], images: &Images, p: &Palette) -> El {
                     avatar: url,
                 } => {
                     let image = url.as_deref().and_then(|url| images.get(url));
+                    let user = *id;
                     let offline = matches!(
                         status,
                         discidium_core::model::Status::Offline
@@ -47,6 +49,10 @@ pub fn view(rows: &[MemberRow], images: &Images, p: &Palette) -> El {
                         .center_y()
                         .radius(4.0)
                         .hover(p.hover)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label(name.clone())
+                        .on_press(move |s: &mut State| s.open_dm(user))
                         .opacity(if offline { 0.45 } else { 1.0 })
                         .child(
                             el().size(32.0, 32.0)

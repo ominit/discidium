@@ -647,3 +647,17 @@ fn guild_channels_show_the_member_list() {
             });
     assert!(subscribed);
 }
+
+#[test]
+fn clicking_a_member_opens_a_direct_message() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("member-1001").is_some());
+    h.click("member-1001");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.channel == Some(ChannelId::new(5000)))
+    });
+}
