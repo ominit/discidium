@@ -118,6 +118,19 @@ pub enum Delivery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Preview {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AttachmentItem {
+    pub name: String,
+    pub preview: Option<Preview>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EmbedItem {
     pub color: Option<u32>,
     pub provider: Option<String>,
@@ -145,7 +158,7 @@ pub struct MessageItem {
     pub header: bool,
     pub edited: bool,
     pub delivery: Delivery,
-    pub attachments: Vec<String>,
+    pub attachments: Vec<AttachmentItem>,
     pub reply: Option<String>,
     pub platforms: Vec<Platform>,
     pub version: u64,
@@ -359,11 +372,8 @@ fn channel_view(
         let content = render_content(&message.content, user_name, channel_name);
         let formatted = markdown::render(&content);
         let embeds: Vec<EmbedItem> = message.embeds.iter().filter_map(embed_item).collect();
-        let attachments: Vec<String> = message
-            .attachments
-            .iter()
-            .map(|attachment| attachment.filename.clone())
-            .collect();
+        let attachments: Vec<AttachmentItem> =
+            message.attachments.iter().map(attachment_item).collect();
         let reply = message.referenced_message.as_ref().map(|replied| {
             format!(
                 "{}: {}",
@@ -431,6 +441,54 @@ fn channel_view(
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),
         typing,
+    }
+}
+
+const PREVIEW_WIDTH: u32 = 400;
+const PREVIEW_HEIGHT: u32 = 300;
+
+fn fit_preview(width: u32, height: u32) -> (u32, u32) {
+    if width <= PREVIEW_WIDTH && height <= PREVIEW_HEIGHT {
+        return (width, height);
+    }
+    let (width, height) = (u64::from(width), u64::from(height));
+    let (fitted_width, fitted_height) =
+        if width * u64::from(PREVIEW_HEIGHT) >= height * u64::from(PREVIEW_WIDTH) {
+            (
+                u64::from(PREVIEW_WIDTH),
+                height * u64::from(PREVIEW_WIDTH) / width,
+            )
+        } else {
+            (
+                width * u64::from(PREVIEW_HEIGHT) / height,
+                u64::from(PREVIEW_HEIGHT),
+            )
+        };
+    let clamp = |side: u64| u32::try_from(side.max(1)).unwrap_or(PREVIEW_WIDTH);
+    (clamp(fitted_width), clamp(fitted_height))
+}
+
+fn attachment_item(attachment: &discidium_core::model::Attachment) -> AttachmentItem {
+    let is_image = attachment
+        .content_type
+        .as_deref()
+        .is_some_and(|kind| kind.starts_with("image/"));
+    let preview = match (is_image, attachment.width, attachment.height) {
+        (true, Some(width), Some(height)) if width > 0 && height > 0 => {
+            let (width, height) = fit_preview(width, height);
+            let base = attachment.proxy_url.as_deref().unwrap_or(&attachment.url);
+            let joiner = if base.contains('?') { '&' } else { '?' };
+            Some(Preview {
+                url: format!("{base}{joiner}width={}&height={}", width * 2, height * 2),
+                width,
+                height,
+            })
+        }
+        _ => None,
+    };
+    AttachmentItem {
+        name: attachment.filename.clone(),
+        preview,
     }
 }
 

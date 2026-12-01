@@ -29,7 +29,7 @@ impl Harness {
                     keychain: false,
                     notifications: false,
                     activity: crate::activity::Activity::default(),
-                    avatars: false,
+                    fetch_images: false,
                     replay: Some(replay),
                     recorder: None,
                 })
@@ -189,7 +189,7 @@ fn login_needs_a_token() {
                 keychain: false,
                 notifications: false,
                 activity: crate::activity::Activity::default(),
-                avatars: false,
+                fetch_images: false,
                 replay: None,
                 recorder: None,
             })

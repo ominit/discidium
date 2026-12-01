@@ -16,8 +16,8 @@ use tokio::runtime::Handle;
 use tracing::warn;
 
 use crate::activity::Activity;
-use crate::avatars::Avatars;
 use crate::games::{self, Games};
+use crate::images::{AVATAR_PT, Images};
 use crate::snapshot::{self, Place, Snapshot};
 use crate::{keychain, notify};
 
@@ -99,7 +99,7 @@ pub struct Backend {
     pub keychain: bool,
     pub notifications: bool,
     pub activity: Activity,
-    pub avatars: bool,
+    pub fetch_images: bool,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
 }
@@ -112,7 +112,7 @@ pub struct State {
     pub silent_typing: Arc<SilentTyping>,
     pub dnd_idle: Arc<DndIdle>,
     pub platform_indicators: bool,
-    pub avatars: Avatars,
+    pub images: Images,
     pub games: Games,
     started: Instant,
     scratch: TextEdit,
@@ -121,11 +121,11 @@ pub struct State {
 impl State {
     pub fn new(backend: Backend) -> Self {
         let (inbox_tx, inbox) = channel();
-        let avatars = Avatars::new(
+        let images = Images::new(
             backend.runtime.clone(),
             inbox_tx.clone(),
             Arc::clone(&backend.wake),
-            backend.avatars,
+            backend.fetch_images,
         );
         let mut state = Self {
             backend,
@@ -135,7 +135,7 @@ impl State {
             silent_typing: Arc::new(SilentTyping::new(false)),
             dnd_idle: Arc::new(DndIdle::new(DndIdleSettings::default())),
             platform_indicators: true,
-            avatars,
+            images,
             games: Games::default(),
             started: Instant::now(),
             scratch: TextEdit::new(""),
@@ -264,17 +264,21 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         if changed {
-            self.request_avatars();
+            self.request_images();
         }
         changed
     }
 
-    fn request_avatars(&mut self) {
+    fn request_images(&mut self) {
         let Some(client) = self.client() else {
             return;
         };
         let snapshot = &client.snapshot;
-        let urls: Vec<String> = snapshot
+        let messages = snapshot
+            .channel
+            .iter()
+            .flat_map(|channel| &channel.messages);
+        let wanted: Vec<(String, f32)> = snapshot
             .me
             .iter()
             .filter_map(|me| me.avatar.clone())
@@ -285,15 +289,26 @@ impl State {
                     .filter_map(|item| item.avatar.clone()),
             )
             .chain(
-                snapshot
-                    .channel
-                    .iter()
-                    .flat_map(|channel| &channel.messages)
+                messages
+                    .clone()
                     .filter_map(|message| message.avatar.clone()),
             )
+            .map(|url| (url, AVATAR_PT))
+            .chain(
+                messages
+                    .flat_map(|message| &message.attachments)
+                    .filter_map(|attachment| attachment.preview.as_ref())
+                    .map(|preview| {
+                        let longest = preview.width.max(preview.height);
+                        (
+                            preview.url.clone(),
+                            f32::from(u16::try_from(longest).unwrap_or(u16::MAX)),
+                        )
+                    }),
+            )
             .collect();
-        for url in urls {
-            self.avatars.request(&url);
+        for (url, size_pt) in wanted {
+            self.images.request(&url, size_pt);
         }
     }
 
@@ -307,7 +322,7 @@ impl State {
             }
             Inbox::Client { session, event } => self.client_event(session, event),
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
-            Inbox::Avatar { url, bytes } => self.avatars.loaded(url, bytes),
+            Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
             Inbox::Detectable(list) => self.games.detectable(list),
             Inbox::Processes(processes) => {
                 if self.games.observe(&processes, unix_ms()) {

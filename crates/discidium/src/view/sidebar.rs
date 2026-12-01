@@ -2,14 +2,14 @@ use discidium_core::ConnectionState;
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::{avatar, badge};
-use crate::avatars::Avatars;
+use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL};
 use crate::snapshot::{ChannelItem, ChannelLook, Platform};
 use crate::state::{ClientScreen, State};
 
 pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
     let platform_indicators = s.platform_indicators;
-    let avatars = &s.avatars;
+    let images = &s.images;
     let snapshot = &client.snapshot;
     let header = row()
         .key("sidebar-header")
@@ -37,7 +37,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
             snapshot
                 .channels
                 .iter()
-                .map(|item| channel_row(item, platform_indicators, avatars, p)),
+                .map(|item| channel_row(item, platform_indicators, images, p)),
         );
     col()
         .key("sidebar")
@@ -50,12 +50,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .child(user_panel(s, client, p))
 }
 
-fn channel_row(
-    item: &ChannelItem,
-    platform_indicators: bool,
-    avatars: &Avatars,
-    p: &Palette,
-) -> El {
+fn channel_row(item: &ChannelItem, platform_indicators: bool, images: &Images, p: &Palette) -> El {
     let id = item.id;
     if item.look == ChannelLook::Category {
         return row()
@@ -79,7 +74,7 @@ fn channel_row(
     let font = if item.unread { CHANNEL_UNREAD } else { CHANNEL };
     let leading = match item.look {
         ChannelLook::Person | ChannelLook::Group => {
-            let image = item.avatar.as_deref().and_then(|url| avatars.get(url));
+            let image = item.avatar.as_deref().and_then(|url| images.get(url));
             let mut picture = el().size(32.0, 32.0).child(avatar(
                 &crate::format::initials(&item.label),
                 id.get(),
@@ -148,7 +143,7 @@ fn channel_row(
 }
 
 fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    let avatars = &s.avatars;
+    let images = &s.images;
     let (name, initials, status, seed) = client.snapshot.me.as_ref().map_or_else(
         || ("Connecting".to_owned(), "?".to_owned(), None, 0),
         |me| (me.name.clone(), me.initials.clone(), me.status, me.id.get()),
@@ -167,7 +162,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .me
         .as_ref()
         .and_then(|me| me.avatar.as_deref())
-        .and_then(|url| avatars.get(url));
+        .and_then(|url| images.get(url));
     let mut picture = el()
         .size(32.0, 32.0)
         .child(avatar(&initials, seed, 32.0, image));

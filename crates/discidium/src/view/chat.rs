@@ -143,12 +143,22 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                 let menu = client.and_then(|client| client.menu);
                 let confirming = client.and_then(|client| client.confirm_delete);
                 channel.messages.get(index - 1).map_or_else(el, |message| {
-                    let image = message.avatar.as_deref().and_then(|url| s.avatars.get(url));
+                    let image = message.avatar.as_deref().and_then(|url| s.images.get(url));
                     let view = RowView {
                         show_platforms,
                         menu_open: menu == Some(message.id),
                         confirming: confirming == Some(message.id),
                         image,
+                        previews: message
+                            .attachments
+                            .iter()
+                            .map(|attachment| {
+                                attachment
+                                    .preview
+                                    .as_ref()
+                                    .and_then(|preview| s.images.get(&preview.url))
+                            })
+                            .collect(),
                     };
                     memo(
                         message.key.as_str(),
@@ -158,6 +168,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             view.menu_open,
                             view.confirming,
                             view.image.is_some(),
+                            view.previews.iter().filter(|image| image.is_some()).count(),
                         ),
                         || message_row(message, &view, palette()),
                     )
@@ -212,6 +223,11 @@ struct RowView<'a> {
     menu_open: bool,
     confirming: bool,
     image: Option<&'a rune::image::Image>,
+    previews: Vec<Option<&'a rune::image::Image>>,
+}
+
+fn preview_size(points: u32) -> f32 {
+    f32::from(u16::try_from(points).unwrap_or(u16::MAX))
 }
 
 fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
@@ -254,13 +270,21 @@ fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     for embed in &message.embeds {
         body = body.child(embed_card(embed, p));
     }
-    for attachment in &message.attachments {
-        body = body.child(
-            text(format!("📎 {attachment}"))
+    for (attachment, loaded) in message.attachments.iter().zip(&view.previews) {
+        body = body.child(match (&attachment.preview, loaded) {
+            (Some(preview), Some(image)) => el()
+                .size(preview_size(preview.width), preview_size(preview.height))
+                .radius(4.0)
+                .pixels(image.pixels()),
+            (Some(preview), None) => el()
+                .size(preview_size(preview.width), preview_size(preview.height))
+                .radius(4.0)
+                .fill(p.sidebar),
+            (None, _) => text(format!("📎 {}", attachment.name))
                 .font(SMALL)
                 .color(p.accent)
                 .truncate(),
-        );
+        });
     }
     if let Delivery::Failed(error) = &message.delivery {
         body = body.child(

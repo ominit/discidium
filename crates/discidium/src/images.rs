@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
@@ -10,14 +10,14 @@ use tracing::debug;
 use crate::state::{Inbox, Wake};
 
 const PARALLEL_FETCHES: usize = 6;
-const SIZE_PT: f32 = 48.0;
+pub const AVATAR_PT: f32 = 48.0;
 const SCALE: f32 = 2.0;
 
-pub struct Avatars {
+pub struct Images {
     fetch: Option<Fetch>,
     cache: ImageCache,
     images: HashMap<String, Image>,
-    requested: HashSet<String>,
+    requested: HashMap<String, f32>,
 }
 
 struct Fetch {
@@ -28,7 +28,7 @@ struct Fetch {
     limit: Arc<Semaphore>,
 }
 
-impl Avatars {
+impl Images {
     pub fn new(runtime: Handle, inbox: Sender<Inbox>, wake: Wake, enabled: bool) -> Self {
         let redraw = Arc::clone(&wake);
         let fetch = enabled
@@ -45,7 +45,7 @@ impl Avatars {
             fetch,
             cache: ImageCache::new(Arc::new(move || redraw())),
             images: HashMap::new(),
-            requested: HashSet::new(),
+            requested: HashMap::new(),
         }
     }
 
@@ -53,11 +53,11 @@ impl Avatars {
         self.images.get(url)
     }
 
-    pub fn request(&mut self, url: &str) {
+    pub fn request(&mut self, url: &str, size_pt: f32) {
         let Some(fetch) = &self.fetch else {
             return;
         };
-        if !self.requested.insert(url.to_owned()) {
+        if self.requested.insert(url.to_owned(), size_pt).is_some() {
             return;
         }
         let url = url.to_owned();
@@ -95,7 +95,8 @@ impl Avatars {
     }
 
     pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
-        let image = self.cache.load_scaled(bytes, SIZE_PT, SCALE);
+        let size_pt = self.requested.get(&url).copied().unwrap_or(AVATAR_PT);
+        let image = self.cache.load_scaled(bytes, size_pt, SCALE);
         self.images.insert(url, image);
     }
 }

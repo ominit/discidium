@@ -1,9 +1,9 @@
 mod activity;
-mod avatars;
 #[cfg(test)]
 mod demo;
 mod format;
 mod games;
+mod images;
 mod keychain;
 mod markdown;
 mod notify;
@@ -78,7 +78,7 @@ fn start() -> Result<(), String> {
         keychain: replay.is_none(),
         notifications: true,
         activity: Activity::system(),
-        avatars: true,
+        fetch_images: true,
         replay,
         recorder,
     };

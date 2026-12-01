@@ -156,3 +156,11 @@ fn renders_markdown_and_embeds() {
         Some("E0502")
     );
 }
+
+#[test]
+fn fits_previews_in_the_box() {
+    assert_eq!(fit_preview(200, 100), (200, 100));
+    assert_eq!(fit_preview(1600, 900), (400, 225));
+    assert_eq!(fit_preview(900, 1600), (168, 300));
+    assert_eq!(fit_preview(10_000, 1), (400, 1));
+}
