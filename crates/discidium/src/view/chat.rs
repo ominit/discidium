@@ -439,6 +439,9 @@ fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &P
             .fill(p.input)
             .on_edit(|s: &mut State| s.composer_field())
             .on_input_change(|s: &mut State, _tx: &mut Tx| s.composer_changed())
+            .on_input_paste(
+                |s: &mut State, content: &rune::ClipboardContent, _tx: &mut Tx| s.paste(content),
+            )
             .on_input_selection(|s: &mut State, _tx: &mut Tx| s.composer_changed())
             .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
                 s.completion_key(&event.key)

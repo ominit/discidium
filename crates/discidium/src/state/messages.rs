@@ -259,26 +259,52 @@ impl State {
     }
 
     pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
-        let Some(client) = self.client_mut() else {
+        if paths.is_empty() {
             return;
-        };
-        let Some(channel) = client.channel else {
-            return;
-        };
-        if paths.is_empty()
-            || !client
-                .snapshot
-                .channel
-                .as_ref()
-                .is_some_and(|view| view.can_send)
+        }
+        if let Some((client, channel, content)) = self.take_upload_draft() {
+            client.session.send_files(channel, content, paths);
+        }
+    }
+
+    pub fn paste(&mut self, content: &rune::ClipboardContent) -> bool {
+        if let Some(image) = content.image() {
+            let bytes = image.png().to_vec();
+            if let Some((client, channel, text)) = self.take_upload_draft() {
+                client.session.send_uploads(
+                    channel,
+                    text,
+                    vec![discidium_core::http::Upload {
+                        name: "image.png".to_owned(),
+                        bytes,
+                    }],
+                );
+            }
+            return true;
+        }
+        if !content.files().is_empty() {
+            self.upload(content.files().to_vec());
+            return true;
+        }
+        false
+    }
+
+    fn take_upload_draft(&mut self) -> Option<(&mut ClientScreen, ChannelId, String)> {
+        let client = self.client_mut()?;
+        let channel = client.channel?;
+        if !client
+            .snapshot
+            .channel
+            .as_ref()
+            .is_some_and(|view| view.can_send)
         {
-            return;
+            return None;
         }
         let content = completion::expand_pills(&client.composer).trim().to_owned();
         client.completion = None;
         client.composer.clear();
         client.last_draft.clear();
-        client.session.send_files(channel, content, paths);
+        Some((client, channel, content))
     }
 
     pub fn dismiss_notice(&mut self) {

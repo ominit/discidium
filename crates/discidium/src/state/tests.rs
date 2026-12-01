@@ -982,3 +982,40 @@ fn pinned_messages_open_in_a_panel_and_jump() {
         })
     });
 }
+
+#[test]
+fn pasting_an_image_uploads_it() {
+    const PIXEL: [u8; 67] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Text("look".into()),
+        mods: Mods::default(),
+    });
+    let image = rune::ClipboardImage::from_png(PIXEL.to_vec()).unwrap();
+    h.rt.paste_content(rune::ClipboardContent::new("").with_image(image));
+    h.rt.frame(0.0);
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client.snapshot.channel.as_ref().is_some_and(|channel| {
+                channel.messages.iter().any(|message| {
+                    message.content == "look"
+                        && message
+                            .attachments
+                            .iter()
+                            .any(|file| file.name == "image.png")
+                })
+            })
+        })
+    });
+    assert!(h.rt.state.client().unwrap().composer.text.is_empty());
+}

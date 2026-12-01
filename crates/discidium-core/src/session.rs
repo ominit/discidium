@@ -455,28 +455,14 @@ impl Session {
                     }
                 }
             }
-            let endpoint = Endpoint::UploadMessage {
-                channel,
-                message: CreateMessage {
-                    content,
-                    nonce: Some(MessageId::from_timestamp_ms(now_ms()).to_string()),
-                    tts: false,
-                    flags: 0,
-                    message_reference: None,
-                },
-                files,
-            };
-            match shared.request(endpoint).await {
-                Ok(response) => {
-                    if let Ok(message) = response.json::<Message>() {
-                        shared.cache_mut().confirm_sent(message);
-                    }
-                }
-                Err(error) => shared.publish(&ClientEvent::RequestFailed {
-                    action: "upload".to_owned(),
-                    error: error.to_string(),
-                }),
-            }
+            upload(&shared, channel, content, files).await;
+        });
+    }
+
+    pub fn send_uploads(&self, channel: ChannelId, content: String, files: Vec<Upload>) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            upload(&shared, channel, content, files).await;
         });
     }
 
@@ -736,6 +722,31 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+async fn upload(shared: &Shared, channel: ChannelId, content: String, files: Vec<Upload>) {
+    let endpoint = Endpoint::UploadMessage {
+        channel,
+        message: CreateMessage {
+            content,
+            nonce: Some(MessageId::from_timestamp_ms(now_ms()).to_string()),
+            tts: false,
+            flags: 0,
+            message_reference: None,
+        },
+        files,
+    };
+    match shared.request(endpoint).await {
+        Ok(response) => {
+            if let Ok(message) = response.json::<Message>() {
+                shared.cache_mut().confirm_sent(message);
+            }
+        }
+        Err(error) => shared.publish(&ClientEvent::RequestFailed {
+            action: "upload".to_owned(),
+            error: error.to_string(),
+        }),
+    }
 }
 
 #[cfg(test)]
