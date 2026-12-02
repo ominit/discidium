@@ -6,7 +6,7 @@ use rune::{
 use discidium_core::model::MessageId;
 
 use super::avatar;
-use crate::markdown::{Rendered, Style};
+use crate::markdown::{Rendered, Style, Syntax};
 use crate::palette::{BADGE, BODY, LABEL, NAME, Palette, SMALL, TITLE};
 
 use crate::images::Images;
@@ -553,6 +553,10 @@ fn styled(
                     weight: Some(700.0),
                     ..span
                 },
+                Style::Syntax(kind) => Span {
+                    color: Some(syntax_color(kind)),
+                    ..span
+                },
             }
         })
         .collect();
@@ -608,6 +612,19 @@ fn media(preview: &Preview, images: &Images, scale: f32, p: &Palette) -> El {
         Some(image) => frame.pixels(image.pixels()),
         None => frame.fill(p.input),
     }
+}
+
+fn syntax_color(kind: Syntax) -> Color {
+    let (lightness, chroma, hue) = match kind {
+        Syntax::Keyword => (0.72, 0.14, 310.0),
+        Syntax::String => (0.76, 0.12, 145.0),
+        Syntax::Comment => (0.6, 0.02, 250.0),
+        Syntax::Number => (0.78, 0.12, 60.0),
+        Syntax::Function => (0.76, 0.11, 250.0),
+        Syntax::Type => (0.8, 0.11, 95.0),
+        Syntax::Property => (0.76, 0.1, 200.0),
+    };
+    rune::oklch(lightness, chroma, hue)
 }
 
 pub(super) fn small_rendered(rendered: &Rendered, p: &Palette) -> El {

@@ -19,6 +19,7 @@ discidium-silent-typing = { workspace = true }
 jiff = { workspace = true }
 reqwest = { workspace = true }
 rune = { workspace = true }
+rune-highlights = { workspace = true }
 rune-notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

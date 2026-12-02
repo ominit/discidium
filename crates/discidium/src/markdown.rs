@@ -13,6 +13,18 @@ pub enum Style {
     Heading(u8),
     Subtext,
     QuoteBar,
+    Syntax(Syntax),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Syntax {
+    Keyword,
+    String,
+    Comment,
+    Number,
+    Function,
+    Type,
+    Property,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -157,8 +169,10 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
         let Some(ch) = rest.chars().next() else {
             break;
         };
-        if let Some((consumed, code)) = code_block(rest) {
+        if let Some((consumed, language, code)) = code_block(rest) {
+            let start = out.text.len();
             push_styled(out, code, Style::Code);
+            highlight(out, start, language, code);
             rest = rest.get(consumed..).unwrap_or_default();
             continue;
         }
@@ -250,16 +264,42 @@ fn push_styled(out: &mut Rendered, text: &str, style: Style) {
     out.styles.push((start, out.text.len(), style));
 }
 
-fn code_block(rest: &str) -> Option<(usize, &str)> {
+fn code_block(rest: &str) -> Option<(usize, &str, &str)> {
     let after = rest.strip_prefix("```")?;
     let end = after.find("```")?;
     let body = after.get(..end)?;
-    let body = match body.split_once('\n') {
-        Some((language, code)) if !language.contains(char::is_whitespace) => code,
-
-        Some(_) | None => body,
+    let (language, body) = match body.split_once('\n') {
+        Some((language, code)) if !language.contains(char::is_whitespace) => (language, code),
+        Some(_) | None => ("", body),
     };
-    Some((end + 6, body.trim_end_matches('\n')))
+    Some((end + 6, language, body.trim_end_matches('\n')))
+}
+
+fn syntax(name: &str) -> Option<Syntax> {
+    let family = name.split('.').next().unwrap_or(name);
+    Some(match family {
+        "keyword" => Syntax::Keyword,
+        "string" => Syntax::String,
+        "comment" => Syntax::Comment,
+        "number" | "boolean" | "constant" => Syntax::Number,
+        "function" | "constructor" => Syntax::Function,
+        "type" | "enum" | "namespace" => Syntax::Type,
+        "tag" | "attribute" | "property" | "variant" => Syntax::Property,
+        _ => return None,
+    })
+}
+
+fn highlight(out: &mut Rendered, start: usize, language: &str, code: &str) {
+    let Some(lang) = rune_highlights::Lang::from_name(language) else {
+        return;
+    };
+    let mut highlighter = rune_highlights::Highlighter::new();
+    for (range, token) in highlighter.highlight(lang, code) {
+        if let Some(kind) = syntax(token.name()) {
+            out.styles
+                .push((start + range.start, start + range.end, Style::Syntax(kind)));
+        }
+    }
 }
 
 fn wrapped(rest: &str, before: Option<char>) -> Option<(usize, &str, Style)> {

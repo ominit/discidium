@@ -43,7 +43,12 @@ fn leaves_snake_case_and_lone_markers_alone() {
 fn code_is_literal() {
     let rendered = render("```rust\nlet **x** = 1;\n```");
     assert_eq!(rendered.text, "let **x** = 1;");
-    assert_eq!(styled(&rendered), [("let **x** = 1;", Style::Code)]);
+    assert!(
+        styled(&rendered)
+            .iter()
+            .all(|(_, style)| matches!(style, Style::Code | Style::Syntax(_)))
+    );
+
     assert_eq!(render("`*not italic*`").text, "*not italic*");
 }
 
@@ -166,5 +171,26 @@ fn animated_emoji_load_as_gifs() {
             .unwrap()
             .url()
             .ends_with("/8.png?size=48")
+    );
+}
+
+#[test]
+fn highlights_code_blocks_with_a_language() {
+    let rendered = render("```rust\nfn main() { let x = \"hi\"; }\n```");
+    assert_eq!(rendered.text, "fn main() { let x = \"hi\"; }");
+    let found = styled(&rendered);
+    assert!(
+        found.contains(&("main", Style::Syntax(Syntax::Function))),
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&("\"hi\"", Style::Syntax(Syntax::String))),
+        "{found:?}"
+    );
+    let plain = render("```\nfn main() {}\n```");
+    assert!(
+        styled(&plain)
+            .iter()
+            .all(|(_, style)| *style == Style::Code)
     );
 }

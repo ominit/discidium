@@ -106,6 +106,7 @@ discidium-model = { path = "crates/discidium-model" }
 discidium-replay = { path = "crates/discidium-replay" }
 discidium-silent-typing = { path = "crates/discidium-silent-typing" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 
 axum = { default-features = false, features = [

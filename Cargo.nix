@@ -3186,6 +3186,10 @@ rec {
             packageId = "rune";
           }
           {
+            name = "rune-highlights";
+            packageId = "rune-highlights";
+          }
+          {
             name = "rune-notify";
             packageId = "rune-notify";
           }
@@ -14518,6 +14522,34 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "metal-backend" ];
       };
+      "rune-highlights" = rec {
+        crateName = "rune-highlights";
+        version = "0.0.1";
+        edition = "2024";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/anomalyco/rune";
+          rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91";
+          sha256 = "02abj4859c6s9h901kqxk8q06pznzii1l5y11k4x4fhq6z4809gg";
+        };
+        libName = "rune_highlights";
+        license = "MIT AND Apache-2.0";
+        dependencies = [
+          {
+            name = "unicode-ident";
+            packageId = "unicode-ident";
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "wasmparser";
+            packageId = "wasmparser";
+            usesDefaultFeatures = false;
+            features = [ "std" "simd" ];
+          }
+        ];
+
+      };
       "rune-image" = rec {
         crateName = "rune-image";
         version = "0.0.1";
@@ -19604,6 +19636,36 @@ rec {
           }
         ];
 
+      };
+      "wasmparser" = rec {
+        crateName = "wasmparser";
+        version = "0.245.1";
+        edition = "2021";
+        sha256 = "0plrsszvh0kicqich2663iv4pb0mw0kzr41qvyyvfa04xsnwj22g";
+        license = "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT";
+        authors = [
+          "Yury Delendik <ydelendik@mozilla.com>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "indexmap";
+            packageId = "indexmap";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "component-model" = [ "dep:semver" ];
+          "default" = [ "std" "validate" "serde" "features" "component-model" "hash-collections" "simd" ];
+          "hash-collections" = [ "dep:hashbrown" "dep:indexmap" ];
+          "serde" = [ "dep:serde" "indexmap?/serde" "hashbrown?/serde" ];
+          "std" = [ "indexmap?/std" ];
+        };
+        resolvedDefaultFeatures = [ "simd" "std" ];
       };
       "wayland-backend" = rec {
         crateName = "wayland-backend";
