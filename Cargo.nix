@@ -6613,9 +6613,9 @@ rec {
       };
       "jiff" = rec {
         crateName = "jiff";
-        version = "1.0.2";
+        version = "1.0.3";
         edition = "2024";
-        sha256 = "0dhjlipf8m5njp7fa5x0gmgc9hlzyggnjb9w5277kx7zp6zprry5";
+        sha256 = "0gsv93g57isz4xjh7d739zjikn4l1mxpixi5818ihs3baf4jwzqh";
         license = "Unlicense OR MIT";
         authors = [
           "Andrew Gallant <jamslam@gmail.com>"
@@ -6702,9 +6702,9 @@ rec {
       };
       "jiff-core" = rec {
         crateName = "jiff-core";
-        version = "1.0.1";
+        version = "1.0.2";
         edition = "2024";
-        sha256 = "1f5p6kk6cxlwkb2rhnasjl2cl95z4qah4cb2v56n6x4qb886md5n";
+        sha256 = "13zmvsh1sn4skdfhdl7z3m19xs7nw6g1lgr5halmdx1bvwz94k6l";
         libName = "jiff_core";
         license = "Unlicense OR MIT";
         authors = [
@@ -6729,9 +6729,9 @@ rec {
       };
       "jiff-static" = rec {
         crateName = "jiff-static";
-        version = "1.0.2";
+        version = "1.0.3";
         edition = "2024";
-        sha256 = "1a93mfy6yfv5ayqkzadc9hvb3rhq5djwybbbsm3k3gp54c5pl1p9";
+        sha256 = "1j7mhnhyw2d4xlzb756mn45w6z82y3w8xhi5p4r3wflyaqggg5j9";
         procMacro = true;
         libName = "jiff_static";
         license = "Unlicense OR MIT";
