@@ -167,6 +167,7 @@ pub struct ChannelItem {
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
+    pub typing: bool,
     pub voice: Vec<VoiceUser>,
 }
 
@@ -721,6 +722,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         unread: cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
         muted: cache.is_channel_muted(channel.id),
+        typing: !cache.typing(channel.id, Instant::now()).is_empty(),
         voice: Vec::new(),
     }
 }
@@ -759,7 +761,7 @@ fn guild_item(
         unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
         muted: cache.is_channel_muted(channel.id),
-
+        typing: !cache.typing(channel.id, Instant::now()).is_empty(),
         voice: cache
             .voice_members(channel)
             .into_iter()

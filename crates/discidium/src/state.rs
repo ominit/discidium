@@ -323,7 +323,8 @@ impl State {
             .snapshot
             .channel
             .as_ref()
-            .is_some_and(|channel| channel.typing.is_some());
+            .is_some_and(|channel| channel.typing.is_some())
+            || client.snapshot.channels.iter().any(|item| item.typing);
         if stale || typing {
             client.refresh();
             changed = true;
@@ -333,6 +334,7 @@ impl State {
             .channel
             .as_ref()
             .is_some_and(|channel| channel.typing.is_some())
+            || client.snapshot.channels.iter().any(|item| item.typing)
         {
             tx.wake_after(Duration::from_secs(1));
         }

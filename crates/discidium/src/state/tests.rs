@@ -1399,3 +1399,23 @@ fn spoiler_attachments_stay_hidden_until_clicked() {
     h.click("file-3160-0");
     h.frames_until(|rt| rt.find("lightbox").is_some());
 }
+
+#[test]
+fn direct_messages_show_when_someone_is_typing() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "TYPING_START",
+        serde_json::json!({"channel_id": "5000", "user_id": "1001", "timestamp": 1}),
+    );
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client
+                .snapshot
+                .channels
+                .iter()
+                .any(|item| item.id == ChannelId::new(5000) && item.typing)
+        })
+    });
+}

@@ -168,6 +168,9 @@ fn channel_row(item: &ChannelItem, platform_indicators: bool, images: &Images, p
     if platform_indicators && !item.platforms.is_empty() {
         entry = entry.child(platform_badges(&item.platforms, p));
     }
+    if item.typing && !item.selected {
+        entry = entry.child(text("•••").font(SMALL).color(p.muted));
+    }
     if item.mentions > 0 {
         entry = entry.child(badge(item.mentions, p));
     }
