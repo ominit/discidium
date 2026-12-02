@@ -113,3 +113,25 @@ fn mentions_become_pills_except_inside_code() {
         ]
     );
 }
+
+#[test]
+fn reads_quotes_headings_subtext_and_lists() {
+    let rendered =
+        render("# Title\n> quoted **bold**\n- one\n* two\n-# small print\nplain # not a heading");
+    assert_eq!(
+        rendered.text,
+        "Title\n▎ quoted bold\n• one\n• two\nsmall print\nplain # not a heading"
+    );
+    let found = styled(&rendered);
+    assert!(found.contains(&("Title", Style::Heading(1))));
+    assert!(found.contains(&("▎", Style::QuoteBar)));
+    assert!(found.contains(&("bold", Style::Bold)));
+    assert!(found.contains(&("small print", Style::Subtext)));
+
+    let all = render(">>> first\nsecond");
+    assert_eq!(all.text, "▎ first\n▎ second");
+
+    let code = render("```\n# not a heading\n```\n## after");
+    assert_eq!(code.text, "# not a heading\nafter");
+    assert!(styled(&code).contains(&("after", Style::Heading(2))));
+}

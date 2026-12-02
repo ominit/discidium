@@ -10,6 +10,9 @@ pub enum Style {
     Spoiler,
     Link,
     Mention,
+    Heading(u8),
+    Subtext,
+    QuoteBar,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -82,13 +85,66 @@ pub fn render(input: &str) -> Rendered {
 
 pub fn render_with(input: &str, names: &Names<'_>) -> Rendered {
     let mut out = Rendered::default();
-    parse(input, &mut out, names);
+    parse(input, &mut out, names, true);
     out
 }
 
-fn parse(input: &str, out: &mut Rendered, names: &Names<'_>) {
+#[derive(Default)]
+struct Lines {
+    checked: bool,
+    quote_all: bool,
+    style: Option<(usize, Style)>,
+}
+
+impl Lines {
+    fn close(&mut self, out: &mut Rendered) {
+        if let Some((start, style)) = self.style.take() {
+            out.styles.push((start, out.text.len(), style));
+        }
+    }
+
+    fn open<'a>(&mut self, rest: &'a str, out: &mut Rendered) -> &'a str {
+        self.checked = true;
+        let mut rest = rest;
+        if let Some(after) = rest.strip_prefix(">>> ") {
+            self.quote_all = true;
+            rest = after;
+        }
+        let quoted = self.quote_all || rest.starts_with("> ");
+        if quoted {
+            rest = rest.strip_prefix("> ").unwrap_or(rest);
+            push_styled(out, "▎", Style::QuoteBar);
+            out.text.push(' ');
+        }
+        for (marker, style) in [
+            ("### ", Style::Heading(3)),
+            ("## ", Style::Heading(2)),
+            ("# ", Style::Heading(1)),
+            ("-# ", Style::Subtext),
+        ] {
+            if let Some(after) = rest.strip_prefix(marker) {
+                self.style = Some((out.text.len(), style));
+                return after;
+            }
+        }
+        if let Some(after) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) {
+            out.text.push_str("• ");
+            return after;
+        }
+        rest
+    }
+}
+
+fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
     let mut rest = input;
-    while let Some(ch) = rest.chars().next() {
+    let mut lines = Lines::default();
+    while !rest.is_empty() {
+        if top && !lines.checked && (out.text.is_empty() || out.text.ends_with('\n')) {
+            rest = lines.open(rest, out);
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         if let Some((consumed, code)) = code_block(rest) {
             push_styled(out, code, Style::Code);
             rest = rest.get(consumed..).unwrap_or_default();
@@ -138,15 +194,20 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>) {
         }
         if let Some((consumed, inner, style)) = wrapped(rest, out.text.chars().last()) {
             let start = out.text.len();
-            parse(inner, out, names);
+            parse(inner, out, names, false);
 
             out.styles.push((start, out.text.len(), style));
             rest = rest.get(consumed..).unwrap_or_default();
             continue;
         }
+        if ch == '\n' {
+            lines.close(out);
+            lines.checked = false;
+        }
         out.text.push(ch);
         rest = rest.get(ch.len_utf8()..).unwrap_or_default();
     }
+    lines.close(out);
 }
 
 fn push_styled(out: &mut Rendered, text: &str, style: Style) {
@@ -160,11 +221,8 @@ fn code_block(rest: &str) -> Option<(usize, &str)> {
     let end = after.find("```")?;
     let body = after.get(..end)?;
     let body = match body.split_once('\n') {
-        Some((language, code))
-            if !language.is_empty() && !language.contains(char::is_whitespace) =>
-        {
-            code
-        }
+        Some((language, code)) if !language.contains(char::is_whitespace) => code,
+
         Some(_) | None => body,
     };
     Some((end + 6, body.trim_end_matches('\n')))

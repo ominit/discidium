@@ -514,6 +514,25 @@ fn styled(
                     weight: Some(500.0),
                     ..span
                 },
+                Style::Heading(level) => Span {
+                    weight: Some(700.0),
+                    size: Some(match level {
+                        1 => 22.0,
+                        2 => 19.0,
+                        _ => 17.0,
+                    }),
+                    ..span
+                },
+                Style::Subtext => Span {
+                    size: Some(12.0),
+                    color: Some(p.faint),
+                    ..span
+                },
+                Style::QuoteBar => Span {
+                    color: Some(p.faint),
+                    weight: Some(700.0),
+                    ..span
+                },
             }
         })
         .collect();
