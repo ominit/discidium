@@ -632,8 +632,8 @@ fn guild_channels_show_the_member_list() {
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("member-1001").is_some());
     assert!(h.rt.find("group-offline").is_some());
-    let subscribed =
-        h.rt.state
+    h.frames_until(|rt| {
+        rt.state
             .backend
             .replay
             .as_ref()
@@ -643,8 +643,8 @@ fn guild_channels_show_the_member_list() {
             .any(|payload| {
                 payload["op"] == 37
                     && payload["d"]["subscriptions"]["2000"]["channels"]["2101"].is_array()
-            });
-    assert!(subscribed);
+            })
+    });
 }
 
 #[test]
@@ -1249,4 +1249,48 @@ fn joining_by_invite_adds_the_server() {
     h.click("join-submit");
     assert!(h.rt.find("join-dialog").is_none());
     h.frames_until(|rt| guilds(rt) == before + 1);
+}
+
+#[test]
+fn setting_a_custom_status_saves_and_shares_it() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("status-picker");
+    h.frames_until(|rt| rt.find("custom-status").is_some());
+    h.rt.state
+        .status_field()
+        .replace_text("Writing a Discord client");
+    h.click("custom-status");
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    assert_eq!(
+        h.rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .custom_status
+            .as_deref(),
+        Some("Writing a Discord client")
+    );
+    h.frames_until(|rt| {
+        let fake = rt.state.backend.replay.as_ref().unwrap();
+        let saved = fake
+            .requests()
+            .iter()
+            .any(|request| request.path == "/users/@me/settings-proto/1");
+        let shared = fake.sent().iter().any(|payload| {
+            payload["op"] == 3
+                && payload["d"]["activities"]
+                    .as_array()
+                    .is_some_and(|activities| {
+                        activities.iter().any(|activity| {
+                            activity["type"] == 4 && activity["state"] == "Writing a Discord client"
+                        })
+                    })
+        });
+        saved && shared
+    });
 }

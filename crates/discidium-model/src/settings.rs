@@ -58,13 +58,14 @@ impl UserSettings {
 
     pub fn to_proto(&self) -> String {
         let settings = proto::Preloaded {
-            status: self.custom_status.as_ref().map(|text| proto::Status {
+            status: (self.has_status || self.custom_status.is_some()).then(|| proto::Status {
                 custom_status: Some(proto::CustomStatus {
-                    text: text.clone(),
+                    text: self.custom_status.clone().unwrap_or_default(),
                     expires_at_ms: self.custom_status_expires_ms.unwrap_or_default(),
                     ..proto::CustomStatus::default()
                 }),
             }),
+
             guild_folders: self.folders.as_ref().map(|folders| proto::Folders {
                 folders: folders
                     .iter()

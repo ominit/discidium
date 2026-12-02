@@ -151,6 +151,12 @@ impl Cache {
         self.me.as_ref()
     }
 
+    pub fn set_custom_status(&mut self, text: Option<String>) {
+        self.version = self.version.wrapping_add(1);
+        self.settings.custom_status = text;
+        self.settings.custom_status_expires_ms = None;
+    }
+
     pub fn custom_status(&self) -> Option<&str> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

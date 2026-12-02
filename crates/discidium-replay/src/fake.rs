@@ -523,6 +523,10 @@ fn fallback(
             Some((204, Value::Null))
         }
         ("PATCH", ["users", "@me", "guilds", _, "settings"]) => Some((200, json!({}))),
+        ("PATCH", ["users", "@me", "settings-proto", _]) => {
+            Some((200, json!({"settings": field("settings")})))
+        }
+
         ("POST", ["read-states", "ack-bulk"]) => Some((204, Value::Null)),
         ("POST", ["invites", code]) => {
             let guild = shared.next_snowflake().to_string();

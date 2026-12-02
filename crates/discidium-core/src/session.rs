@@ -389,6 +389,25 @@ impl Session {
         }
     }
 
+    pub fn set_custom_status(&self, text: Option<String>) {
+        let text = text.filter(|text| !text.trim().is_empty());
+        self.shared.cache_mut().set_custom_status(text.clone());
+        if !self.capabilities().search {
+            return;
+        }
+        let settings = discidium_model::UserSettings {
+            custom_status: text,
+            has_status: true,
+            ..discidium_model::UserSettings::default()
+        };
+        self.background_request(
+            Endpoint::UpdateSettingsProto {
+                settings: settings.to_proto(),
+            },
+            "change the custom status",
+        );
+    }
+
     pub fn join_invite(&self, code: String) {
         self.background_request(Endpoint::JoinInvite { code }, "join the server");
     }

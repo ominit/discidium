@@ -80,6 +80,7 @@ pub struct ClientScreen {
     pub draft: Draft,
     pub menu: Option<MessageId>,
     pub status_menu: bool,
+    pub status_field: TextEdit,
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
@@ -521,7 +522,11 @@ impl State {
             | ConnectionState::Connecting
             | ConnectionState::Reconnecting { .. } => {}
         }
+        let connected = connection == ConnectionState::Connected;
         client.connection = connection;
+        if connected {
+            self.push_activities();
+        }
     }
 
     pub fn login(&mut self) {
@@ -594,6 +599,8 @@ impl State {
             draft: Draft::Message,
             menu: None,
             status_menu: false,
+            status_field: TextEdit::new(""),
+
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),

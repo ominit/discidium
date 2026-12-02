@@ -135,6 +135,9 @@ pub enum Endpoint {
     JoinInvite {
         code: String,
     },
+    UpdateSettingsProto {
+        settings: String,
+    },
     SearchGuild {
         guild: GuildId,
         content: String,
@@ -179,7 +182,9 @@ impl Endpoint {
             | Self::MarkUnread { .. }
             | Self::JoinInvite { .. }
             | Self::AckBulk { .. } => Method::Post,
-            Self::EditMessage { .. } | Self::UpdateGuildSettings { .. } => Method::Patch,
+            Self::EditMessage { .. }
+            | Self::UpdateGuildSettings { .. }
+            | Self::UpdateSettingsProto { .. } => Method::Patch,
             Self::AddReaction { .. } | Self::AcceptFriend { .. } => Method::Put,
             Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. }
@@ -214,6 +219,7 @@ impl Endpoint {
             }
             Self::LeaveGuild { guild } => format!("/users/@me/guilds/{guild}"),
             Self::JoinInvite { code } => format!("/invites/{}", percent_encode(code)),
+            Self::UpdateSettingsProto { .. } => "/users/@me/settings-proto/1".to_owned(),
             Self::EditMessage {
                 channel, message, ..
             }
@@ -270,6 +276,9 @@ impl Endpoint {
             Self::MarkUnread { .. } => Ok(Some(r#"{"manual":true,"mention_count":0}"#.to_owned())),
             Self::LeaveGuild { .. } => Ok(Some(r#"{"lurking":false}"#.to_owned())),
             Self::JoinInvite { .. } => Ok(Some("{}".to_owned())),
+            Self::UpdateSettingsProto { settings } => {
+                serde_json::to_string(&serde_json::json!({ "settings": settings })).map(Some)
+            }
 
             Self::AcceptFriend { .. } => Ok(Some("{}".to_owned())),
             Self::AckBulk { read_states } => {

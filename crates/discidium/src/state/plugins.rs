@@ -4,7 +4,32 @@ impl State {
     pub fn toggle_status_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.status_menu = !client.status_menu;
+            let current = client
+                .session
+                .cache()
+                .custom_status()
+                .unwrap_or_default()
+                .to_owned();
+            client.status_field = TextEdit::new(current);
         }
+    }
+
+    pub fn status_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => &mut client.status_field,
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn save_custom_status(&mut self, clear: bool) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let text = (!clear).then(|| client.status_field.text.trim().to_owned());
+        client.status_menu = false;
+        client.session.set_custom_status(text);
+        client.refresh();
+        self.push_activities();
     }
 
     pub fn set_status(&mut self, status: discidium_core::model::Status) {
@@ -38,7 +63,15 @@ impl State {
     }
 
     pub(super) fn push_activities(&mut self) {
-        let activities = self.games.activities();
+        let custom =
+            self.client().and_then(|client| {
+                client.session.cache().custom_status().map(
+                    |text| serde_json::json!({"type": 4, "name": "Custom Status", "state": text}),
+                )
+            });
+        let activities: Vec<serde_json::Value> =
+            custom.into_iter().chain(self.games.activities()).collect();
+
         if let Some(client) = self.client()
             && let Err(error) = client
                 .session

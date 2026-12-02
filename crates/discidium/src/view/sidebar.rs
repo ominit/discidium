@@ -1,7 +1,7 @@
 use discidium_core::ConnectionState;
 use discidium_core::model::{ChannelId, Status};
 
-use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use super::{avatar, badge};
 use crate::images::Images;
@@ -358,6 +358,42 @@ fn status_menu(s: &State, p: &Palette) -> El {
         .gap(2.0)
         .fill(p.rail)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.separator);
+    if let Some(client) = s.client() {
+        menu = menu.child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .pb(6.0)
+                .center_y()
+                .child(
+                    text_input(&client.status_field, SMALL)
+                        .key("custom-status")
+                        .placeholder("Set a custom status", p.faint)
+                        .color(p.text)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .px(8.0)
+                        .py(6.0)
+                        .radius(4.0)
+                        .fill(p.input)
+                        .on_edit(|s: &mut State| s.status_field())
+                        .on_submit(|s: &mut State, _tx| s.save_custom_status(false)),
+                )
+                .child(
+                    el().key("clear-status")
+                        .size(24.0, 24.0)
+                        .radius(12.0)
+                        .center()
+                        .hover(p.hover)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Clear custom status")
+                        .on_press(|s: &mut State| s.save_custom_status(true))
+                        .child(text("✕").font(SMALL).color(p.muted)),
+                ),
+        );
+    }
     if s.dnd_idle.settings().enabled {
         return menu.child(
             text("Do not disturb, idle when away is managing your status.")
@@ -366,6 +402,7 @@ fn status_menu(s: &State, p: &Palette) -> El {
                 .wrap(),
         );
     }
+
     for status in [Status::Online, Status::Idle, Status::Dnd, Status::Invisible] {
         let label = crate::format::status_label(status);
 
