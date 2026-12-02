@@ -6,7 +6,10 @@ mod middleware;
 mod session;
 
 pub use account::{Account, AccountKind, Capabilities};
-pub use cache::{Cache, ChannelEntry, GuildInfo, MessageEntry, MessageState, Messages, RailEntry};
+pub use cache::{
+    ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, Cache, ChannelEntry, GuildInfo, MessageEntry,
+    MessageState, Messages, RailEntry,
+};
 pub use discidium_gateway as gateway;
 pub use discidium_http as http;
 pub use discidium_model as model;

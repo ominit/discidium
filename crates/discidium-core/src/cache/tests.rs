@@ -788,3 +788,33 @@ fn guild_settings_updates_replace_channel_mutes() {
     assert!(!muted(&cache, 111));
     assert!(cache.is_guild_muted(GuildId::new(100)));
 }
+
+#[test]
+fn notification_levels_decide_alerts() {
+    let mut cache = ready_cache();
+    let plain: Message =
+        serde_json::from_value(message("500", "111", &user("2", "friend"), "hello")).unwrap();
+    let mut everyone: Message =
+        serde_json::from_value(message("501", "111", &user("2", "friend"), "@everyone")).unwrap();
+    everyone.mention_everyone = true;
+    assert!(!cache.should_alert(&plain));
+    assert!(cache.should_alert(&everyone));
+    cache.apply(&event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        &json!({"guild_id": "100", "message_notifications": 0, "channel_overrides": []}),
+    ));
+    assert!(cache.should_alert(&plain));
+    cache.apply(&event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        &json!({"guild_id": "100", "message_notifications": 1, "suppress_everyone": true, "channel_overrides": []}),
+    ));
+    assert!(!cache.should_alert(&everyone));
+    cache.apply(&event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        &json!({"guild_id": "100", "message_notifications": 0, "channel_overrides": [{"channel_id": "111", "message_notifications": 2}]}),
+    ));
+    assert!(!cache.should_alert(&plain));
+    let dm: Message =
+        serde_json::from_value(message("502", "200", &user("2", "friend"), "psst")).unwrap();
+    assert!(cache.should_alert(&dm));
+}

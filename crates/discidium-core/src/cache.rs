@@ -133,6 +133,8 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    guild_alerts: BTreeMap<GuildId, (u8, bool)>,
+    channel_alerts: BTreeMap<ChannelId, u8>,
     loaded_forums: BTreeSet<ChannelId>,
     pins: BTreeMap<ChannelId, Vec<Message>>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
@@ -771,6 +773,7 @@ fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
 
 mod layout;
 pub use layout::RailEntry;
+pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
 use members::GuildMember;
 mod reactions;

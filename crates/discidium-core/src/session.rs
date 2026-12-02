@@ -359,6 +359,19 @@ impl Session {
         }
     }
 
+    pub fn set_guild_alerts(&self, guild: GuildId, level: u8) {
+        self.shared.cache_mut().set_guild_alerts(guild, level);
+        if self.capabilities().server_read_state {
+            self.background_request(
+                Endpoint::UpdateGuildSettings {
+                    guild,
+                    settings: serde_json::json!({ "message_notifications": level }),
+                },
+                "change the server's notifications",
+            );
+        }
+    }
+
     pub fn set_guild_muted(&self, guild: GuildId, muted: bool) {
         self.shared.cache_mut().set_guild_muted(guild, muted);
         if self.capabilities().server_read_state {

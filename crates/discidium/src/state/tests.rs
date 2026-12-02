@@ -1505,3 +1505,41 @@ fn unjoined_threads_offer_to_join() {
     h.click("join-thread");
     h.frames_until(|rt| rt.find("composer").is_some());
 }
+
+#[test]
+fn server_notifications_can_be_changed_from_the_menu() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.rt.frame(0.5);
+    let (x, y) = h.rt.find("guild-2000").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("alerts-all");
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| {
+                request.path == "/users/@me/guilds/2000/settings"
+                    && request
+                        .body
+                        .as_ref()
+                        .is_some_and(|body| body["message_notifications"] == 0)
+            })
+    });
+    let alerts =
+        h.rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .guilds()
+            .find(|guild| guild.id == GuildId::new(2000))
+            .unwrap()
+            .alerts;
+    assert_eq!(alerts, discidium_core::ALERT_ALL);
+}

@@ -19,16 +19,11 @@ pub struct Alert {
 }
 
 pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
-    let me = cache.me()?;
-    if message.author.id == me.id {
+    if !cache.should_alert(message) {
         return None;
     }
     let channel = cache.channel(message.channel_id)?;
-    let mentioned =
-        message.mention_everyone || message.mentions.iter().any(|user| user.id == me.id);
-    if !channel.kind.is_private() && !mentioned {
-        return None;
-    }
+
     let author = cache
         .user(message.author.id)
         .unwrap_or(&message.author)

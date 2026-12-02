@@ -34,6 +34,7 @@ pub struct Person {
 pub struct GuildItem {
     pub id: GuildId,
     pub muted: bool,
+    pub alerts: u8,
     pub icon: Option<String>,
     pub name: String,
     pub initials: String,
@@ -305,6 +306,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         GuildItem {
             id: guild.id,
             muted: cache.is_guild_muted(guild.id),
+            alerts: cache.guild_alerts(guild.id),
             icon: guild.icon_url(AVATAR_SIZE),
             initials: initials(&name),
             name,

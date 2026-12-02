@@ -146,6 +146,15 @@ impl State {
         client.session.join_invite(code);
     }
 
+    pub fn set_alerts(&mut self, guild: GuildId, level: u8) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        client.session.set_guild_alerts(guild, level);
+        client.refresh();
+    }
+
     pub fn close_context(&mut self) {
         if let Some(client) = self.client_mut() {
             client.context = None;

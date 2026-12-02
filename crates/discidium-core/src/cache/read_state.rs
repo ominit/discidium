@@ -92,7 +92,68 @@ impl Cache {
     }
 }
 
+pub const ALERT_ALL: u8 = 0;
+pub const ALERT_MENTIONS: u8 = 1;
+pub const ALERT_NOTHING: u8 = 2;
+const ALERT_INHERIT: u8 = 3;
+
 impl Cache {
+    pub fn guild_alerts(&self, guild: GuildId) -> u8 {
+        self.guild_alerts
+            .get(&guild)
+            .map_or(ALERT_MENTIONS, |(level, _)| *level)
+    }
+
+    pub fn set_guild_alerts(&mut self, guild: GuildId, level: u8) {
+        self.version = self.version.wrapping_add(1);
+        let entry = self
+            .guild_alerts
+            .entry(guild)
+            .or_insert((ALERT_MENTIONS, false));
+        entry.0 = level;
+    }
+
+    pub fn should_alert(&self, message: &Message) -> bool {
+        let Some(me) = self.me.as_ref() else {
+            return false;
+        };
+        if message.author.id == me.id {
+            return false;
+        }
+        let Some(channel) = self.channels.get(&message.channel_id) else {
+            return false;
+        };
+        if self.is_muted(channel) {
+            return false;
+        }
+        let Some(guild) = channel.guild_id else {
+            return true;
+        };
+        let (guild_level, suppress_everyone) = self
+            .guild_alerts
+            .get(&guild)
+            .copied()
+            .unwrap_or((ALERT_MENTIONS, false));
+        let level = self
+            .channel_alerts
+            .get(&channel.id)
+            .or_else(|| {
+                channel
+                    .parent_id
+                    .and_then(|parent| self.channel_alerts.get(&parent))
+            })
+            .copied()
+            .unwrap_or(guild_level);
+        match level {
+            ALERT_ALL => true,
+            ALERT_MENTIONS => {
+                let direct = message.mentions.iter().any(|user| user.id == me.id);
+                direct || (!suppress_everyone && self.mentions_me(message))
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_guild_muted(&self, guild: GuildId) -> bool {
         self.muted_guilds.contains(&guild)
     }
@@ -143,6 +204,13 @@ impl Cache {
                 u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
             });
         if let Some(guild) = settings.guild_id {
+            self.guild_alerts.insert(
+                guild,
+                (
+                    settings.message_notifications.unwrap_or(ALERT_MENTIONS),
+                    settings.suppress_everyone,
+                ),
+            );
             if settings.muted_at(now) {
                 self.muted_guilds.insert(guild);
             } else {
@@ -156,6 +224,14 @@ impl Cache {
             });
         }
         for channel in &settings.channel_overrides {
+            match channel.message_notifications {
+                Some(level) if level != ALERT_INHERIT => {
+                    self.channel_alerts.insert(channel.channel_id, level);
+                }
+                Some(_) | None => {
+                    self.channel_alerts.remove(&channel.channel_id);
+                }
+            }
             if channel.muted_at(now) {
                 self.muted_channels.insert(channel.channel_id);
             } else {

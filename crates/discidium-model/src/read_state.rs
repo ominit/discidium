@@ -53,6 +53,8 @@ pub struct ChannelOverride {
     pub muted: bool,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub mute_config: Option<MuteConfig>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub message_notifications: Option<u8>,
 }
 
 impl ChannelOverride {
@@ -91,6 +93,10 @@ pub struct GuildSettings {
     pub muted: bool,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub mute_config: Option<MuteConfig>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub message_notifications: Option<u8>,
+    #[serde(default)]
+    pub suppress_everyone: bool,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub channel_overrides: Vec<ChannelOverride>,
 }
