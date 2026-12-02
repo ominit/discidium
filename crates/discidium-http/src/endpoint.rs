@@ -118,6 +118,14 @@ pub enum Endpoint {
     AcceptFriend {
         user: discidium_model::UserId,
     },
+    JoinThread {
+        thread: ChannelId,
+    },
+    StartThread {
+        channel: ChannelId,
+        message: MessageId,
+        name: String,
+    },
     GetPins {
         channel: ChannelId,
     },
@@ -183,11 +191,14 @@ impl Endpoint {
             | Self::AckMessage { .. }
             | Self::MarkUnread { .. }
             | Self::JoinInvite { .. }
+            | Self::StartThread { .. }
             | Self::AckBulk { .. } => Method::Post,
             Self::EditMessage { .. }
             | Self::UpdateGuildSettings { .. }
             | Self::UpdateSettingsProto { .. } => Method::Patch,
-            Self::AddReaction { .. } | Self::AcceptFriend { .. } => Method::Put,
+            Self::AddReaction { .. } | Self::AcceptFriend { .. } | Self::JoinThread { .. } => {
+                Method::Put
+            }
             Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. }
             | Self::RemoveReaction { .. }
@@ -247,6 +258,10 @@ impl Endpoint {
             }
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
             Self::GetPins { channel } => format!("/channels/{channel}/pins"),
+            Self::JoinThread { thread } => format!("/channels/{thread}/thread-members/@me"),
+            Self::StartThread {
+                channel, message, ..
+            } => format!("/channels/{channel}/messages/{message}/threads"),
             Self::ForumPosts { channel } => format!(
                 "/channels/{channel}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=25&offset=0"
             ),
@@ -278,6 +293,12 @@ impl Endpoint {
             Self::MarkUnread { .. } => Ok(Some(r#"{"manual":true,"mention_count":0}"#.to_owned())),
             Self::LeaveGuild { .. } => Ok(Some(r#"{"lurking":false}"#.to_owned())),
             Self::JoinInvite { .. } => Ok(Some("{}".to_owned())),
+            Self::JoinThread { .. } => Ok(None),
+            Self::StartThread { name, .. } => serde_json::to_string(
+                &serde_json::json!({ "name": name, "auto_archive_duration": 1440 }),
+            )
+            .map(Some),
+
             Self::UpdateSettingsProto { settings } => {
                 serde_json::to_string(&serde_json::json!({ "settings": settings })).map(Some)
             }

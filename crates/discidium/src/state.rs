@@ -537,7 +537,7 @@ impl State {
         {
             notify::post(alert);
         }
-        if let ClientEvent::DmOpened { channel } = &event {
+        if let ClientEvent::ChannelOpened { channel } = &event {
             let channel = *channel;
             self.reveal_channel(channel);
             return;

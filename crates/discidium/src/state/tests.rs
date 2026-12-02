@@ -1221,7 +1221,7 @@ fn forums_list_their_posts_and_open_them() {
             .client()
             .is_some_and(|client| client.channel == Some(ChannelId::new(2120)))
     });
-    h.frames_until(|rt| rt.find("composer").is_some());
+    h.frames_until(|rt| rt.find("join-thread").is_some());
 }
 
 #[test]
@@ -1464,4 +1464,44 @@ fn a_second_account_can_be_added_and_switched_to() {
         Some(second)
     );
     assert_eq!(h.rt.state.other_accounts().count(), 0);
+}
+
+#[test]
+fn starting_a_thread_opens_it_under_the_channel() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3004").is_some());
+    let (x, y) = h.rt.find("msg-3004").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("thread-3004");
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            client
+                .channel
+                .is_some_and(|channel| channel != ChannelId::new(2101))
+                && client
+                    .snapshot
+                    .channel
+                    .as_ref()
+                    .is_some_and(|view| view.title.starts_with("#general › Talk is cheap"))
+        })
+    });
+}
+
+#[test]
+fn unjoined_threads_offer_to_join() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("channel-2104").is_some());
+    h.click("channel-2104");
+    h.frames_until(|rt| rt.find("post-2121").is_some());
+    h.click("post-2121");
+    h.frames_until(|rt| rt.find("join-thread").is_some());
+    assert!(h.rt.find("composer").is_none());
+    h.click("join-thread");
+    h.frames_until(|rt| rt.find("composer").is_some());
 }

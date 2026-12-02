@@ -74,6 +74,28 @@ impl Shared {
             .unwrap_or_else(|| json!({"id": id, "username": "someone"}))
     }
 
+    fn guild_of(&self, channel: &str) -> Value {
+        self.dispatches
+            .iter()
+            .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
+            .and_then(|ready| ready.pointer("/d/guilds"))
+            .and_then(Value::as_array)
+            .and_then(|guilds| {
+                guilds.iter().find(|guild| {
+                    guild
+                        .get("channels")
+                        .and_then(Value::as_array)
+                        .is_some_and(|channels| {
+                            channels.iter().any(|candidate| {
+                                candidate.get("id").and_then(Value::as_str) == Some(channel)
+                            })
+                        })
+                })
+            })
+            .and_then(|guild| guild.get("id").cloned())
+            .unwrap_or(Value::Null)
+    }
+
     fn next_snowflake(&self) -> u64 {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -540,6 +562,23 @@ fn fallback(
                 }),
             );
             Some((200, json!({"code": code, "guild": {"id": guild}})))
+        }
+        ("PUT", ["channels", thread, "thread-members", "@me"]) => {
+            let me = shared.me().get("id").cloned().unwrap_or(Value::Null);
+            shared.broadcast("THREAD_MEMBER_UPDATE", json!({"id": thread, "user_id": me}));
+            Some((204, Value::Null))
+        }
+        ("POST", ["channels", channel, "messages", _, "threads"]) => {
+            let thread = json!({
+                "id": shared.next_snowflake().to_string(),
+                "type": 11,
+                "parent_id": channel,
+                "guild_id": shared.guild_of(channel),
+                "name": field("name"),
+                "owner_id": shared.me().get("id").cloned().unwrap_or(Value::Null),
+                "thread_metadata": {"archived": false, "locked": false},
+            });
+            Some((201, thread))
         }
         ("DELETE", ["users", "@me", "guilds", id]) => {
             shared.broadcast("GUILD_DELETE", json!({"id": id}));

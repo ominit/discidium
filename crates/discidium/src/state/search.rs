@@ -116,7 +116,7 @@ impl ClientScreen {
             | ClientEvent::MessageSent { .. }
             | ClientEvent::SendFailed { .. }
             | ClientEvent::RequestFailed { .. }
-            | ClientEvent::DmOpened { .. }
+            | ClientEvent::ChannelOpened { .. }
             | ClientEvent::PinsLoaded { .. }
             | ClientEvent::ForumLoaded { .. }
             | ClientEvent::SearchResults { .. }

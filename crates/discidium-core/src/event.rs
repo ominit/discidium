@@ -36,7 +36,7 @@ pub enum ClientEvent {
         action: String,
         error: String,
     },
-    DmOpened {
+    ChannelOpened {
         channel: ChannelId,
     },
     PinsLoaded {

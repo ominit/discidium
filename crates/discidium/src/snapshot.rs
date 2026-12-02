@@ -208,6 +208,8 @@ pub struct ChannelView {
     pub can_send: bool,
     pub forum: Option<Forum>,
     pub detached: bool,
+    pub threadable: bool,
+    pub joinable: bool,
     pub reaction_choices: Vec<ReactionChoice>,
 }
 

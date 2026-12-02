@@ -250,6 +250,14 @@ pub(super) fn channel_view(
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),
         detached: state.is_some_and(|state| state.detached),
+        threadable: channel.guild_id.is_some()
+            && !channel.kind.is_thread()
+            && channel.kind.has_text()
+            && cache.me().is_some_and(|me| !me.bot),
+        joinable: channel.kind.is_thread()
+            && !channel.is_archived()
+            && !cache.is_joined(channel.id)
+            && cache.me().is_some_and(|me| !me.bot),
 
         typing,
     }

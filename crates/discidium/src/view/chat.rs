@@ -257,6 +257,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             .collect(),
                         images: &s.images,
                         compact: s.compact,
+                        threadable: channel.threadable,
                         highlighted: client
                             .is_some_and(|client| client.highlight == Some(message.id)),
                         picker: (picking == Some(message.id)).then(|| Picker {
@@ -424,6 +425,36 @@ fn completion_list(completion: &Completion, images: &Images, p: &Palette) -> El 
 
 fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
     let mut area = col().w_full().px(16.0).pb(16.0);
+    if channel.joinable {
+        return area.child(
+            row()
+                .key("thread-join-bar")
+                .w_full()
+                .padding(12.0)
+                .center_y()
+                .justify_between()
+                .radius(8.0)
+                .fill(p.sidebar)
+                .child(text("You aren't in this thread.").font(BODY).color(p.muted))
+                .child(
+                    row()
+                        .key("join-thread")
+                        .h(28.0)
+                        .px(12.0)
+                        .center_y()
+                        .radius(4.0)
+                        .fill(p.accent)
+                        .hover(p.hover)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Join thread")
+                        .focusable(true)
+                        .on_press(|s: &mut State| s.join_thread())
+                        .child(text("Join thread").font(SMALL).color(Color::WHITE)),
+                ),
+        );
+    }
+
     if !channel.can_send {
         return area.child(
             row()

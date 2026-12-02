@@ -420,6 +420,50 @@ impl Session {
         );
     }
 
+    pub fn join_thread(&self, thread: ChannelId) {
+        self.background_request(Endpoint::JoinThread { thread }, "join the thread");
+    }
+
+    pub fn start_thread(&self, channel: ChannelId, message: MessageId, name: String) {
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let started = shared
+                .request(Endpoint::StartThread {
+                    channel,
+                    message,
+                    name,
+                })
+                .await;
+            match started.and_then(|response| {
+                response
+                    .json::<discidium_model::Channel>()
+                    .map_err(Error::from)
+            }) {
+                Ok(thread) => {
+                    let id = thread.id;
+                    let mut cache = shared.cache_mut();
+                    let me = cache.me().map(|me| me.id);
+                    if let Some(guild) = thread.guild_id {
+                        cache.add_threads(
+                            guild,
+                            std::slice::from_ref(&thread),
+                            &[discidium_model::ThreadMember {
+                                id: Some(id),
+                                user_id: me,
+                            }],
+                        );
+                    }
+                    drop(cache);
+                    shared.publish(&ClientEvent::ChannelOpened { channel: id });
+                }
+                Err(error) => shared.publish(&ClientEvent::RequestFailed {
+                    action: "start the thread".to_owned(),
+                    error: error.to_string(),
+                }),
+            }
+        });
+    }
+
     pub fn join_invite(&self, code: String) {
         self.background_request(Endpoint::JoinInvite { code }, "join the server");
     }
@@ -499,7 +543,7 @@ impl Session {
                     shared
                         .cache_mut()
                         .apply(&Event::ChannelCreate(Box::new(channel)));
-                    shared.publish(&ClientEvent::DmOpened { channel: id });
+                    shared.publish(&ClientEvent::ChannelOpened { channel: id });
                 }
                 Err(error) => shared.publish(&ClientEvent::RequestFailed {
                     action: "open the conversation".to_owned(),

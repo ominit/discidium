@@ -1,5 +1,7 @@
 use super::*;
 
+const THREAD_NAME_LIMIT: usize = 80;
+
 impl State {
     pub fn send(&mut self) {
         let Some(client) = self.client_mut() else {
@@ -328,6 +330,33 @@ impl State {
     pub fn dismiss_notice(&mut self) {
         if let Some(client) = self.client_mut() {
             client.notice = None;
+        }
+    }
+
+    pub fn start_thread(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        let name: String = client
+            .message(message)
+            .map(|item| item.content.lines().next().unwrap_or_default().to_owned())
+            .filter(|line| !line.trim().is_empty())
+            .unwrap_or_else(|| "New thread".to_owned())
+            .chars()
+            .take(THREAD_NAME_LIMIT)
+            .collect();
+        client.menu = None;
+        client.session.start_thread(channel, message, name);
+    }
+
+    pub fn join_thread(&mut self) {
+        if let Some(client) = self.client()
+            && let Some(channel) = client.channel
+        {
+            client.session.join_thread(channel);
         }
     }
 

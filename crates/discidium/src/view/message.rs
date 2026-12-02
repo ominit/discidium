@@ -26,6 +26,7 @@ pub(super) struct RowView<'a> {
     pub(super) images: &'a Images,
     pub(super) highlighted: bool,
     pub(super) compact: bool,
+    pub(super) threadable: bool,
 
     pub(super) revealed: bool,
 }
@@ -305,7 +306,7 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         );
     }
     if view.menu_open {
-        body = body.child(actions(message, view.confirming, p));
+        body = body.child(actions(message, view.confirming, view.threadable, p));
     }
     if let Some(choices) = &view.picker {
         body = body.child(picker(message.id, choices, p));
@@ -414,13 +415,14 @@ fn action(key: String, label: &str, color: Color, p: &Palette) -> El {
         .child(text(label.to_owned()).font(SMALL).color(color))
 }
 
-fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
+fn actions(message: &MessageItem, confirming: bool, threadable: bool, p: &Palette) -> El {
     let id = message.id;
     let raw = message.raw.clone();
     let link = message.link.clone();
 
     let mut bar = row()
         .key("message-actions")
+        .flex_wrap()
         .pt(4.0)
         .gap(6.0)
         .child(
@@ -451,6 +453,12 @@ fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
                 },
             ),
         );
+    if threadable && message.delivery == Delivery::Sent {
+        bar = bar.child(
+            action(format!("thread-{id}"), "Start thread", p.text, p)
+                .on_press(move |s: &mut State| s.start_thread(id)),
+        );
+    }
     if !message.own {
         let author = message.author_id;
         bar = bar.child(
