@@ -454,7 +454,29 @@ fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &P
                 .justify_between()
                 .radius(8.0)
                 .fill(p.sidebar)
-                .child(text(label).font(SMALL).color(p.muted))
+                .child(text(label).font(SMALL).color(p.muted).grow(1.0))
+                .children(match client.draft {
+                    Draft::Reply { ping, .. } => Some(
+                        row()
+                            .key("reply-ping")
+                            .h(24.0)
+                            .px(8.0)
+                            .center_y()
+                            .radius(4.0)
+                            .hover(p.hover)
+                            .cursor(Cursor::Pointer)
+                            .role("switch")
+                            .label("Mention the author")
+                            .focusable(true)
+                            .on_press(|s: &mut State| s.toggle_reply_ping())
+                            .child(
+                                text(if ping { "@ On" } else { "@ Off" })
+                                    .font(SMALL)
+                                    .color(if ping { p.link } else { p.faint }),
+                            ),
+                    ),
+                    Draft::Message | Draft::Edit { .. } => None,
+                })
                 .child(
                     row()
                         .key("cancel-draft")

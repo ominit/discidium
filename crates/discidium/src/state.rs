@@ -65,8 +65,14 @@ impl LoginForm {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draft {
     Message,
-    Reply { id: MessageId, author: String },
-    Edit { id: MessageId },
+    Reply {
+        id: MessageId,
+        author: String,
+        ping: bool,
+    },
+    Edit {
+        id: MessageId,
+    },
 }
 
 pub struct ClientScreen {

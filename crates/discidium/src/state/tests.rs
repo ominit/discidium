@@ -1294,3 +1294,42 @@ fn setting_a_custom_status_saves_and_shares_it() {
         saved && shared
     });
 }
+
+#[test]
+fn replies_can_skip_pinging_the_author() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let (x, y) = h.rt.find("msg-3005").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("reply-3005");
+    h.click("reply-ping");
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Text("quietly".into()),
+        mods: Mods::default(),
+    });
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| {
+                request.path == "/channels/2101/messages"
+                    && request.body.as_ref().is_some_and(|body| {
+                        body["content"] == "quietly"
+                            && body["allowed_mentions"]["replied_user"] == false
+                    })
+            })
+    });
+}

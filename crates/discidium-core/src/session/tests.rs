@@ -262,7 +262,14 @@ async fn replies_edits_and_deletes() {
     .await;
 
     let nonce = session
-        .send_message(channel, "agreed".to_owned(), Some(MessageId::new(3005)))
+        .send_message(
+            channel,
+            "agreed".to_owned(),
+            Some(ReplyTo {
+                message: MessageId::new(3005),
+                ping: false,
+            }),
+        )
         .unwrap();
     let ClientEvent::MessageSent { id, .. } = wait_for(
         &mut events,
@@ -277,10 +284,10 @@ async fn replies_edits_and_deletes() {
         .into_iter()
         .find(|request| request.method == "POST" && request.path.ends_with("/messages"))
         .unwrap();
-    assert_eq!(
-        reply.body.unwrap()["message_reference"]["message_id"],
-        "3005"
-    );
+    let body = reply.body.unwrap();
+    assert_eq!(body["message_reference"]["message_id"], "3005");
+    assert_eq!(body["allowed_mentions"]["replied_user"], false);
+
     let sent = session.cache().messages(channel).cloned().unwrap();
     let entry = sent
         .entries()

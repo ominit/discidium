@@ -67,6 +67,12 @@ impl SessionConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub message: MessageId,
+    pub ping: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchScope {
     Guild(GuildId),
     Channel(ChannelId),
@@ -237,7 +243,7 @@ impl Session {
         &self,
         channel: ChannelId,
         content: String,
-        reply_to: Option<MessageId>,
+        reply_to: Option<ReplyTo>,
     ) -> Option<MessageId> {
         let nonce = MessageId::from_timestamp_ms(now_ms());
         if !self
@@ -256,9 +262,15 @@ impl Session {
                     nonce: Some(nonce.to_string()),
                     tts: false,
                     flags: 0,
-                    message_reference: reply_to.map(|message_id| MessageReference {
-                        message_id,
+                    message_reference: reply_to.map(|reply| MessageReference {
+                        message_id: reply.message,
                         channel_id: channel,
+                    }),
+                    allowed_mentions: reply_to.filter(|reply| !reply.ping).map(|_| {
+                        serde_json::json!({
+                            "parse": ["users", "roles", "everyone"],
+                            "replied_user": false,
+                        })
                     }),
                 },
             };
@@ -954,6 +966,7 @@ async fn upload(shared: &Shared, channel: ChannelId, content: String, files: Vec
             tts: false,
             flags: 0,
             message_reference: None,
+            allowed_mentions: None,
         },
         files,
     };

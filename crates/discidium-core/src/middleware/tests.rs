@@ -38,6 +38,7 @@ fn message() -> Outbound {
             nonce: None,
             tts: false,
             message_reference: None,
+            allowed_mentions: None,
             flags: 0,
         },
     })

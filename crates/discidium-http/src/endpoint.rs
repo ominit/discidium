@@ -41,6 +41,8 @@ pub struct CreateMessage {
     pub flags: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_reference: Option<MessageReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_mentions: Option<serde_json::Value>,
 }
 
 #[derive(Clone, PartialEq, Eq)]

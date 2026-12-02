@@ -31,7 +31,7 @@ impl State {
                 client.refresh();
                 return;
             }
-            Draft::Reply { id, .. } => Some(id),
+            Draft::Reply { id, ping, .. } => Some(discidium_core::ReplyTo { message: id, ping }),
             Draft::Message => None,
         };
         if client
@@ -95,8 +95,17 @@ impl State {
         client.draft = Draft::Reply {
             id: message,
             author,
+            ping: true,
         };
         client.composer.focused = true;
+    }
+
+    pub fn toggle_reply_ping(&mut self) {
+        if let Some(client) = self.client_mut()
+            && let Draft::Reply { ping, .. } = &mut client.draft
+        {
+            *ping = !*ping;
+        }
     }
 
     pub fn start_edit(&mut self, message: MessageId) {
