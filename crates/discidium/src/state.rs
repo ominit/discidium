@@ -34,7 +34,7 @@ pub enum Inbox {
         session: SessionId,
         event: ClientEvent,
     },
-    StoredAccounts(Vec<Account>),
+    StoredAccounts(Option<Vec<Account>>),
     OpenChannel(ChannelId),
     Avatar {
         url: String,
@@ -180,6 +180,7 @@ pub struct State {
     title: String,
     scratch: TextEdit,
     parked: Vec<ClientScreen>,
+    keychain_writable: bool,
 }
 
 impl State {
@@ -212,6 +213,7 @@ impl State {
             title: String::new(),
             scratch: TextEdit::new(""),
             parked: Vec::new(),
+            keychain_writable: true,
         };
         if state.backend.notifications {
             notify::on_click(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
@@ -307,18 +309,11 @@ impl State {
         {
             client.session.ack(channel);
         }
+        let mut wanted_presence = None;
         if client.connection == ConnectionState::Connected {
             let now = Instant::now();
             let last_input = activity.last_activity(rune::last_input(), started, now);
-            if let Some(wanted) = dnd_idle.tick(now, last_input, unix_ms())
-                && let Err(error) = client.session.update_presence(|presence| {
-                    presence.status = wanted.status;
-                    presence.afk = wanted.afk;
-                    presence.since = wanted.since;
-                })
-            {
-                warn!(%error, "could not update the presence");
-            }
+            wanted_presence = dnd_idle.tick(now, last_input, unix_ms());
         }
         if dnd_idle.settings().enabled {
             tx.wake_after(Duration::from_secs(15));
@@ -349,6 +344,22 @@ impl State {
             && client.session.cache().pins(channel).is_none()
         {
             client.session.load_pins(channel);
+        }
+        if let Some(wanted) = wanted_presence {
+            let sessions = self
+                .client()
+                .into_iter()
+                .chain(self.parked.iter())
+                .filter(|client| client.connection == ConnectionState::Connected);
+            for client in sessions {
+                if let Err(error) = client.session.update_presence(|presence| {
+                    presence.status = wanted.status;
+                    presence.afk = wanted.afk;
+                    presence.since = wanted.since;
+                }) {
+                    warn!(%error, "could not update the presence");
+                }
+            }
         }
         if changed {
             self.request_images();
@@ -474,6 +485,10 @@ impl State {
     fn receive(&mut self, message: Inbox) {
         match message {
             Inbox::StoredAccounts(accounts) => {
+                if accounts.is_none() {
+                    self.keychain_writable = false;
+                }
+                let accounts = accounts.unwrap_or_default();
                 if accounts.is_empty() && matches!(self.screen, Screen::Starting) {
                     self.screen = Screen::Login(Box::new(LoginForm::new(None)));
                 }
@@ -499,6 +514,11 @@ impl State {
             && self.desktop_notifications
             && !self.dnd_idle.suppresses_notifications();
         let dnd_idle = Arc::clone(&self.dnd_idle);
+        if let ClientEvent::Gateway(gateway) = &event
+            && matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_))
+        {
+            self.push_activities();
+        }
         if self
             .client()
             .is_none_or(|client| client.session.id() != session)
@@ -530,20 +550,21 @@ impl State {
         let ClientEvent::Connection(connection) = event else {
             return;
         };
-        let mut save_accounts = false;
+        let mut remember = false;
         match &connection {
             ConnectionState::Connected => {
                 client.connected_once = true;
                 dnd_idle.reset_sent();
                 if client.save_on_connect && keychain {
                     client.save_on_connect = false;
-                    save_accounts = true;
+                    remember = true;
                 }
             }
             ConnectionState::Failed { reason } if !client.connected_once => {
                 let mut form = LoginForm::new(Some(reason.clone()));
                 form.adding = !self.parked.is_empty();
                 self.screen = Screen::Login(Box::new(form));
+                self.save_accounts();
                 return;
             }
 
@@ -553,8 +574,8 @@ impl State {
         }
         let connected = connection == ConnectionState::Connected;
         client.connection = connection;
-        if save_accounts {
-            keychain::save(self.accounts());
+        if remember {
+            self.save_accounts();
         }
         if connected {
             self.push_activities();
@@ -575,6 +596,15 @@ impl State {
         } else {
             AccountKind::User
         };
+        if let Some(index) = self
+            .parked
+            .iter()
+            .position(|client| client.session_token() == token)
+        {
+            let existing = self.parked.remove(index);
+            self.screen = Screen::Client(Box::new(existing));
+            return;
+        }
         self.start_session(Account { kind, token }, true, true);
     }
 
@@ -604,7 +634,13 @@ impl State {
         let session = match started {
             Ok(session) => session,
             Err(error) => {
-                self.screen = Screen::Login(Box::new(LoginForm::new(Some(error.to_string()))));
+                if !activate {
+                    warn!(%error, "could not start a saved account");
+                    return;
+                }
+                let mut form = LoginForm::new(Some(error.to_string()));
+                form.adding = !self.parked.is_empty();
+                self.screen = Screen::Login(Box::new(form));
                 return;
             }
         };
@@ -679,6 +715,12 @@ impl State {
         self.screen = Screen::Client(Box::new(client));
     }
 
+    fn save_accounts(&self) {
+        if self.backend.keychain && self.keychain_writable {
+            keychain::save(self.accounts());
+        }
+    }
+
     fn accounts(&self) -> Vec<(AccountKind, String)> {
         self.client()
             .into_iter()
@@ -703,14 +745,22 @@ impl State {
         {
             notify::post(alert);
         }
+        if let ClientEvent::Connection(ConnectionState::Failed { .. }) = event
+            && !client.connected_once
+        {
+            self.parked.retain(|client| client.session.id() != session);
+            self.save_accounts();
+            return;
+        }
         if let ClientEvent::Connection(connection) = event {
             client.connection = connection.clone();
             if *connection == ConnectionState::Connected {
                 client.connected_once = true;
                 if client.save_on_connect && keychain {
                     client.save_on_connect = false;
-                    keychain::save(self.accounts());
+                    self.save_accounts();
                 }
+                self.push_activities();
             }
         }
     }
@@ -756,14 +806,13 @@ impl State {
     pub fn logout(&mut self) {
         self.screen = match self.parked.pop() {
             Some(mut next) => {
+                next.status_menu = false;
                 next.refresh();
                 Screen::Client(Box::new(next))
             }
             None => Screen::Login(Box::new(LoginForm::new(None))),
         };
-        if self.backend.keychain {
-            keychain::save(self.accounts());
-        }
+        self.save_accounts();
     }
 }
 
@@ -811,15 +860,23 @@ impl ClientScreen {
         self.snapshot = snapshot;
     }
 
+    pub(super) fn leave_channel(&mut self) {
+        let Some(previous) = self.channel.take() else {
+            return;
+        };
+        let editing = matches!(self.draft, Draft::Edit { .. });
+        if !editing && !self.composer.text.trim().is_empty() {
+            self.drafts.insert(previous, self.composer.clone());
+        } else {
+            self.drafts.remove(&previous);
+        }
+        self.composer = TextEdit::new("");
+        self.draft = Draft::Message;
+    }
+
     fn open(&mut self, channel: ChannelId) {
-        if let Some(previous) = self.channel
-            && previous != channel
-        {
-            if self.draft == Draft::Message && !self.composer.text.trim().is_empty() {
-                self.drafts.insert(previous, self.composer.clone());
-            } else {
-                self.drafts.remove(&previous);
-            }
+        if self.channel != Some(channel) {
+            self.leave_channel();
         }
         self.settings_open = false;
         self.draft = Draft::Message;

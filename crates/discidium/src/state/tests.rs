@@ -1372,6 +1372,10 @@ fn unsent_text_stays_with_its_channel() {
     assert!(h.rt.state.client().unwrap().composer.text.is_empty());
     h.click("channel-2101");
     assert_eq!(h.rt.state.client().unwrap().composer.text, "half a thought");
+    h.click("home");
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    assert_eq!(h.rt.state.client().unwrap().composer.text, "half a thought");
 }
 
 #[test]

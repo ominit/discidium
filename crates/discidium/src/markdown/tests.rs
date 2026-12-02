@@ -194,3 +194,17 @@ fn highlights_code_blocks_with_a_language() {
             .all(|(_, style)| *style == Style::Code)
     );
 }
+
+#[test]
+fn masked_links_keep_parentheses_and_never_disguise_urls() {
+    let rendered = render("[Rust](https://en.wikipedia.org/wiki/Rust_(language)) ok");
+    assert_eq!(rendered.text, "Rust ok");
+    let (start, end, _) = *rendered.styles.first().unwrap();
+    assert_eq!(
+        rendered.link_target(start, end),
+        Some("https://en.wikipedia.org/wiki/Rust_(language)")
+    );
+    let disguised = render("[https://good.example](https://evil.example)");
+    assert!(disguised.targets.is_empty());
+    assert!(disguised.text.contains("https://evil.example"));
+}

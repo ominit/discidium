@@ -249,9 +249,26 @@ fn masked_link(rest: &str) -> Option<(usize, &str, &str)> {
     let close = after.find("](")?;
     let label = after.get(..close)?;
     let tail = after.get(close + 2..)?;
-    let end = tail.find(')')?;
+    let mut depth = 0_u32;
+    let end = tail.char_indices().find_map(|(index, c)| match c {
+        '(' => {
+            depth += 1;
+            None
+        }
+        ')' if depth == 0 => Some(index),
+        ')' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    })?;
     let url = tail.get(..end)?.trim_matches(['<', '>']);
+    let label_is_url = {
+        let label = label.trim();
+        label.starts_with("https://") || label.starts_with("http://")
+    };
     let valid = !label.trim().is_empty()
+        && !label_is_url
         && !label.contains(['[', ']', '\n'])
         && (url.starts_with("https://") || url.starts_with("http://"))
         && !url.contains(char::is_whitespace);

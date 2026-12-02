@@ -398,11 +398,10 @@ fn status_menu(s: &State, p: &Palette) -> El {
         );
     }
     for (index, other) in s.other_accounts().enumerate() {
-        let name = other
-            .snapshot
-            .me
-            .as_ref()
-            .map_or_else(|| "Another account".to_owned(), |me| me.name.clone());
+        let name = other.session.cache().me().map_or_else(
+            || "Another account".to_owned(),
+            |me| me.display_name().to_owned(),
+        );
         menu = menu.child(
             row()
                 .key(format!("account-{index}"))

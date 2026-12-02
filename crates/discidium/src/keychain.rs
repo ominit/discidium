@@ -1,4 +1,5 @@
-use std::sync::mpsc::Sender;
+use std::sync::OnceLock;
+use std::sync::mpsc::{Sender, channel};
 
 use discidium_core::{Account, AccountKind};
 use rune::credentials::Credentials;
@@ -59,11 +60,11 @@ pub fn encode(accounts: &[(AccountKind, String)]) -> Vec<u8> {
 pub fn load(inbox: Sender<Inbox>, wake: Wake) {
     std::thread::spawn(move || {
         let accounts = match Credentials::system().read(SERVICE) {
-            Ok(Some(credential)) => decode(credential.account(), credential.secret()),
-            Ok(None) => Vec::new(),
+            Ok(Some(credential)) => Some(decode(credential.account(), credential.secret())),
+            Ok(None) => Some(Vec::new()),
             Err(error) => {
-                warn!(%error, "could not read the saved token");
-                Vec::new()
+                warn!(%error, "could not read the saved tokens");
+                None
             }
         };
         if inbox.send(Inbox::StoredAccounts(accounts)).is_ok() {
@@ -73,16 +74,26 @@ pub fn load(inbox: Sender<Inbox>, wake: Wake) {
 }
 
 pub fn save(accounts: Vec<(AccountKind, String)>) {
-    std::thread::spawn(move || {
-        let result = if accounts.is_empty() {
-            Credentials::system().delete(SERVICE)
-        } else {
-            Credentials::system().write(SERVICE, LIST, &encode(&accounts))
-        };
-        if let Err(error) = result {
-            warn!(%error, "could not save the tokens");
-        }
+    static WRITER: OnceLock<Sender<Vec<(AccountKind, String)>>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (sender, receiver) = channel::<Vec<(AccountKind, String)>>();
+        std::thread::spawn(move || {
+            for accounts in receiver {
+                let result = if accounts.is_empty() {
+                    Credentials::system().delete(SERVICE)
+                } else {
+                    Credentials::system().write(SERVICE, LIST, &encode(&accounts))
+                };
+                if let Err(error) = result {
+                    warn!(%error, "could not save the tokens");
+                }
+            }
+        });
+        sender
     });
+    if writer.send(accounts).is_err() {
+        warn!("the token writer stopped");
+    }
 }
 
 #[cfg(test)]

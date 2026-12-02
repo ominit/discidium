@@ -4,7 +4,7 @@ impl State {
     pub fn select_home(&mut self) {
         if let Some(client) = self.client_mut() {
             client.place = Place::Home;
-            client.channel = None;
+            client.leave_channel();
             client.search = None;
             client.refresh();
         }
@@ -15,7 +15,7 @@ impl State {
             return;
         };
         client.place = Place::Guild(guild);
-        client.channel = None;
+        client.leave_channel();
         client.search = None;
         client.refresh();
         let first = client
@@ -32,7 +32,7 @@ impl State {
     pub fn show_friends(&mut self, tab: Option<crate::snapshot::FriendsTab>) {
         if let Some(client) = self.client_mut() {
             client.place = Place::Home;
-            client.channel = None;
+            client.leave_channel();
             client.settings_open = false;
             if let Some(tab) = tab {
                 client.friends_tab = tab;
@@ -402,6 +402,18 @@ impl State {
     }
 
     pub(super) fn reveal_channel(&mut self, channel: ChannelId) {
+        let elsewhere = self
+            .client()
+            .is_none_or(|client| client.session.cache().channel(channel).is_none());
+        let owner = if elsewhere {
+            self.other_accounts()
+                .position(|other| other.session.cache().channel(channel).is_some())
+        } else {
+            None
+        };
+        if let Some(index) = owner {
+            self.switch_account(index);
+        }
         let Some(client) = self.client_mut() else {
             return;
         };

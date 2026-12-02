@@ -73,21 +73,23 @@ impl State {
     }
 
     pub(super) fn push_activities(&mut self) {
-        let custom =
-            self.client().and_then(|client| {
+        let games = self.games.activities();
+        for client in self.client().into_iter().chain(self.other_accounts()) {
+            if client.connection != ConnectionState::Connected {
+                continue;
+            }
+            let custom =
                 client.session.cache().custom_status().map(
                     |text| serde_json::json!({"type": 4, "name": "Custom Status", "state": text}),
-                )
-            });
-        let activities: Vec<serde_json::Value> =
-            custom.into_iter().chain(self.games.activities()).collect();
-
-        if let Some(client) = self.client()
-            && let Err(error) = client
+                );
+            let activities: Vec<serde_json::Value> =
+                custom.into_iter().chain(games.iter().cloned()).collect();
+            if let Err(error) = client
                 .session
                 .update_presence(|presence| presence.activities = activities)
-        {
-            warn!(%error, "could not update the game activity");
+            {
+                warn!(%error, "could not update the activities");
+            }
         }
     }
 
