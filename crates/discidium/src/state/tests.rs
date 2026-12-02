@@ -341,10 +341,38 @@ fn shares_the_running_game_until_turned_off() {
                 })
         })
     };
-    h.frames_until(|rt| playing(rt, true));
+    let wait = |h: &mut Harness, wanted: bool| {
+        for _ in 0..500 {
+            h.rt.frame(1.0 / 60.0);
+            if playing(&h.rt, wanted) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let presences: Vec<serde_json::Value> =
+            h.rt.state
+                .backend
+                .replay
+                .as_ref()
+                .map(|fake| {
+                    fake.sent()
+                        .into_iter()
+                        .filter(|payload| payload["op"] == 3)
+                        .map(|payload| payload["d"]["activities"].clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+        panic!(
+            "sharing never became {wanted}: playing {:?}, sharing {}, connection {:?}, presences {presences:?}",
+            h.rt.state.games.playing(),
+            h.rt.state.games.sharing,
+            h.rt.state.client().map(|client| client.connection.clone()),
+        );
+    };
+    wait(&mut h, true);
     assert_eq!(h.rt.state.games.playing(), Some("Test Game"));
     h.click("game-activity");
-    h.frames_until(|rt| playing(rt, false));
+    wait(&mut h, false);
 }
 
 #[test]
