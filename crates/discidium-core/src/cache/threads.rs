@@ -1,3 +1,4 @@
+use discidium_model::ThreadMember;
 use discidium_model::gateway::{ThreadListSync, ThreadMembersUpdate};
 
 use super::*;
@@ -103,5 +104,54 @@ impl Cache {
         if update.removed_member_ids.contains(&me) {
             self.joined_threads.remove(&update.id);
         }
+    }
+}
+
+impl Cache {
+    pub fn add_threads(&mut self, guild: GuildId, threads: &[Channel], members: &[ThreadMember]) {
+        self.version = self.version.wrapping_add(1);
+        for thread in threads {
+            let mut thread = thread.clone();
+            thread.guild_id = Some(guild);
+            self.insert_thread(thread);
+        }
+        for member in members {
+            if let Some(thread) = member.id {
+                self.joined_threads.insert(thread);
+            }
+        }
+    }
+
+    pub fn mark_forum_loaded(&mut self, forum: ChannelId) {
+        self.version = self.version.wrapping_add(1);
+        self.loaded_forums.insert(forum);
+    }
+
+    pub fn forum_loaded(&self, forum: ChannelId) -> bool {
+        self.loaded_forums.contains(&forum)
+    }
+
+    pub fn forum_posts(&self, forum: &Channel) -> Vec<&Channel> {
+        let Some(info) = forum.guild_id.and_then(|guild| self.guilds.get(&guild)) else {
+            return Vec::new();
+        };
+        let mut posts: Vec<&Channel> = info
+            .channels
+            .iter()
+            .filter_map(|id| self.channels.get(id))
+            .filter(|thread| {
+                thread.kind.is_thread()
+                    && thread.parent_id == Some(forum.id)
+                    && !thread.is_archived()
+            })
+            .collect();
+        posts.sort_by_key(|thread| {
+            std::cmp::Reverse(
+                thread
+                    .last_message_id
+                    .map_or(thread.id.get(), |id| id.get()),
+            )
+        });
+        posts
     }
 }

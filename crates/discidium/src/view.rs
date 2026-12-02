@@ -1,5 +1,6 @@
 mod chat;
 mod context;
+mod forum;
 mod friends;
 mod lightbox;
 mod login;

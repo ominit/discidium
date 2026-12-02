@@ -308,6 +308,7 @@ pub struct ChannelView {
     pub reached_start: bool,
     pub typing: Option<String>,
     pub can_send: bool,
+    pub forum: Option<Forum>,
     pub detached: bool,
     pub reaction_choices: Vec<ReactionChoice>,
 }
@@ -582,6 +583,49 @@ fn pin_items(cache: &Cache, channel: ChannelId, today: &ZonedDateTime) -> Option
     )
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forum {
+    pub loaded: bool,
+    pub posts: Vec<PostItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostItem {
+    pub id: ChannelId,
+    pub title: String,
+    pub author: Option<String>,
+    pub replies: u32,
+    pub activity: String,
+    pub unread: bool,
+}
+
+fn post_items(cache: &Cache, forum: &Channel, today: &ZonedDateTime) -> Vec<PostItem> {
+    cache
+        .forum_posts(forum)
+        .into_iter()
+        .map(|post| PostItem {
+            id: post.id,
+            title: post.name.clone().unwrap_or_default(),
+            author: post.owner_id.map(|owner| {
+                forum
+                    .guild_id
+                    .and_then(|guild| cache.nickname(guild, owner))
+                    .or_else(|| cache.user(owner).map(User::display_name))
+                    .unwrap_or("someone")
+                    .to_owned()
+            }),
+            replies: post.message_count.unwrap_or_default(),
+            activity: time_label(
+                post.last_message_id
+                    .unwrap_or(post.id.cast())
+                    .timestamp_ms(),
+                today,
+            ),
+            unread: cache.is_unread(post),
+        })
+        .collect()
+}
+
 fn friend_items(cache: &Cache) -> Vec<FriendItem> {
     cache
         .relationships()
@@ -707,7 +751,7 @@ fn guild_item(
         look,
         depth,
         selected: selected == Some(channel.id),
-        openable: channel.kind.has_text(),
+        openable: channel.kind.has_text() || channel.kind.has_posts(),
         status: None,
         platforms: Vec::new(),
         unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
@@ -939,6 +983,10 @@ fn channel_view(
             .permissions(channel)
             .contains(discidium_core::model::Permissions::SEND_MESSAGES),
         reaction_choices: reaction_choices(cache, channel.guild_id),
+        forum: channel.kind.has_posts().then(|| Forum {
+            loaded: cache.forum_loaded(channel.id),
+            posts: post_items(cache, channel, today),
+        }),
         messages,
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),

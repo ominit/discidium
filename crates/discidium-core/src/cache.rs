@@ -133,6 +133,7 @@ pub struct Cache {
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
+    loaded_forums: BTreeSet<ChannelId>,
     pins: BTreeMap<ChannelId, Vec<Message>>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
     relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,

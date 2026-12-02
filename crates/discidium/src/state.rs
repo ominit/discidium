@@ -698,6 +698,15 @@ impl ClientScreen {
         if let Place::Guild(guild) = self.place {
             self.session.subscribe_members(guild, channel);
         }
+        let forum = self
+            .session
+            .cache()
+            .channel(channel)
+            .is_some_and(|channel| channel.kind.has_posts());
+        if forum {
+            self.session.load_forum(channel);
+            return;
+        }
         let needs_history = self
             .snapshot
             .channel

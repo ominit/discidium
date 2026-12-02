@@ -78,6 +78,10 @@ impl ChannelKind {
         matches!(self, Self::Dm | Self::GroupDm)
     }
 
+    pub const fn has_posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
+    }
+
     pub const fn is_thread(self) -> bool {
         matches!(
             self,
@@ -123,6 +127,9 @@ pub struct Channel {
     pub permission_overwrites: Vec<Overwrite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_count: Option<u32>,
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_metadata: Option<ThreadMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

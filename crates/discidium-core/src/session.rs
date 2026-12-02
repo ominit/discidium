@@ -594,6 +594,50 @@ impl Session {
         });
     }
 
+    pub fn load_forum(&self, forum: ChannelId) {
+        let Some(guild) = self
+            .cache()
+            .channel(forum)
+            .and_then(|channel| channel.guild_id)
+        else {
+            return;
+        };
+        let endpoint = if self.capabilities().search {
+            Endpoint::ForumPosts { channel: forum }
+        } else {
+            Endpoint::ActiveThreads { guild }
+        };
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            #[derive(serde::Deserialize)]
+            struct Posts {
+                #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+                threads: Vec<discidium_model::Channel>,
+                #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+                members: Vec<discidium_model::ThreadMember>,
+            }
+            match shared.request(endpoint).await {
+                Ok(response) => {
+                    let posts: Posts = serde_json::from_str(&response.body).unwrap_or(Posts {
+                        threads: Vec::new(),
+                        members: Vec::new(),
+                    });
+                    let mut cache = shared.cache_mut();
+                    cache.add_threads(guild, &posts.threads, &posts.members);
+                    cache.mark_forum_loaded(forum);
+                }
+                Err(error) => {
+                    shared.cache_mut().mark_forum_loaded(forum);
+                    shared.publish(&ClientEvent::RequestFailed {
+                        action: "load the forum posts".to_owned(),
+                        error: error.to_string(),
+                    });
+                }
+            }
+            shared.publish(&ClientEvent::ForumLoaded { channel: forum });
+        });
+    }
+
     pub fn load_pins(&self, channel: ChannelId) {
         let first_load = self
             .shared

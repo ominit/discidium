@@ -118,6 +118,7 @@ impl ClientScreen {
             | ClientEvent::RequestFailed { .. }
             | ClientEvent::DmOpened { .. }
             | ClientEvent::PinsLoaded { .. }
+            | ClientEvent::ForumLoaded { .. }
             | ClientEvent::SearchResults { .. }
             | ClientEvent::SearchFailed { .. } => {}
         }

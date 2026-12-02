@@ -44,6 +44,7 @@ fn guild_channels_follow_categories() {
             ("parser rewrite", ChannelLook::Thread, false),
             ("help", ChannelLook::Text, false),
             ("announcements", ChannelLook::Text, false),
+            ("showcase", ChannelLook::Text, false),
             ("Voice Channels", ChannelLook::Category, false),
             ("Lounge", ChannelLook::Voice, false),
         ]

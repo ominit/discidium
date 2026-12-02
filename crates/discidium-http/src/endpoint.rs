@@ -119,6 +119,12 @@ pub enum Endpoint {
     GetPins {
         channel: ChannelId,
     },
+    ForumPosts {
+        channel: ChannelId,
+    },
+    ActiveThreads {
+        guild: GuildId,
+    },
     MarkUnread {
         channel: ChannelId,
         message: MessageId,
@@ -159,6 +165,8 @@ impl Endpoint {
             | Self::GetGuildChannels { .. }
             | Self::GetPins { .. }
             | Self::GetMessagesAround { .. }
+            | Self::ForumPosts { .. }
+            | Self::ActiveThreads { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. } => Method::Get,
             Self::CreateMessage { .. }
@@ -226,6 +234,10 @@ impl Endpoint {
             }
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
             Self::GetPins { channel } => format!("/channels/{channel}/pins"),
+            Self::ForumPosts { channel } => format!(
+                "/channels/{channel}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=25&offset=0"
+            ),
+            Self::ActiveThreads { guild } => format!("/guilds/{guild}/threads/active"),
             Self::GetMessagesAround {
                 channel,
                 around,
@@ -294,6 +306,8 @@ impl Endpoint {
             | Self::RemoveRelationship { .. }
             | Self::GetPins { .. }
             | Self::GetMessagesAround { .. }
+            | Self::ForumPosts { .. }
+            | Self::ActiveThreads { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. }
             | Self::Raw { body: None, .. } => Ok(None),

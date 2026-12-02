@@ -42,6 +42,10 @@ pub enum ClientEvent {
     PinsLoaded {
         channel: ChannelId,
     },
+    ForumLoaded {
+        channel: ChannelId,
+    },
+
     SearchResults {
         scope: crate::SearchScope,
         query: String,

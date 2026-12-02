@@ -1198,3 +1198,28 @@ fn leaving_a_server_needs_a_second_click() {
     h.click("context-leave");
     h.frames_until(|rt| rt.find("guild-2000").is_none());
 }
+
+#[test]
+fn forums_list_their_posts_and_open_them() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("channel-2104").is_some());
+    h.click("channel-2104");
+    h.frames_until(|rt| rt.find("post-2121").is_some());
+    let order: Vec<String> =
+        h.rt.elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .filter(|key| key.starts_with("post-"))
+            .collect();
+    assert_eq!(order, ["post-2120", "post-2121"]);
+    assert!(h.rt.find("composer").is_none());
+    h.click("post-2120");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.channel == Some(ChannelId::new(2120)))
+    });
+    h.frames_until(|rt| rt.find("composer").is_some());
+}

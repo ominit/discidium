@@ -72,9 +72,12 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
             ),
         );
     };
-    let pane = pane
-        .child(header(client, channel, p))
-        .child(messages(channel, p));
+    let pane = pane.child(header(client, channel, p));
+    if let Some(forum) = &channel.forum {
+        return pane.child(super::forum::view(forum, p));
+    }
+    let pane = pane.child(messages(channel, p));
+
     let pane = if channel.detached {
         pane.child(
             row()
