@@ -51,6 +51,16 @@ impl State {
         self.save_settings();
     }
 
+    pub fn toggle_compact(&mut self) {
+        self.compact = !self.compact;
+        self.save_settings();
+    }
+
+    pub fn toggle_desktop_notifications(&mut self) {
+        self.desktop_notifications = !self.desktop_notifications;
+        self.save_settings();
+    }
+
     pub fn toggle_platform_indicators(&mut self) {
         self.platform_indicators = !self.platform_indicators;
         self.save_settings();
@@ -115,6 +125,8 @@ impl State {
             dnd_idle: dnd.enabled,
             idle_minutes: dnd.idle_after.as_secs() / 60,
             push_while_idle: dnd.push_while_idle,
+            compact: self.compact,
+            desktop_notifications: self.desktop_notifications,
         });
     }
 }

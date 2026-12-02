@@ -169,6 +169,8 @@ pub struct State {
     pub silent_typing: Arc<SilentTyping>,
     pub dnd_idle: Arc<DndIdle>,
     pub platform_indicators: bool,
+    pub compact: bool,
+    pub desktop_notifications: bool,
     pub images: Images,
     pub games: Games,
     started: Instant,
@@ -198,6 +200,8 @@ impl State {
                 push_while_idle: saved.push_while_idle,
             })),
             platform_indicators: saved.platform_indicators,
+            compact: saved.compact,
+            desktop_notifications: saved.desktop_notifications,
             images,
             games: Games::new(saved.share_games),
             started: Instant::now(),
@@ -481,7 +485,9 @@ impl State {
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
         let keychain = self.backend.keychain;
-        let notifications = self.backend.notifications && !self.dnd_idle.suppresses_notifications();
+        let notifications = self.backend.notifications
+            && self.desktop_notifications
+            && !self.dnd_idle.suppresses_notifications();
         let dnd_idle = Arc::clone(&self.dnd_idle);
         let Some(client) = self.client_mut() else {
             return;

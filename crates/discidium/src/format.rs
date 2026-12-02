@@ -99,6 +99,18 @@ pub fn time_label(unix_ms: u64, now: &ZonedDateTime) -> String {
     }
 }
 
+pub fn clock(unix_ms: u64, now: &ZonedDateTime) -> String {
+    i64::try_from(unix_ms)
+        .ok()
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        .map(|at| {
+            at.to_zoned_datetime(now.time_zone().clone())
+                .strftime("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 pub fn day_label(unix_ms: u64, now: &ZonedDateTime) -> String {
     i64::try_from(unix_ms)
         .ok()

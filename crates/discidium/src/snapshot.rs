@@ -291,6 +291,7 @@ pub struct MessageItem {
     pub attachments: Vec<AttachmentItem>,
     pub reply: Option<String>,
     pub reply_to: Option<MessageId>,
+    pub clock: String,
     pub stickers: Vec<(String, String)>,
     pub link: String,
     pub platforms: Vec<Platform>,
@@ -944,6 +945,8 @@ fn channel_view(
             initials: initials(&author),
             author,
             time: time_label(sent_at, today),
+            clock: crate::format::clock(sent_at, today),
+
             content,
             formatted,
             embeds,

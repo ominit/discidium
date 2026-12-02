@@ -25,6 +25,7 @@ pub(super) struct RowView<'a> {
     pub(super) picker: Option<Picker<'a>>,
     pub(super) images: &'a Images,
     pub(super) highlighted: bool,
+    pub(super) compact: bool,
 
     pub(super) revealed: bool,
 }
@@ -83,23 +84,24 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         Delivery::Failed(_) => p.danger,
     };
     let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
-    if message.header {
-        let author = message.author_id;
-        let mut heading = row().gap(8.0).center_y().child(
-            el().key(format!("author-{}", message.id))
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label(message.author.clone())
-                .on_press(move |s: &mut State| s.open_profile(author))
-                .child(
-                    text(message.author.as_str()).font(NAME).color(
-                        message
-                            .author_color
-                            .and_then(super::discord_color)
-                            .unwrap_or(p.text),
-                    ),
+    let author = message.author_id;
+    let author_name = || {
+        el().key(format!("author-{}", message.id))
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(message.author.clone())
+            .on_press(move |s: &mut State| s.open_profile(author))
+            .child(
+                text(message.author.as_str()).font(NAME).color(
+                    message
+                        .author_color
+                        .and_then(super::discord_color)
+                        .unwrap_or(p.text),
                 ),
-        );
+            )
+    };
+    if message.header && !view.compact {
+        let mut heading = row().gap(8.0).center_y().child(author_name());
         if show_platforms && !message.platforms.is_empty() {
             heading = heading.child(super::sidebar::platform_badges(&message.platforms, p));
         }
@@ -135,8 +137,19 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
                 .push((start, formatted.text.len(), Style::Strike));
         }
         let hide = (!view.revealed).then_some(message.id);
-        body =
-            body.child(styled(&formatted, BODY, content_color, hide, emojis, p).selectable(true));
+        let content = styled(&formatted, BODY, content_color, hide, emojis, p).selectable(true);
+        body = if view.compact {
+            body.child(
+                row()
+                    .gap(8.0)
+                    .child(author_name())
+                    .child(content.grow(1.0).shrink().min_w(0.0)),
+            )
+        } else {
+            body.child(content)
+        };
+    } else if view.compact {
+        body = body.child(author_name());
     }
     for (name, url) in &message.stickers {
         let frame = el().size(160.0, 160.0).radius(4.0);
@@ -277,7 +290,11 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     if let Some(choices) = &view.picker {
         body = body.child(picker(message.id, choices, p));
     }
-    let gutter = if message.header {
+    let gutter = if view.compact {
+        el().w(40.0)
+            .pt(3.0)
+            .child(text(message.clock.as_str()).font(SMALL).color(p.faint))
+    } else if message.header {
         let author = message.author_id;
         el().size(40.0, 40.0)
             .cursor(Cursor::Pointer)
@@ -295,7 +312,11 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     let line = row()
         .w_full()
         .px(16.0)
-        .pt(if message.header { 16.0 } else { 2.0 })
+        .pt(if message.header && !view.compact {
+            16.0
+        } else {
+            2.0
+        })
         .pb(2.0)
         .gap(16.0)
         .fill(if view.menu_open || view.highlighted {

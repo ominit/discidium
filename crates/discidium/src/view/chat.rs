@@ -256,6 +256,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                             })
                             .collect(),
                         images: &s.images,
+                        compact: s.compact,
                         highlighted: client
                             .is_some_and(|client| client.highlight == Some(message.id)),
                         picker: (picking == Some(message.id)).then(|| Picker {
@@ -274,7 +275,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                         (
                             message.version,
                             show_platforms,
-                            (view.menu_open, view.highlighted),
+                            (view.menu_open, view.highlighted, view.compact),
                             view.confirming,
                             view.image.is_some(),
                             view.revealed,

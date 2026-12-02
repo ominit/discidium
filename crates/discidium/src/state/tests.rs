@@ -1333,3 +1333,26 @@ fn replies_can_skip_pinging_the_author() {
             })
     });
 }
+
+#[test]
+fn compact_mode_shows_a_name_on_every_message() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "3006", "channel_id": "2101", "content": "one more thing", "timestamp": "2026-11-30T18:04:30.000000+00:00",
+            "author": {"id": "1002", "username": "grace", "global_name": "Grace"},
+        }),
+    );
+    h.frames_until(|rt| rt.find("msg-3006").is_some());
+    assert!(h.rt.find("author-3006").is_none());
+    h.click("open-plugins");
+    h.click("compact");
+    h.click("close-settings");
+    h.frames_until(|rt| rt.find("author-3006").is_some());
+    assert!(h.rt.state.compact);
+}

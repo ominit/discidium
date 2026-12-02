@@ -82,6 +82,23 @@ pub fn view(s: &State, p: &Palette) -> El {
             "Shows whether someone is on desktop, mobile, or web next to their name.",
             s.platform_indicators,
             |s: &mut State| s.toggle_platform_indicators(),
+        ))
+        .child(text("App").font(TITLE).color(p.text).mt(8.0))
+        .child(card(
+            p,
+            "compact",
+            "Compact messages",
+            "Puts the time and name on the same line as each message, with no avatars.",
+            s.compact,
+            |s: &mut State| s.toggle_compact(),
+        ))
+        .child(card(
+            p,
+            "desktop-notifications",
+            "Desktop notifications",
+            "Shows a notification for mentions and direct messages while you're looking at something else.",
+            s.desktop_notifications,
+            |s: &mut State| s.toggle_desktop_notifications(),
         ));
     let content = content.child(
         row()

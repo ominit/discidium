@@ -14,6 +14,8 @@ pub struct Settings {
     pub dnd_idle: bool,
     pub idle_minutes: u64,
     pub push_while_idle: bool,
+    pub compact: bool,
+    pub desktop_notifications: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +27,8 @@ impl Default for Settings {
             dnd_idle: false,
             idle_minutes: 10,
             push_while_idle: true,
+            compact: false,
+            desktop_notifications: true,
         }
     }
 }
