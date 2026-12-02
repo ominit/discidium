@@ -90,6 +90,8 @@ pub struct ReactionEmoji {
     pub id: Option<crate::Id<ReactionEmoji>>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub animated: bool,
 }
 
 impl ReactionEmoji {

@@ -96,7 +96,12 @@ impl Images {
 
     pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
         let size_pt = self.requested.get(&url).copied().unwrap_or(AVATAR_PT);
-        let image = self.cache.load_scaled(bytes, size_pt, SCALE);
+        let path = url.split('?').next().unwrap_or_default();
+        let image = if path.ends_with(".gif") || path.contains("/stickers/") {
+            self.cache.load(bytes)
+        } else {
+            self.cache.load_scaled(bytes, size_pt, SCALE)
+        };
         self.images.insert(url, image);
     }
 }

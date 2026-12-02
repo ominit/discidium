@@ -152,3 +152,19 @@ fn masked_links_point_at_their_target() {
     );
     assert!(styled(&rendered).contains(&("docs", Style::Bold)));
 }
+
+#[test]
+fn animated_emoji_load_as_gifs() {
+    assert!(
+        Emoji::parse("a:dance:7")
+            .unwrap()
+            .url()
+            .ends_with("/7.gif?size=48")
+    );
+    assert!(
+        Emoji::parse(":wave:8")
+            .unwrap()
+            .url()
+            .ends_with("/8.png?size=48")
+    );
+}

@@ -73,11 +73,12 @@ impl Emoji {
     }
 
     pub fn url(&self) -> String {
-        Self::url_for(self.id)
+        Self::url_for(self.id, self.animated)
     }
 
-    pub fn url_for(id: u64) -> String {
-        format!("https://cdn.discordapp.com/emojis/{id}.png?size=48")
+    pub fn url_for(id: u64, animated: bool) -> String {
+        let extension = if animated { "gif" } else { "png" };
+        format!("https://cdn.discordapp.com/emojis/{id}.{extension}?size=48")
     }
 }
 

@@ -244,7 +244,10 @@ fn emojis(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
                     tag: emoji.tag(),
                     label: format!(":{}:", emoji.name),
                     detail: guild.name.clone(),
-                    avatar: Some(crate::markdown::Emoji::url_for(emoji.id.get())),
+                    avatar: Some(crate::markdown::Emoji::url_for(
+                        emoji.id.get(),
+                        emoji.animated,
+                    )),
                     seed: emoji.id.get(),
                 },
             ))

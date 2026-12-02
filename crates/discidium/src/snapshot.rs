@@ -206,6 +206,7 @@ fn reaction_choices(cache: &Cache, guild: Option<GuildId>) -> Vec<ReactionChoice
         emoji: discidium_core::model::ReactionEmoji {
             id: None,
             name: Some((*emoji).to_owned()),
+            animated: false,
         },
     });
     let custom = guild
@@ -217,10 +218,11 @@ fn reaction_choices(cache: &Cache, guild: Option<GuildId>) -> Vec<ReactionChoice
         .take(PICKER_CUSTOM)
         .map(|emoji| ReactionChoice {
             label: format!(":{}:", emoji.name),
-            image: Some(markdown::Emoji::url_for(emoji.id.get())),
+            image: Some(markdown::Emoji::url_for(emoji.id.get(), emoji.animated)),
             emoji: discidium_core::model::ReactionEmoji {
                 id: Some(emoji.id.cast()),
                 name: Some(emoji.name.clone()),
+                animated: emoji.animated,
             },
         });
     quick.chain(custom).collect()
@@ -890,7 +892,7 @@ fn channel_view(
                 image: reaction
                     .emoji
                     .id
-                    .map(|id| markdown::Emoji::url_for(id.get())),
+                    .map(|id| markdown::Emoji::url_for(id.get(), reaction.emoji.animated)),
 
                 emoji: reaction.emoji.clone(),
             })
