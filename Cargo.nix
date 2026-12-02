@@ -3463,6 +3463,10 @@ rec {
             packageId = "base64 0.23.1";
           }
           {
+            name = "jiff";
+            packageId = "jiff";
+          }
+          {
             name = "prost";
             packageId = "prost";
             usesDefaultFeatures = false;
