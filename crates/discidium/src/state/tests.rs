@@ -1419,3 +1419,45 @@ fn direct_messages_show_when_someone_is_typing() {
         })
     });
 }
+
+#[test]
+fn a_second_account_can_be_added_and_switched_to() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let first = h.rt.state.client().unwrap().session.id();
+    h.click("status-picker");
+    h.click("add-account");
+    assert!(h.rt.find("cancel-add").is_some());
+    h.click("cancel-add");
+    assert_eq!(
+        h.rt.state.client().map(|client| client.session.id()),
+        Some(first)
+    );
+
+    h.click("status-picker");
+    h.click("add-account");
+    h.click("token");
+    h.rt.key(KeyEvent {
+        key: Key::Text("second-token".into()),
+        mods: Mods::default(),
+    });
+    h.click("login");
+    h.frames_until(connected);
+    let second = h.rt.state.client().unwrap().session.id();
+    assert_ne!(first, second);
+    h.click("status-picker");
+    h.click("account-0");
+    assert_eq!(
+        h.rt.state.client().map(|client| client.session.id()),
+        Some(first)
+    );
+    assert_eq!(h.rt.state.other_accounts().count(), 1);
+
+    h.click("open-plugins");
+    h.click("logout");
+    assert_eq!(
+        h.rt.state.client().map(|client| client.session.id()),
+        Some(second)
+    );
+    assert_eq!(h.rt.state.other_accounts().count(), 0);
+}

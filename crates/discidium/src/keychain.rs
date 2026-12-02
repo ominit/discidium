@@ -2,52 +2,88 @@ use std::sync::mpsc::Sender;
 
 use discidium_core::{Account, AccountKind};
 use rune::credentials::Credentials;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::state::{Inbox, Wake};
 
 const SERVICE: &str = "discidium";
+const LIST: &str = "accounts";
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    bot: bool,
+    token: String,
+}
+
+const fn kind(bot: bool) -> AccountKind {
+    if bot {
+        AccountKind::Bot
+    } else {
+        AccountKind::User
+    }
+}
+
+pub fn decode(label: &str, secret: &[u8]) -> Vec<Account> {
+    if label == LIST {
+        return serde_json::from_slice::<Vec<Saved>>(secret)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|saved| Account {
+                kind: kind(saved.bot),
+                token: saved.token,
+            })
+            .collect();
+    }
+    String::from_utf8(secret.to_vec())
+        .ok()
+        .map(|token| Account {
+            kind: kind(label == "bot"),
+            token,
+        })
+        .into_iter()
+        .collect()
+}
+
+pub fn encode(accounts: &[(AccountKind, String)]) -> Vec<u8> {
+    let saved: Vec<Saved> = accounts
+        .iter()
+        .map(|(kind, token)| Saved {
+            bot: *kind == AccountKind::Bot,
+            token: token.clone(),
+        })
+        .collect();
+    serde_json::to_vec(&saved).unwrap_or_default()
+}
 
 pub fn load(inbox: Sender<Inbox>, wake: Wake) {
     std::thread::spawn(move || {
-        let account = match Credentials::system().read(SERVICE) {
-            Ok(Some(credential)) => {
-                let kind = match credential.account() {
-                    "bot" => AccountKind::Bot,
-                    _ => AccountKind::User,
-                };
-                String::from_utf8(credential.secret().to_vec())
-                    .ok()
-                    .map(|token| Account { kind, token })
-            }
-            Ok(None) => None,
+        let accounts = match Credentials::system().read(SERVICE) {
+            Ok(Some(credential)) => decode(credential.account(), credential.secret()),
+            Ok(None) => Vec::new(),
             Err(error) => {
                 warn!(%error, "could not read the saved token");
-                None
+                Vec::new()
             }
         };
-        if inbox.send(Inbox::StoredAccount(account)).is_ok() {
+        if inbox.send(Inbox::StoredAccounts(accounts)).is_ok() {
             wake();
         }
     });
 }
 
-pub fn save(kind: AccountKind, token: String) {
+pub fn save(accounts: Vec<(AccountKind, String)>) {
     std::thread::spawn(move || {
-        let account = match kind {
-            AccountKind::User => "user",
-            AccountKind::Bot => "bot",
+        let result = if accounts.is_empty() {
+            Credentials::system().delete(SERVICE)
+        } else {
+            Credentials::system().write(SERVICE, LIST, &encode(&accounts))
         };
-        if let Err(error) = Credentials::system().write(SERVICE, account, token.as_bytes()) {
-            warn!(%error, "could not save the token");
+        if let Err(error) = result {
+            warn!(%error, "could not save the tokens");
         }
     });
 }
 
-pub fn forget() {
-    std::thread::spawn(|| {
-        if let Err(error) = Credentials::system().delete(SERVICE) {
-            warn!(%error, "could not delete the saved token");
-        }
-    });
-}
+#[cfg(test)]
+mod tests;

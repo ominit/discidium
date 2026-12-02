@@ -397,6 +397,43 @@ fn status_menu(s: &State, p: &Palette) -> El {
                 ),
         );
     }
+    for (index, other) in s.other_accounts().enumerate() {
+        let name = other
+            .snapshot
+            .me
+            .as_ref()
+            .map_or_else(|| "Another account".to_owned(), |me| me.name.clone());
+        menu = menu.child(
+            row()
+                .key(format!("account-{index}"))
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .center_y()
+                .radius(4.0)
+                .hover(p.hover)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(format!("Switch to {name}"))
+                .on_press(move |s: &mut State| s.switch_account(index))
+                .child(text(format!("Switch to {name}")).font(SMALL).color(p.text)),
+        );
+    }
+    menu = menu.child(
+        row()
+            .key("add-account")
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .center_y()
+            .radius(4.0)
+            .hover(p.hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Add an account")
+            .on_press(|s: &mut State| s.add_account())
+            .child(text("Add an account").font(SMALL).color(p.muted)),
+    );
     if s.dnd_idle.settings().enabled {
         return menu.child(
             text("Do not disturb, idle when away is managing your status.")

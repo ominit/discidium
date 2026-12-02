@@ -68,6 +68,24 @@ pub fn view(form: &LoginForm, p: &Palette) -> El {
         )
         .child(bot)
         .child(login);
+    if form.adding {
+        card = card.child(
+            row()
+                .key("cancel-add")
+                .w_full()
+                .h(36.0)
+                .center()
+                .radius(6.0)
+                .fill(p.input)
+                .hover(p.hover)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Cancel")
+                .focusable(true)
+                .on_press(|s: &mut State| s.cancel_add_account())
+                .child(text("Cancel").font(BODY).color(p.text)),
+        );
+    }
     if let Some(error) = &form.error {
         card = card.child(
             text(error.as_str())
