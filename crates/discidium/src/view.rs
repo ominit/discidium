@@ -2,6 +2,7 @@ mod chat;
 mod context;
 mod forum;
 mod friends;
+mod join;
 mod lightbox;
 mod login;
 mod members;
@@ -61,6 +62,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                 .then(|| members::view(&client.snapshot.members, &s.images, p))
             })
             .children(context::view(client, p))
+            .children(client.join.as_ref().map(|dialog| join::view(dialog, p)))
             .children(
                 client
                     .lightbox

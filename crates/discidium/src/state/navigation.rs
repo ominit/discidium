@@ -107,6 +107,45 @@ impl State {
         }
     }
 
+    pub fn open_join(&mut self) {
+        if let Some(client) = self.client_mut() {
+            let mut field = TextEdit::new("");
+            field.focused = true;
+            client.join = Some(JoinDialog { field, error: None });
+        }
+    }
+
+    pub fn close_join(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.join = None;
+        }
+    }
+
+    pub fn join_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => match &mut client.join {
+                Some(join) => &mut join.field,
+                None => &mut self.scratch,
+            },
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn submit_join(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(join) = client.join.as_mut() else {
+            return;
+        };
+        let Some(code) = crate::format::invite_code(&join.field.text) else {
+            join.error = Some("That doesn't look like an invite link.".to_owned());
+            return;
+        };
+        client.join = None;
+        client.session.join_invite(code);
+    }
+
     pub fn close_context(&mut self) {
         if let Some(client) = self.client_mut() {
             client.context = None;

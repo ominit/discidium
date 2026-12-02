@@ -28,6 +28,25 @@ pub fn message_link(url: &str) -> Option<(ChannelId, Option<MessageId>)> {
     Some((channel, message))
 }
 
+pub fn invite_code(input: &str) -> Option<String> {
+    let input = input.trim();
+    let rest = input
+        .strip_prefix("https://")
+        .or_else(|| input.strip_prefix("http://"))
+        .unwrap_or(input);
+    let rest = [
+        "discord.gg/",
+        "discord.com/invite/",
+        "discordapp.com/invite/",
+    ]
+    .iter()
+    .find_map(|prefix| rest.strip_prefix(prefix))
+    .unwrap_or(rest);
+    let code = rest.split(['/', '?', '#']).next()?;
+    (!code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| code.to_owned())
+}
+
 pub fn file_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {

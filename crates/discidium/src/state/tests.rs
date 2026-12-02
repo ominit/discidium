@@ -1223,3 +1223,30 @@ fn forums_list_their_posts_and_open_them() {
     });
     h.frames_until(|rt| rt.find("composer").is_some());
 }
+
+#[test]
+fn joining_by_invite_adds_the_server() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let guilds = |rt: &Runtime<State>| {
+        rt.state
+            .client()
+            .map_or(0, |client| client.snapshot.guilds().count())
+    };
+    let before = guilds(&h.rt);
+    h.click("add-server");
+    h.frames_until(|rt| rt.find("join-dialog").is_some());
+    h.click("join-field");
+    h.rt.key(KeyEvent {
+        key: Key::Text("not an invite".into()),
+        mods: Mods::default(),
+    });
+    h.click("join-submit");
+    assert!(h.rt.find("join-dialog").is_some());
+    h.rt.state
+        .join_field()
+        .replace_text("https://discord.gg/rusty");
+    h.click("join-submit");
+    assert!(h.rt.find("join-dialog").is_none());
+    h.frames_until(|rt| guilds(rt) == before + 1);
+}

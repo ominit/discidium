@@ -389,6 +389,10 @@ impl Session {
         }
     }
 
+    pub fn join_invite(&self, code: String) {
+        self.background_request(Endpoint::JoinInvite { code }, "join the server");
+    }
+
     pub fn leave_guild(&self, guild: GuildId) {
         self.background_request(Endpoint::LeaveGuild { guild }, "leave the server");
     }

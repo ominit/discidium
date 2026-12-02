@@ -83,6 +83,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub join: Option<JoinDialog>,
     pub confirm_leave: Option<GuildId>,
     hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
@@ -128,6 +129,11 @@ pub struct Lightbox {
     pub image: crate::snapshot::Preview,
     pub original: String,
     pub name: String,
+}
+
+pub struct JoinDialog {
+    pub field: TextEdit,
+    pub error: Option<String>,
 }
 
 pub enum Screen {
@@ -591,6 +597,7 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            join: None,
             confirm_leave: None,
             hold_ack: None,
             lightbox: None,

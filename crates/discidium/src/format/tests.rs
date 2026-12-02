@@ -72,3 +72,18 @@ fn reads_discord_message_links() {
     assert_eq!(message_link("https://example.com/channels/1/2/3"), None);
     assert_eq!(message_link("https://discord.com/channels/1/x"), None);
 }
+
+#[test]
+fn reads_invite_codes() {
+    assert_eq!(
+        invite_code("https://discord.gg/rust-lang").as_deref(),
+        Some("rust-lang")
+    );
+    assert_eq!(
+        invite_code("discord.com/invite/abc123?event=1").as_deref(),
+        Some("abc123")
+    );
+    assert_eq!(invite_code("  xyz  ").as_deref(), Some("xyz"));
+    assert_eq!(invite_code("not a code"), None);
+    assert_eq!(invite_code(""), None);
+}

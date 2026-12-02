@@ -524,6 +524,19 @@ fn fallback(
         }
         ("PATCH", ["users", "@me", "guilds", _, "settings"]) => Some((200, json!({}))),
         ("POST", ["read-states", "ack-bulk"]) => Some((204, Value::Null)),
+        ("POST", ["invites", code]) => {
+            let guild = shared.next_snowflake().to_string();
+            let channel = shared.next_snowflake().to_string();
+            shared.broadcast(
+                "GUILD_CREATE",
+                json!({
+                    "id": guild,
+                    "name": format!("Invite {code}"),
+                    "channels": [{"id": channel, "type": 0, "name": "welcome", "position": 0}],
+                }),
+            );
+            Some((200, json!({"code": code, "guild": {"id": guild}})))
+        }
         ("DELETE", ["users", "@me", "guilds", id]) => {
             shared.broadcast("GUILD_DELETE", json!({"id": id}));
             Some((204, Value::Null))

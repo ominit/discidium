@@ -3,7 +3,7 @@ use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
 
 use super::{avatar_color, badge};
 use crate::images::Images;
-use crate::palette::{BADGE, LABEL, Palette};
+use crate::palette::{BADGE, LABEL, Palette, TITLE};
 use crate::snapshot::{FolderItem, GuildItem, RailItem};
 use crate::state::{ClientScreen, ContextTarget, State};
 
@@ -245,6 +245,23 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                 .scroll(ScrollSpec::default())
                 .child(home)
                 .child(el().size(32.0, 2.0).radius(1.0).fill(p.sidebar))
-                .children(entries),
+                .children(entries)
+                .children(client.session.capabilities().join_by_invite.then(|| {
+                    item(
+                        Item {
+                            key: "add-server".to_owned(),
+                            label: "Join a server",
+                            face: text("+").font(TITLE).color(p.online),
+                            fill: p.sidebar,
+                            square: false,
+                            context: None,
+                            selected: false,
+                            unread: false,
+                            mentions: 0,
+                        },
+                        p,
+                        |s: &mut State, _tx: &mut Tx| s.open_join(),
+                    )
+                })),
         )
 }

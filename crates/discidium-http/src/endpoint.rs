@@ -132,6 +132,9 @@ pub enum Endpoint {
     LeaveGuild {
         guild: GuildId,
     },
+    JoinInvite {
+        code: String,
+    },
     SearchGuild {
         guild: GuildId,
         content: String,
@@ -174,6 +177,7 @@ impl Endpoint {
             | Self::TriggerTyping { .. }
             | Self::AckMessage { .. }
             | Self::MarkUnread { .. }
+            | Self::JoinInvite { .. }
             | Self::AckBulk { .. } => Method::Post,
             Self::EditMessage { .. } | Self::UpdateGuildSettings { .. } => Method::Patch,
             Self::AddReaction { .. } | Self::AcceptFriend { .. } => Method::Put,
@@ -209,6 +213,7 @@ impl Endpoint {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
             Self::LeaveGuild { guild } => format!("/users/@me/guilds/{guild}"),
+            Self::JoinInvite { code } => format!("/invites/{}", percent_encode(code)),
             Self::EditMessage {
                 channel, message, ..
             }
@@ -264,6 +269,7 @@ impl Endpoint {
             Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
             Self::MarkUnread { .. } => Ok(Some(r#"{"manual":true,"mention_count":0}"#.to_owned())),
             Self::LeaveGuild { .. } => Ok(Some(r#"{"lurking":false}"#.to_owned())),
+            Self::JoinInvite { .. } => Ok(Some("{}".to_owned())),
 
             Self::AcceptFriend { .. } => Ok(Some("{}".to_owned())),
             Self::AckBulk { read_states } => {
