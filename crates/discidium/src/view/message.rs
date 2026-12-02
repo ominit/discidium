@@ -399,6 +399,10 @@ fn actions(message: &MessageItem, confirming: bool, p: &Palette) -> El {
             ),
         )
         .child(
+            action(format!("unread-{id}"), "Mark unread", p.text, p)
+                .on_press(move |s: &mut State| s.mark_unread(id)),
+        )
+        .child(
             action(format!("link-{id}"), "Copy link", p.text, p).on_press_tx(
                 move |s: &mut State, tx: &mut Tx| {
                     tx.copy(link.clone());

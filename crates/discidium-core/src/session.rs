@@ -375,6 +375,24 @@ impl Session {
         }
     }
 
+    pub fn mark_unread(&self, channel: ChannelId, from: MessageId) {
+        let before = MessageId::new(from.get().saturating_sub(1));
+        self.shared.cache_mut().mark_unread(channel, before);
+        if self.capabilities().server_read_state {
+            self.background_request(
+                Endpoint::MarkUnread {
+                    channel,
+                    message: before,
+                },
+                "mark the message unread",
+            );
+        }
+    }
+
+    pub fn leave_guild(&self, guild: GuildId) {
+        self.background_request(Endpoint::LeaveGuild { guild }, "leave the server");
+    }
+
     pub fn accept_friend(&self, user: UserId) {
         self.background_request(Endpoint::AcceptFriend { user }, "accept the friend request");
     }

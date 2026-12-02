@@ -164,3 +164,11 @@ impl Cache {
         }
     }
 }
+
+impl Cache {
+    pub fn mark_unread(&mut self, channel: ChannelId, before: MessageId) {
+        self.version = self.version.wrapping_add(1);
+        let mark = self.read.entry(channel).or_default();
+        mark.last_read = Some(before);
+    }
+}

@@ -1147,3 +1147,54 @@ fn clicking_an_image_opens_it_large() {
     h.rt.frame(0.0);
     assert!(h.rt.find("lightbox").is_none());
 }
+
+#[test]
+fn marking_a_message_unread_holds_the_channel_unread() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3004").is_some());
+    let (x, y) = h.rt.find("msg-3004").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("unread-3004");
+    h.frames_until(|rt| rt.find("new-3004").is_some());
+    for _ in 0..5 {
+        h.rt.frame(0.1);
+    }
+    let unread =
+        h.rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .channels
+            .iter()
+            .any(|item| item.id == ChannelId::new(2101) && item.unread);
+    assert!(unread);
+    assert!(
+        h.rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| { request.path == "/channels/2101/messages/3003/ack" })
+    );
+}
+
+#[test]
+fn leaving_a_server_needs_a_second_click() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.rt.frame(0.5);
+    let (x, y) = h.rt.find("guild-2000").unwrap();
+    h.rt.secondary_down(x, y);
+    h.rt.secondary_up(x, y);
+    h.rt.frame(0.0);
+    h.click("context-leave");
+    assert!(h.rt.find("guild-2000").is_some());
+    h.click("context-leave");
+    h.frames_until(|rt| rt.find("guild-2000").is_none());
+}

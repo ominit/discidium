@@ -63,6 +63,7 @@ impl State {
     pub fn open_context(&mut self, target: ContextTarget) {
         if let Some(client) = self.client_mut() {
             client.context = (client.context != Some(target)).then_some(target);
+            client.confirm_leave = None;
         }
     }
 
@@ -90,6 +91,19 @@ impl State {
     pub fn close_lightbox(&mut self) {
         if let Some(client) = self.client_mut() {
             client.lightbox = None;
+        }
+    }
+
+    pub fn leave_guild(&mut self, guild: GuildId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if client.confirm_leave == Some(guild) {
+            client.confirm_leave = None;
+            client.context = None;
+            client.session.leave_guild(guild);
+        } else {
+            client.confirm_leave = Some(guild);
         }
     }
 

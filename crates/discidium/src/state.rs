@@ -83,6 +83,8 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub confirm_leave: Option<GuildId>,
+    hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
     pub search_field: TextEdit,
     pub search: Option<search::Search>,
@@ -277,6 +279,7 @@ impl State {
             changed |= switcher.refresh(&client.session.cache());
         }
         if let Some(channel) = client.channel
+            && client.hold_ack != Some(channel)
             && client.is_watching(channel)
         {
             client.session.ack(channel);
@@ -588,6 +591,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            confirm_leave: None,
+            hold_ack: None,
             lightbox: None,
             search_field: TextEdit::new(""),
             search: None,
@@ -680,6 +685,7 @@ impl ClientScreen {
         self.unread_from = self.session.cache().unread_since(channel);
         self.highlight = None;
         self.pins_open = false;
+        self.hold_ack = None;
 
         self.jump = self.unread_from.map(|_| Jump::Unread);
 

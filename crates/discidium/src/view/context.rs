@@ -75,5 +75,20 @@ pub fn view(client: &ClientScreen, p: &Palette) -> Option<El> {
                 .on_press(move |s: &mut State| s.toggle_mute(target)),
         );
     }
+    if let ContextTarget::Guild(guild) = target {
+        let confirming = client.confirm_leave == Some(guild);
+        menu = menu.child(
+            entry(
+                "context-leave",
+                if confirming {
+                    "Click again to leave"
+                } else {
+                    "Leave server"
+                },
+                p,
+            )
+            .on_press(move |s: &mut State| s.leave_guild(guild)),
+        );
+    }
     Some(menu)
 }

@@ -119,6 +119,13 @@ pub enum Endpoint {
     GetPins {
         channel: ChannelId,
     },
+    MarkUnread {
+        channel: ChannelId,
+        message: MessageId,
+    },
+    LeaveGuild {
+        guild: GuildId,
+    },
     SearchGuild {
         guild: GuildId,
         content: String,
@@ -158,13 +165,15 @@ impl Endpoint {
             | Self::UploadMessage { .. }
             | Self::TriggerTyping { .. }
             | Self::AckMessage { .. }
+            | Self::MarkUnread { .. }
             | Self::AckBulk { .. } => Method::Post,
             Self::EditMessage { .. } | Self::UpdateGuildSettings { .. } => Method::Patch,
             Self::AddReaction { .. } | Self::AcceptFriend { .. } => Method::Put,
             Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. }
             | Self::RemoveReaction { .. }
-            | Self::RemoveRelationship { .. } => Method::Delete,
+            | Self::RemoveRelationship { .. }
+            | Self::LeaveGuild { .. } => Method::Delete,
             Self::Raw { method, .. } => *method,
         }
     }
@@ -188,9 +197,10 @@ impl Endpoint {
             }
             Self::TriggerTyping { channel } => format!("/channels/{channel}/typing"),
             Self::OpenDm { .. } => "/users/@me/channels".to_owned(),
-            Self::AckMessage { channel, message } => {
+            Self::AckMessage { channel, message } | Self::MarkUnread { channel, message } => {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
+            Self::LeaveGuild { guild } => format!("/users/@me/guilds/{guild}"),
             Self::EditMessage {
                 channel, message, ..
             }
@@ -240,6 +250,9 @@ impl Endpoint {
         match self {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
             Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
+            Self::MarkUnread { .. } => Ok(Some(r#"{"manual":true,"mention_count":0}"#.to_owned())),
+            Self::LeaveGuild { .. } => Ok(Some(r#"{"lurking":false}"#.to_owned())),
+
             Self::AcceptFriend { .. } => Ok(Some("{}".to_owned())),
             Self::AckBulk { read_states } => {
                 let read_states: Vec<serde_json::Value> = read_states

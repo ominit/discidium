@@ -322,6 +322,20 @@ impl State {
         }
     }
 
+    pub fn mark_unread(&mut self, message: MessageId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = client.channel else {
+            return;
+        };
+        client.menu = None;
+        client.hold_ack = Some(channel);
+        client.session.mark_unread(channel, message);
+        client.unread_from = Some(MessageId::new(message.get().saturating_sub(1)));
+        client.refresh();
+    }
+
     pub fn jump_to_present(&mut self) {
         if let Some(client) = self.client_mut()
             && let Some(channel) = client.channel
