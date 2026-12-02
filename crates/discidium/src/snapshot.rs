@@ -291,6 +291,7 @@ pub struct MessageItem {
     pub attachments: Vec<AttachmentItem>,
     pub reply: Option<String>,
     pub reply_to: Option<MessageId>,
+    pub stickers: Vec<(String, String)>,
     pub link: String,
     pub platforms: Vec<Platform>,
     pub version: u64,
@@ -812,7 +813,11 @@ fn channel_view(
             }
             None => {
                 let mut raw = message.content.clone();
-                for sticker in &message.sticker_items {
+                for sticker in message
+                    .sticker_items
+                    .iter()
+                    .filter(|sticker| sticker.image_url().is_none())
+                {
                     if !raw.is_empty() {
                         raw.push('\n');
                     }
@@ -909,6 +914,11 @@ fn channel_view(
                 .map(|replied| replied.id),
             reply,
             platforms: author_platforms,
+            stickers: message
+                .sticker_items
+                .iter()
+                .filter_map(|sticker| Some((sticker.name.clone(), sticker.image_url()?)))
+                .collect(),
             link: format!(
                 "https://discord.com/channels/{}/{}/{}",
                 guild.map_or_else(|| "@me".to_owned(), |guild| guild.to_string()),

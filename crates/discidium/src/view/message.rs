@@ -138,6 +138,16 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         body =
             body.child(styled(&formatted, BODY, content_color, hide, emojis, p).selectable(true));
     }
+    for (name, url) in &message.stickers {
+        let frame = el().size(160.0, 160.0).radius(4.0);
+        body = body.child(match view.images.get(url) {
+            Some(image) => frame.pixels(image.pixels()).role("img").label(name.clone()),
+            None => frame
+                .fill(p.sidebar)
+                .center()
+                .child(text(name.as_str()).font(SMALL).color(p.muted)),
+        });
+    }
     for embed in &message.embeds {
         body = body.child(embed_card(embed, view.images, p));
     }

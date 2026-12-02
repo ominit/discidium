@@ -407,6 +407,12 @@ impl State {
                 .chain(
                     messages
                         .clone()
+                        .flat_map(|message| &message.stickers)
+                        .map(|(_, url)| (url.clone(), 160.0)),
+                )
+                .chain(
+                    messages
+                        .clone()
                         .flat_map(|message| &message.reactions)
                         .filter_map(|reaction| reaction.image.clone())
                         .map(|url| (url, 48.0)),

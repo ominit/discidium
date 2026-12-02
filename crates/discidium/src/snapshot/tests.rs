@@ -234,6 +234,7 @@ fn describes_system_messages_and_stickers() {
     for message in [
         serde_json::json!({"id": "7000", "channel_id": "2101", "author": {"id": "1003", "username": "linus"}, "content": "", "timestamp": "", "type": 7}),
         serde_json::json!({"id": "7001", "channel_id": "2101", "author": {"id": "1001", "username": "ada", "global_name": "Ada"}, "content": "", "timestamp": "", "type": 0, "sticker_items": [{"id": "1", "name": "wave", "format_type": 1}]}),
+        serde_json::json!({"id": "7002", "channel_id": "2101", "author": {"id": "1001", "username": "ada", "global_name": "Ada"}, "content": "", "timestamp": "", "type": 0, "sticker_items": [{"id": "2", "name": "dance", "format_type": 3}]}),
     ] {
         cache.apply(
             &discidium_core::model::gateway::Event::parse("MESSAGE_CREATE", &raw(message)).unwrap(),
@@ -247,14 +248,21 @@ fn describes_system_messages_and_stickers() {
     )
     .channel
     .unwrap();
-    let last_two: Vec<&str> = view
+    let last_three: Vec<(&str, usize)> = view
         .messages
         .iter()
         .rev()
-        .take(2)
-        .map(|message| message.content.as_str())
+        .take(3)
+        .map(|message| (message.content.as_str(), message.stickers.len()))
         .collect();
-    assert_eq!(last_two, ["[Sticker: wave]", "linus joined the server."]);
+    assert_eq!(
+        last_three,
+        [
+            ("[Sticker: dance]", 0),
+            ("", 1),
+            ("linus joined the server.", 0)
+        ]
+    );
 }
 
 #[test]

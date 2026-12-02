@@ -289,7 +289,9 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                                 .iter()
                                 .flat_map(|embed| [&embed.image, &embed.thumbnail])
                                 .flatten()
-                                .filter(|preview| s.images.get(&preview.url).is_some())
+                                .map(|preview| &preview.url)
+                                .chain(message.stickers.iter().map(|(_, url)| url))
+                                .filter(|url| s.images.get(url).is_some())
                                 .count(),
                         ),
                         || message_row(message, &view, palette()),

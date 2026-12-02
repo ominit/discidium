@@ -47,6 +47,10 @@ pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
     if body.is_empty() && !message.attachments.is_empty() {
         body = "Sent an attachment".to_owned();
     }
+    if body.is_empty() && !message.sticker_items.is_empty() {
+        body = "Sent a sticker".to_owned();
+    }
+
     Some(Alert {
         id: message.id.to_string(),
         channel: message.channel_id,

@@ -64,6 +64,24 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerItem {
     pub name: String,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub id: Option<crate::Id<StickerItem>>,
+    #[serde(default)]
+    pub format_type: u8,
+}
+
+impl StickerItem {
+    pub fn image_url(&self) -> Option<String> {
+        let extension = match self.format_type {
+            1 | 2 => "png",
+            4 => "gif",
+            _ => return None,
+        };
+        Some(format!(
+            "https://media.discordapp.net/stickers/{}.{extension}?size=320",
+            self.id?
+        ))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
