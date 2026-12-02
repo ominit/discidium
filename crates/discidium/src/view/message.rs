@@ -169,7 +169,27 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         let url = attachment.url.clone();
         let viewable = attachment.full.is_some();
         let id = message.id;
-
+        if attachment.spoiler && !view.revealed {
+            let (width, height) = attachment
+                .preview
+                .as_ref()
+                .map_or((200.0, 60.0), |preview| {
+                    (preview_size(preview.width), preview_size(preview.height))
+                });
+            body = body.child(
+                el().key(format!("file-{id}-{index}"))
+                    .size(width, height)
+                    .radius(4.0)
+                    .fill(p.rail)
+                    .center()
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label("Show spoiler")
+                    .on_press(move |s: &mut State| s.reveal_spoilers(id))
+                    .child(text("SPOILER").font(LABEL).color(p.text)),
+            );
+            continue;
+        }
         let item = match (&attachment.preview, loaded) {
             (Some(preview), Some(image)) => el()
                 .size(preview_size(preview.width), preview_size(preview.height))
@@ -552,7 +572,7 @@ fn styled(
     let mut linked = false;
     for &(start, end, style) in &rendered.styles {
         if style == Style::Link
-            && let Some(url) = rendered.text.get(start..end)
+            && let Some(url) = rendered.link_target(start, end)
         {
             element = element.link(Link::new(start..end, url));
             linked = true;

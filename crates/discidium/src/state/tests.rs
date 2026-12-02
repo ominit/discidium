@@ -1373,3 +1373,29 @@ fn unsent_text_stays_with_its_channel() {
     h.click("channel-2101");
     assert_eq!(h.rt.state.client().unwrap().composer.text, "half a thought");
 }
+
+#[test]
+fn spoiler_attachments_stay_hidden_until_clicked() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "3160", "channel_id": "2101", "content": "", "timestamp": "",
+            "author": {"id": "1001", "username": "ada"},
+            "attachments": [{
+                "id": "10", "filename": "SPOILER_ending.png", "size": 1000,
+                "url": "https://example.invalid/SPOILER_ending.png",
+                "content_type": "image/png", "width": 800, "height": 600,
+            }],
+        }),
+    );
+    h.frames_until(|rt| rt.find("file-3160-0").is_some());
+    h.click("file-3160-0");
+    assert!(h.rt.find("lightbox").is_none());
+    h.click("file-3160-0");
+    h.frames_until(|rt| rt.find("lightbox").is_some());
+}

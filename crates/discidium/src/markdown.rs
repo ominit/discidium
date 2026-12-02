@@ -20,6 +20,17 @@ pub struct Rendered {
     pub text: String,
     pub styles: Vec<(usize, usize, Style)>,
     pub emojis: Vec<(usize, usize, Emoji)>,
+    pub targets: Vec<(usize, String)>,
+}
+
+impl Rendered {
+    pub fn link_target(&self, start: usize, end: usize) -> Option<&str> {
+        self.targets
+            .iter()
+            .find(|(at, _)| *at == start)
+            .map(|(_, url)| url.as_str())
+            .or_else(|| self.text.get(start..end))
+    }
 }
 
 impl Rendered {
@@ -186,6 +197,14 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
                 continue;
             }
         }
+        if let Some((consumed, label, url)) = masked_link(rest) {
+            let start = out.text.len();
+            parse(label, out, names, false);
+            out.styles.push((start, out.text.len(), Style::Link));
+            out.targets.push((start, url.to_owned()));
+            rest = rest.get(consumed..).unwrap_or_default();
+            continue;
+        }
         if rest.starts_with("https://") || rest.starts_with("http://") {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
             push_styled(out, rest.get(..end).unwrap_or_default(), Style::Link);
@@ -208,6 +227,20 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
         rest = rest.get(ch.len_utf8()..).unwrap_or_default();
     }
     lines.close(out);
+}
+
+fn masked_link(rest: &str) -> Option<(usize, &str, &str)> {
+    let after = rest.strip_prefix('[')?;
+    let close = after.find("](")?;
+    let label = after.get(..close)?;
+    let tail = after.get(close + 2..)?;
+    let end = tail.find(')')?;
+    let url = tail.get(..end)?.trim_matches(['<', '>']);
+    let valid = !label.trim().is_empty()
+        && !label.contains(['[', ']', '\n'])
+        && (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.contains(char::is_whitespace);
+    valid.then_some((close + end + 4, label, url))
 }
 
 fn push_styled(out: &mut Rendered, text: &str, style: Style) {

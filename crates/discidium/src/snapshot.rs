@@ -248,6 +248,7 @@ pub struct AttachmentItem {
     pub size: String,
     pub preview: Option<Preview>,
     pub full: Option<Preview>,
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -852,7 +853,7 @@ fn channel_view(
                 let formatted = crate::markdown::Rendered {
                     styles: vec![(0, line.len(), crate::markdown::Style::Italic)],
                     text: line.clone(),
-                    emojis: Vec::new(),
+                    ..crate::markdown::Rendered::default()
                 };
                 (line, formatted)
             }
@@ -1052,7 +1053,9 @@ fn attachment_item(attachment: &discidium_core::model::Attachment) -> Attachment
     AttachmentItem {
         name: attachment.filename.clone(),
         url: attachment.url.clone(),
+        spoiler: attachment.filename.starts_with("SPOILER_"),
         size: crate::format::file_size(attachment.size),
+
         preview,
         full,
     }

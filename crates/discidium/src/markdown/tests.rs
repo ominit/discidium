@@ -135,3 +135,20 @@ fn reads_quotes_headings_subtext_and_lists() {
     assert_eq!(code.text, "# not a heading\nafter");
     assert!(styled(&code).contains(&("after", Style::Heading(2))));
 }
+
+#[test]
+fn masked_links_point_at_their_target() {
+    let rendered = render("see [the **docs**](https://example.com/docs) or [x](javascript:bad)");
+    assert_eq!(rendered.text, "see the docs or [x](javascript:bad)");
+    let (start, end, _) = *rendered
+        .styles
+        .iter()
+        .find(|(_, _, style)| *style == Style::Link)
+        .unwrap();
+    assert_eq!(rendered.text.get(start..end), Some("the docs"));
+    assert_eq!(
+        rendered.link_target(start, end),
+        Some("https://example.com/docs")
+    );
+    assert!(styled(&rendered).contains(&("docs", Style::Bold)));
+}
