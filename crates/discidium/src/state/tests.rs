@@ -61,6 +61,17 @@ impl Harness {
         self.rt.frame(0.0);
     }
 
+    fn right_click(&mut self, key: &str) {
+        self.rt.frame(0.5);
+        let (x, y) = self
+            .rt
+            .find(key)
+            .unwrap_or_else(|| panic!("no element keyed {key}"));
+        self.rt.secondary_down(x, y);
+        self.rt.secondary_up(x, y);
+        self.rt.frame(0.0);
+    }
+
     fn texts(&self) -> Vec<String> {
         self.rt
             .elements()
@@ -253,10 +264,7 @@ fn right_click_opens_message_actions() {
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3002").is_some());
 
-    let (x, y) = h.rt.find("msg-3005").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3005");
     assert!(h.rt.find("reply-3005").is_some());
     assert!(
         h.rt.find("edit-3005").is_none(),
@@ -267,10 +275,7 @@ fn right_click_opens_message_actions() {
     h.click("cancel-draft");
     assert!(h.rt.find("draft-bar").is_none());
 
-    let (x, y) = h.rt.find("msg-3002").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3002");
     h.click("edit-3002");
     assert_eq!(
         h.rt.state.client().unwrap().composer.text,
@@ -291,10 +296,7 @@ fn right_click_opens_message_actions() {
             .is_some_and(|message| message.edited && message.raw.ends_with("Yes."))
     });
 
-    let (x, y) = h.rt.find("msg-3002").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3002");
     h.click("delete-3002");
     assert!(h.rt.find("msg-3002").is_some());
     h.click("delete-3002");
@@ -385,10 +387,7 @@ fn escape_cancels_a_reply() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    let (x, y) = h.rt.find("msg-3005").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3005");
     h.rt.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
@@ -396,9 +395,7 @@ fn escape_cancels_a_reply() {
     h.rt.frame(0.0);
     assert!(h.rt.find("reply-3005").is_none());
 
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3005");
     h.click("reply-3005");
     h.click("composer");
     h.rt.key(KeyEvent {
@@ -583,10 +580,7 @@ fn message_opens_a_direct_conversation() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3003").is_some());
-    let (x, y) = h.rt.find("msg-3003").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3003");
     h.click("dm-3003");
     h.frames_until(|rt| {
         rt.state.client().is_some_and(|client| {
@@ -766,10 +760,7 @@ fn reacting_from_the_picker_adds_a_reaction() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3004").is_some());
-    let (x, y) = h.rt.find("msg-3004").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3004");
     h.click("react-3004");
     h.frames_until(|rt| rt.find("pick-3004-11").is_some());
     h.click("pick-3004-0");
@@ -814,13 +805,6 @@ fn clicking_an_author_opens_and_escape_closes_the_profile() {
 fn right_click_marks_read_and_mutes() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    let right_click = |h: &mut Harness, key: &str| {
-        h.rt.frame(0.5);
-        let (x, y) = h.rt.find(key).unwrap();
-        h.rt.secondary_down(x, y);
-        h.rt.secondary_up(x, y);
-        h.rt.frame(0.0);
-    };
     let guild_unread = |rt: &Runtime<State>| {
         rt.state.client().is_some_and(|client| {
             client
@@ -830,7 +814,7 @@ fn right_click_marks_read_and_mutes() {
         })
     };
     assert!(guild_unread(&h.rt));
-    right_click(&mut h, "guild-2000");
+    h.right_click("guild-2000");
     h.click("context-read");
     assert!(h.rt.find("context-menu").is_none());
     assert!(!guild_unread(&h.rt));
@@ -853,7 +837,7 @@ fn right_click_marks_read_and_mutes() {
 
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("channel-2102").is_some());
-    right_click(&mut h, "channel-2102");
+    h.right_click("channel-2102");
     h.click("context-mute");
     let muted = |rt: &Runtime<State>| {
         rt.state.client().is_some_and(|client| {
@@ -888,10 +872,7 @@ fn clicking_elsewhere_closes_the_context_menu() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.rt.frame(0.5);
-    let (x, y) = h.rt.find("guild-2000").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("guild-2000");
     assert!(h.rt.find("context-menu").is_some());
     h.rt.frame(0.5);
     h.rt.pointer_down(700.0, 400.0);
@@ -1154,10 +1135,7 @@ fn marking_a_message_unread_holds_the_channel_unread() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3004").is_some());
-    let (x, y) = h.rt.find("msg-3004").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3004");
     h.click("unread-3004");
     h.frames_until(|rt| rt.find("new-3004").is_some());
     for _ in 0..5 {
@@ -1189,10 +1167,7 @@ fn leaving_a_server_needs_a_second_click() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.rt.frame(0.5);
-    let (x, y) = h.rt.find("guild-2000").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("guild-2000");
     h.click("context-leave");
     assert!(h.rt.find("guild-2000").is_some());
     h.click("context-leave");
@@ -1301,10 +1276,7 @@ fn replies_can_skip_pinging_the_author() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    let (x, y) = h.rt.find("msg-3005").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3005");
     h.click("reply-3005");
     h.click("reply-ping");
     h.click("composer");
@@ -1472,10 +1444,7 @@ fn starting_a_thread_opens_it_under_the_channel() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3004").is_some());
-    let (x, y) = h.rt.find("msg-3004").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("msg-3004");
     h.click("thread-3004");
     h.frames_until(|rt| {
         rt.state.client().is_some_and(|client| {
@@ -1511,10 +1480,7 @@ fn server_notifications_can_be_changed_from_the_menu() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.rt.frame(0.5);
-    let (x, y) = h.rt.find("guild-2000").unwrap();
-    h.rt.secondary_down(x, y);
-    h.rt.secondary_up(x, y);
-    h.rt.frame(0.0);
+    h.right_click("guild-2000");
     h.click("alerts-all");
     h.frames_until(|rt| {
         rt.state
