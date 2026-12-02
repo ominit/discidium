@@ -90,6 +90,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    drafts: std::collections::BTreeMap<ChannelId, TextEdit>,
     pub join: Option<JoinDialog>,
     pub confirm_leave: Option<GuildId>,
     hold_ack: Option<ChannelId>,
@@ -616,6 +617,8 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            drafts: std::collections::BTreeMap::new(),
+
             join: None,
             confirm_leave: None,
             hold_ack: None,
@@ -703,6 +706,15 @@ impl ClientScreen {
     }
 
     fn open(&mut self, channel: ChannelId) {
+        if let Some(previous) = self.channel
+            && previous != channel
+        {
+            if self.draft == Draft::Message && !self.composer.text.trim().is_empty() {
+                self.drafts.insert(previous, self.composer.clone());
+            } else {
+                self.drafts.remove(&previous);
+            }
+        }
         self.settings_open = false;
         self.draft = Draft::Message;
         self.menu = None;
@@ -714,10 +726,11 @@ impl ClientScreen {
         self.hold_ack = None;
 
         self.jump = self.unread_from.map(|_| Jump::Unread);
-
-        self.composer = TextEdit::new("");
+        self.composer = self.drafts.remove(&channel).unwrap_or_default();
+        let end = self.composer.text.len();
+        self.composer.set_caret(end);
         self.composer.focused = true;
-        self.last_draft.clear();
+        self.last_draft.clone_from(&self.composer.text);
         self.last_typing = None;
         self.refresh();
         self.session.ack(channel);

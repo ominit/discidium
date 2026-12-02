@@ -1356,3 +1356,20 @@ fn compact_mode_shows_a_name_on_every_message() {
     h.frames_until(|rt| rt.find("author-3006").is_some());
     assert!(h.rt.state.compact);
 }
+
+#[test]
+fn unsent_text_stays_with_its_channel() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("composer");
+    h.rt.key(KeyEvent {
+        key: Key::Text("half a thought".into()),
+        mods: Mods::default(),
+    });
+    h.click("channel-2102");
+    assert!(h.rt.state.client().unwrap().composer.text.is_empty());
+    h.click("channel-2101");
+    assert_eq!(h.rt.state.client().unwrap().composer.text, "half a thought");
+}
