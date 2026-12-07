@@ -1,9 +1,7 @@
 {
   imports = [
-    ./ci.nix
+    ./baseline.nix
     ./devshell.nix
     ./rust-packages.nix
-    ./toolchain.nix
-    ./treefmt.nix
   ];
 }
