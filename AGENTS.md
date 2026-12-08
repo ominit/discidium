@@ -43,7 +43,7 @@ Most of the repo is written by agents, so existing code is not proof of a delibe
 
 ## Checks and CI
 
-- `just check` and `nix flake check` are expensive. Run `just generate-cargo-nix` after changing dependencies and `just format` before finishing. Run narrow checks for what you touched: `just lint`, `cargo nextest run -p <crate> --all-features`, or the matching recipe in the `justfile`.
+- `just check` and `nix flake check` are expensive. Run `nix fmt` before finishing. Run narrow checks for what you touched: `just lint`, `cargo nextest run -p <crate> --all-features`, or the matching recipe in the `justfile`.
 - Fix flaky tests, don't rerun them.
 - CI tests Linux, macOS, and Windows.
 - Profiles live in `Cargo.toml`. Rustflags live in `.cargo/config.toml`.
