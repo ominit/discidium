@@ -47,9 +47,9 @@
       wayland
     ]);
 
-    baseline.rust.crateOverrides = {
-      discidium = _: {buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.libxkbcommon];};
-      xkbcommon = _: {buildInputs = [pkgs.libxkbcommon];};
+    baseline.rust.crates = {
+      discidium.buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.libxkbcommon];
+      xkbcommon.buildInputs = [pkgs.libxkbcommon];
     };
   };
 }
