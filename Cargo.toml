@@ -132,7 +132,7 @@ rustls = { default-features = false, features = [
   "std",
 ], version = "0.23.46" }
 serde = { features = ["derive"], version = "1.0.229" }
-serde_json = { features = ["raw_value"], version = "1.0.154" }
+serde_json = { features = ["raw_value"], version = "1.0.157" }
 sysinfo = { default-features = false, features = [
   "system",
 ], version = "0.40.4" }
