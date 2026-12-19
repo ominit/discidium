@@ -7,6 +7,7 @@
     };
     rust = {
       enable = true;
+      dynamicDerivations.enable = true;
       deny.settings = {
         licenses.allow = [
           "0BSD"
