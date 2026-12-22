@@ -40,7 +40,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             .center()
             .fill(p.rail)
             .child(text("Starting...").font(BODY).color(p.muted)),
-        Screen::Login(form) => login::view(form, p),
+        Screen::Login(form) => login::view(form, s.can_use_password(), p),
         Screen::Client(client) => rune::row()
             .w_full()
             .h_full()

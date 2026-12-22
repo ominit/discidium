@@ -1,4 +1,5 @@
 mod activity;
+mod captcha;
 mod cookies;
 #[cfg(test)]
 mod demo;

@@ -189,7 +189,7 @@ async fn stops_when_discord_wants_a_captcha() {
         })
         .await
         .unwrap_err();
-    assert!(matches!(error, Error::Captcha), "{error}");
+    assert!(matches!(error, Error::Captcha(_)), "{error}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 

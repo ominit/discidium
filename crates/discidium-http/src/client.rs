@@ -8,14 +8,15 @@ use discidium_net::Transport;
 use discidium_net::client as wreq;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use serde_json::Value;
 use tokio::time::{Instant, sleep};
 use tracing::debug;
 use wreq::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap};
 use wreq::multipart::{Form, Part};
 
-use crate::Endpoint;
 use crate::endpoint::{Caller, Method, route_key};
 use crate::ratelimit::{Limiter, seconds};
+use crate::{Captcha, Endpoint};
 
 const SLOWMODE_CODES: [u64; 2] = [20_016, 20_022];
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -67,7 +68,9 @@ pub enum Error {
     #[error(
         "Discord wants you to solve a CAPTCHA first. Do this once in the official Discord app, then try again here"
     )]
-    Captcha,
+    Captcha(Box<Captcha>),
+    #[error("Discord suspended this account. Log in on discord.com to see why")]
+    Suspended,
     #[error("slow mode is on here. You can try again in {}", spoken(*.retry_after))]
     Slowmode { retry_after: Duration },
     #[error("Discord asked us to slow down. Try again in {}", spoken(*.retry_after))]
@@ -98,6 +101,10 @@ struct ApiError {
     code: Option<u64>,
     #[serde(default)]
     message: Option<String>,
+    #[serde(default)]
+    errors: Option<Value>,
+    #[serde(default)]
+    suspended_user_token: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -271,14 +278,53 @@ impl Client {
 pub fn failure(status: u16, text: &str) -> Error {
     let api: Option<ApiError> = serde_json::from_str(text).ok();
     if status == 400 && api.as_ref().is_some_and(|api| api.captcha_key.is_some()) {
-        return Error::Captcha;
+        return Error::Captcha(serde_json::from_str(text).unwrap_or_default());
+    }
+    let Some(api) = api else {
+        return Error::Api {
+            status,
+            code: None,
+            message: text.chars().take(200).collect(),
+        };
+    };
+    if api.suspended_user_token.is_some() {
+        return Error::Suspended;
+    }
+    let mut problems = Vec::new();
+    if let Some(errors) = &api.errors {
+        field_problems(errors, &mut problems);
     }
     Error::Api {
         status,
-        code: api.as_ref().and_then(|api| api.code),
-        message: api
-            .and_then(|api| api.message)
-            .unwrap_or_else(|| text.chars().take(200).collect()),
+        code: api.code,
+        message: if problems.is_empty() {
+            api.message
+                .unwrap_or_else(|| text.chars().take(200).collect())
+        } else {
+            problems.join(" ")
+        },
+    }
+}
+
+fn field_problems(errors: &Value, problems: &mut Vec<String>) {
+    match errors {
+        Value::Object(fields) => {
+            if let Some(message) = fields.get("message").and_then(Value::as_str) {
+                if !problems.iter().any(|known| known == message) {
+                    problems.push(message.to_owned());
+                }
+                return;
+            }
+            for field in fields.values() {
+                field_problems(field, problems);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                field_problems(item, problems);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 

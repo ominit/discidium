@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Discidium CAPTCHA</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1e1f22; color: #dbdee1; font: 15px/1.5 system-ui, sans-serif; }
+  main { width: min(376px, calc(100vw - 32px)); box-sizing: border-box; padding: 32px; border-radius: 12px; background: #2b2d31; }
+  h1 { margin: 0 0 8px; font-size: 18px; }
+  p { margin: 0 0 20px; color: #949ba4; }
+  button { height: 40px; padding: 0 16px; border: 0; border-radius: 6px; background: #5865f2; color: #fff; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Discord wants to check you're human</h1>
+  <p id="hint" role="status">Finish the CAPTCHA, then go back to Discidium.</p>
+  <div id="captcha"></div>
+  <button id="again" hidden>Show the CAPTCHA</button>
+</main>
+<script type="application/json" id="settings">{{settings}}</script>
+<script>
+  const settings = JSON.parse(document.getElementById("settings").textContent);
+  const element = (id) => document.getElementById(id);
+  let widget;
+
+  function say(title, hint) {
+    element("title").textContent = title;
+    element("hint").textContent = hint;
+  }
+
+  async function finish(key) {
+    try {
+      const sent = await fetch(location.href, { method: "POST", body: key });
+      if (!sent.ok) throw new Error(sent.status);
+      element("captcha").hidden = true;
+      element("again").hidden = true;
+      say("All done", "You can close this tab and go back to Discidium.");
+    } catch {
+      say("Discidium isn't waiting anymore", "Close this tab and log in again from Discidium.");
+    }
+  }
+
+  function begin() {
+    if (settings.invisible) hcaptcha.execute(widget);
+  }
+
+  function ready() {
+    widget = hcaptcha.render("captcha", {
+      sitekey: settings.siteKey,
+      theme: "dark",
+      size: settings.invisible ? "invisible" : "normal",
+      callback: finish,
+      "close-callback": () => { element("again").hidden = !settings.invisible; },
+      "error-callback": (error) => {
+        element("again").hidden = !settings.invisible;
+        element("hint").textContent = `The CAPTCHA didn't load (${error}). Reload this page to try again.`;
+      },
+    });
+    if (settings.requestData) hcaptcha.setData(widget, { rqdata: settings.requestData });
+    begin();
+  }
+
+  element("again").addEventListener("click", begin);
+</script>
+<script src="https://js.hcaptcha.com/1/api.js?onload=ready&render=explicit&host=discord.com&recaptchacompat=off" async defer
+  onerror="say('The CAPTCHA didn\'t load', 'Check your connection or ad blocker, then reload this page.')"></script>
+</body>
+</html>

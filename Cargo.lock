@@ -1184,6 +1184,7 @@ dependencies = [
 name = "discidium"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "directories",
  "discidium-core",
  "discidium-dnd-idle",
@@ -1191,6 +1192,7 @@ dependencies = [
  "discidium-replay",
  "discidium-silent-typing",
  "emojis",
+ "fastrand",
  "jiff",
  "qrcodegen",
  "rune",

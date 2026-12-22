@@ -2244,3 +2244,93 @@ fn commands_load_again_after_a_new_session() {
     assert_eq!(commands(&h.rt), 2);
     assert_eq!(h.rt.state.client().unwrap().notice, None);
 }
+
+fn type_into(h: &mut Harness, field: &str, words: &str) {
+    h.click(field);
+    h.rt.key(KeyEvent {
+        key: Key::Text(words.into()),
+        mods: Mods::default(),
+    });
+}
+
+fn login_harness(login_reply: serde_json::Value, status: u16) -> Harness {
+    let mut h = Harness::with_web_app("/web-app");
+    h.frames_until(connected);
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.respond("POST", "/auth/login", status, login_reply);
+    h.rt.state.logout();
+    h.frames_until(|rt| rt.find("login-name").is_some());
+    type_into(&mut h, "login-name", "ada@example.com");
+    type_into(&mut h, "password", "correct horse");
+    h.click("login");
+    h
+}
+
+#[test]
+fn a_password_and_a_code_log_in() {
+    let mut h = login_harness(
+        json!({"mfa": true, "ticket": "t", "totp": true, "backup": true}),
+        200,
+    );
+    h.frames_until(|rt| rt.find("second-code").is_some());
+    h.rt.state.backend.replay.as_ref().unwrap().respond(
+        "POST",
+        "/auth/mfa/totp",
+        200,
+        json!({"token": "replay"}),
+    );
+    type_into(&mut h, "second-code", "123 456");
+    h.click("login");
+    h.frames_until(connected);
+    let requests = h.rt.state.backend.replay.as_ref().unwrap().requests();
+    let body = |path: &str| {
+        requests
+            .iter()
+            .find(|request| request.path == path)
+            .and_then(|request| request.body.clone())
+            .unwrap()
+    };
+    assert_eq!(body("/auth/login")["password"], "correct horse");
+    assert_eq!(body("/auth/mfa/totp")["code"], "123456");
+}
+
+#[test]
+fn a_captcha_opens_in_the_browser_and_can_be_cancelled() {
+    let mut h = login_harness(
+        json!({
+            "captcha_key": ["captcha-required"],
+            "captcha_service": "hcaptcha",
+            "captcha_sitekey": "site",
+        }),
+        400,
+    );
+    h.frames_until(|rt| rt.find("reopen-captcha").is_some());
+    let opened = h.rt.take_url_requests();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].starts_with("http://127.0.0.1:"), "{opened:?}");
+    h.click("reopen-captcha");
+    assert_eq!(h.rt.take_url_requests(), opened);
+    h.click("cancel-captcha");
+    assert!(h.rt.find("captcha").is_none());
+    assert!(!h.rt.state.login_form().unwrap().busy());
+}
+
+#[test]
+fn a_refused_password_says_so_and_a_token_still_works() {
+    let mut h = login_harness(
+        json!({"code": 50035, "errors": {"login": {"_errors": [
+            {"code": "INVALID_LOGIN", "message": "Login or password is invalid."}
+        ]}}}),
+        400,
+    );
+    h.frames_until(|rt| rt.find("login-error").is_some());
+    assert!(
+        h.texts()
+            .contains(&"Login or password is invalid.".to_owned())
+    );
+    h.click("use-token");
+    assert!(h.rt.find("password").is_none());
+    type_into(&mut h, "token", "replay");
+    h.click("login");
+    h.frames_until(connected);
+}

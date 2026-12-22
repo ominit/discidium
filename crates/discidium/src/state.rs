@@ -8,8 +8,8 @@ use discidium_core::model::gateway::Event;
 use discidium_core::model::{ChannelId, GuildId, MessageId};
 use discidium_core::net::Transport;
 use discidium_core::{
-    Account, AccountKind, ClientEvent, ClientProperties, ConnectionState, Liveness, Session,
-    SessionConfig, SessionId,
+    Account, AccountKind, ClientEvent, ClientProperties, ConnectionState, Fingerprint, Liveness,
+    Session, SessionConfig, SessionId,
 };
 use discidium_dnd_idle::{DndIdle, Settings as DndIdleSettings};
 use discidium_replay::{FakeDiscord, Recorder};
@@ -28,6 +28,7 @@ use crate::switcher::Switcher;
 use crate::{cookies, keychain, notify, web_app};
 
 pub use code_login::{CodeLogin, CodeStage, CodeUpdate};
+pub use password_login::{CaptchaPage, PasswordUpdate, SecondStep, SignIn};
 
 const NITRO: u8 = 2;
 const COUNT_FROM_LEFT: usize = 200;
@@ -48,6 +49,14 @@ pub enum Inbox {
         attempt: u64,
         update: CodeUpdate,
     },
+    PasswordLogin {
+        attempt: u64,
+        update: PasswordUpdate,
+    },
+    Captcha {
+        attempt: u64,
+        url: String,
+    },
     Avatar {
         url: String,
         bytes: Vec<u8>,
@@ -57,23 +66,39 @@ pub enum Inbox {
 }
 
 pub struct LoginForm {
+    pub method: SignIn,
+    pub login: TextEdit,
+    pub password: TextEdit,
+    pub second: Option<SecondStep>,
+    pub captcha: Option<CaptchaPage>,
     pub token: TextEdit,
     pub bot: bool,
     pub error: Option<String>,
     pub adding: bool,
     pub code: Option<CodeLogin>,
+    attempt: Option<password_login::Attempt>,
+    fingerprint: Fingerprint,
 }
 
 impl LoginForm {
-    fn new(error: Option<String>) -> Self {
+    fn new(method: SignIn, error: Option<String>) -> Self {
+        let mut login = TextEdit::new("");
+        login.focused = method == SignIn::Password;
         let mut token = TextEdit::new("").secure();
-        token.focused = true;
+        token.focused = method == SignIn::Token;
         Self {
+            method,
+            login,
+            password: TextEdit::new("").secure(),
+            second: None,
+            captcha: None,
             token,
             bot: false,
             error,
             adding: false,
             code: None,
+            attempt: None,
+            fingerprint: Fingerprint::default(),
         }
     }
 }
@@ -169,6 +194,15 @@ pub enum Screen {
     Starting,
     Login(Box<LoginForm>),
     Client(Box<ClientScreen>),
+}
+
+impl Screen {
+    fn login_form_mut(&mut self) -> Option<&mut LoginForm> {
+        match self {
+            Self::Login(form) => Some(form),
+            Self::Starting | Self::Client(_) => None,
+        }
+    }
 }
 
 pub struct Backend {
@@ -332,11 +366,15 @@ impl State {
         }
     }
 
-    pub fn login_form_mut(&mut self) -> Option<&mut LoginForm> {
-        match &mut self.screen {
+    pub const fn login_form(&self) -> Option<&LoginForm> {
+        match &self.screen {
             Screen::Login(form) => Some(form),
             Screen::Starting | Screen::Client(_) => None,
         }
+    }
+
+    pub fn login_form_mut(&mut self) -> Option<&mut LoginForm> {
+        self.screen.login_form_mut()
     }
 
     pub fn window_focus(&mut self, focused: bool) {
@@ -349,6 +387,7 @@ impl State {
             changed = true;
             self.receive(message);
         }
+        self.open_captcha(tx);
         let input = rune::last_input();
         if input != self.last_input {
             self.last_input = input;
@@ -585,10 +624,13 @@ impl State {
                 }
                 if self.login_form_mut().is_some() {
                     self.request_code();
+                    self.resume_password();
                 }
             }
             Inbox::Client { session, event } => self.client_event(session, event),
             Inbox::CodeLogin { attempt, update } => self.code_update(attempt, update),
+            Inbox::PasswordLogin { attempt, update } => self.password_update(attempt, update),
+            Inbox::Captcha { attempt, url } => self.captcha_ready(attempt, url),
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
             Inbox::Detectable(list) => self.games.detectable(list),
@@ -681,6 +723,16 @@ impl State {
     }
 
     pub fn login(&mut self) {
+        if let Some(form) = self.login_form()
+            && form.method == SignIn::Password
+        {
+            if form.second.is_some() {
+                self.submit_second_factor();
+            } else {
+                self.submit_password();
+            }
+            return;
+        }
         let Some(form) = self.login_form_mut() else {
             return;
         };
@@ -1255,6 +1307,7 @@ mod emoji;
 mod forms;
 mod messages;
 mod navigation;
+mod password_login;
 mod plugins;
 pub mod search;
 #[cfg(test)]

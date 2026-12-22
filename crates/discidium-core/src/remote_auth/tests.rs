@@ -8,7 +8,11 @@ use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey;
 use tokio::net::TcpListener;
 
+use discidium_http::WebApp;
+use discidium_net::Transport;
+
 use super::*;
+use crate::{ClientProperties, Fingerprint};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phone {
@@ -98,7 +102,7 @@ async fn phone(mut socket: Server, behaviour: Phone, public: Arc<Mutex<Option<Pu
     while socket.recv().await.is_some_and(|message| message.is_ok()) {}
 }
 
-async fn attempt(behaviour: Phone) -> (Result<String, RemoteAuthError>, Vec<RemoteAuthStep>) {
+async fn attempt(behaviour: Phone) -> (Result<String, LoginError>, Vec<RemoteAuthStep>) {
     let public = Arc::new(Mutex::new(None));
     let for_login = Arc::clone(&public);
     let router = Router::new()
@@ -130,7 +134,7 @@ async fn attempt(behaviour: Phone) -> (Result<String, RemoteAuthError>, Vec<Remo
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let login = RemoteAuth {
+    let login = Login {
         app: WebApp {
             page: String::new(),
             remote_auth: format!("ws://{address}/remote"),
@@ -138,9 +142,12 @@ async fn attempt(behaviour: Phone) -> (Result<String, RemoteAuthError>, Vec<Remo
         },
         transport: Transport::browser(&Arc::default(), "en-US").unwrap(),
         properties: ClientProperties::detect(),
+        liveness: Arc::default(),
+        fingerprint: Fingerprint::default(),
+        solve_captcha: Arc::new(|_| Box::pin(async { Err(LoginError::CaptchaTimedOut) })),
     };
     let steps = Mutex::new(Vec::new());
-    let result = login.token(|step| steps.lock().unwrap().push(step)).await;
+    let result = login.scan(|step| steps.lock().unwrap().push(step)).await;
     (result, steps.into_inner().unwrap())
 }
 
@@ -166,17 +173,14 @@ async fn cancelling_expiring_and_captchas_are_told_apart() {
         attempt(Phone::Ignores),
         attempt(Phone::NeedsCaptcha)
     );
-    assert!(matches!(cancelled.0, Err(RemoteAuthError::Cancelled)));
-    assert!(matches!(expired.0, Err(RemoteAuthError::Expired)));
-    assert!(matches!(
-        captcha.0,
-        Err(RemoteAuthError::Http(discidium_http::Error::Captcha))
-    ));
+    assert!(matches!(cancelled.0, Err(LoginError::Cancelled)));
+    assert!(matches!(expired.0, Err(LoginError::Expired)));
+    assert!(matches!(captcha.0, Err(LoginError::CaptchaTimedOut)));
 }
 
 #[tokio::test]
 async fn a_code_for_another_key_is_never_shown() {
     let (result, steps) = attempt(Phone::Impostor).await;
-    assert!(matches!(result, Err(RemoteAuthError::Protocol(_))));
+    assert!(matches!(result, Err(LoginError::Protocol(_))));
     assert!(steps.is_empty());
 }
