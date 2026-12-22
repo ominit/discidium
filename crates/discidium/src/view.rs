@@ -1,5 +1,8 @@
 mod chat;
+mod components;
 mod context;
+mod emoji;
+mod form;
 mod forum;
 mod friends;
 mod join;
@@ -50,7 +53,13 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                 chat::view(client, s.platform_indicators, &s.images, p)
             })
             .children(if let Some(profile) = &client.snapshot.profile {
-                Some(profile::view(profile, s.platform_indicators, &s.images, p))
+                Some(profile::view(
+                    profile,
+                    client.confirm_block,
+                    s.platform_indicators,
+                    &s.images,
+                    p,
+                ))
             } else if let Some(found) = &client.search {
                 Some(search::view(found, p))
             } else if let Some(pinned) = &client.snapshot.pins {
@@ -63,6 +72,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
             })
             .children(context::view(client, p))
             .children(client.join.as_ref().map(|dialog| join::view(dialog, p)))
+            .children(client.form.as_ref().map(|open| form::view(open, p)))
             .children(
                 client
                     .lightbox

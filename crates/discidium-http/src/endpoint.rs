@@ -24,14 +24,40 @@ impl Method {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CommandScope {
+    Guild(GuildId),
+    Channel(ChannelId),
+    User,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    User,
+    Bot,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageReference {
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_id: Option<GuildId>,
     pub message_id: MessageId,
     pub channel_id: ChannelId,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadedFile {
+    pub id: String,
+    pub filename: String,
+    pub uploaded_filename: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mobile_network_type: Option<String>,
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
@@ -43,6 +69,8 @@ pub struct CreateMessage {
     pub message_reference: Option<MessageReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_mentions: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<UploadedFile>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -85,9 +113,18 @@ pub enum Endpoint {
         message: CreateMessage,
         files: Vec<Upload>,
     },
+    CreateAttachment {
+        channel: ChannelId,
+        id: usize,
+        filename: String,
+        size: usize,
+    },
     AckMessage {
         channel: ChannelId,
         message: MessageId,
+        token: Option<serde_json::Value>,
+        last_viewed: u64,
+        flags: Option<u8>,
     },
     EditMessage {
         channel: ChannelId,
@@ -100,7 +137,6 @@ pub enum Endpoint {
     },
     OpenDm {
         recipient: discidium_model::UserId,
-        as_bot: bool,
     },
     AddReaction {
         channel: ChannelId,
@@ -124,10 +160,27 @@ pub enum Endpoint {
     StartThread {
         channel: ChannelId,
         message: MessageId,
+        announcement: bool,
         name: String,
     },
     GetPins {
         channel: ChannelId,
+    },
+    PinMessage {
+        channel: ChannelId,
+        message: MessageId,
+    },
+    UnpinMessage {
+        channel: ChannelId,
+        message: MessageId,
+    },
+    VotePoll {
+        channel: ChannelId,
+        message: MessageId,
+        answers: Vec<u32>,
+    },
+    Interact {
+        interaction: serde_json::Value,
     },
     ForumPosts {
         channel: ChannelId,
@@ -142,8 +195,21 @@ pub enum Endpoint {
     LeaveGuild {
         guild: GuildId,
     },
+    GetCommands {
+        scope: CommandScope,
+    },
+    GetMentions,
+    GetProfile {
+        user: discidium_model::UserId,
+        guild: Option<GuildId>,
+    },
+    GetInvite {
+        code: String,
+    },
     JoinInvite {
         code: String,
+        session: Option<String>,
+        context: serde_json::Value,
     },
     UpdateSettingsProto {
         settings: String,
@@ -163,6 +229,12 @@ pub enum Endpoint {
         guild: GuildId,
         settings: serde_json::Value,
     },
+    BlockUser {
+        user: discidium_model::UserId,
+    },
+    RequestFriend {
+        username: String,
+    },
     RemoveRelationship {
         user: discidium_model::UserId,
     },
@@ -174,18 +246,25 @@ pub enum Endpoint {
 }
 
 impl Endpoint {
-    pub const fn method(&self) -> Method {
+    pub const fn method(&self, caller: Caller) -> Method {
         match self {
             Self::CurrentUser
             | Self::GetMessages { .. }
             | Self::GetGuildChannels { .. }
+            | Self::GetInvite { .. }
+            | Self::GetProfile { .. }
+            | Self::GetMentions
+            | Self::GetCommands { .. }
             | Self::GetPins { .. }
             | Self::GetMessagesAround { .. }
             | Self::ForumPosts { .. }
             | Self::ActiveThreads { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. } => Method::Get,
-            Self::CreateMessage { .. }
+            Self::RequestFriend { .. }
+            | Self::Interact { .. }
+            | Self::CreateMessage { .. }
+            | Self::CreateAttachment { .. }
             | Self::UploadMessage { .. }
             | Self::TriggerTyping { .. }
             | Self::AckMessage { .. }
@@ -196,11 +275,18 @@ impl Endpoint {
             Self::EditMessage { .. }
             | Self::UpdateGuildSettings { .. }
             | Self::UpdateSettingsProto { .. } => Method::Patch,
-            Self::AddReaction { .. } | Self::AcceptFriend { .. } | Self::JoinThread { .. } => {
-                Method::Put
-            }
+            Self::AddReaction { .. }
+            | Self::AcceptFriend { .. }
+            | Self::BlockUser { .. }
+            | Self::VotePoll { .. }
+            | Self::PinMessage { .. } => Method::Put,
+            Self::JoinThread { .. } => match caller {
+                Caller::User => Method::Post,
+                Caller::Bot => Method::Put,
+            },
             Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. }
+            | Self::UnpinMessage { .. }
             | Self::RemoveReaction { .. }
             | Self::RemoveRelationship { .. }
             | Self::LeaveGuild { .. } => Method::Delete,
@@ -208,7 +294,7 @@ impl Endpoint {
         }
     }
 
-    pub fn path(&self) -> String {
+    pub fn path(&self, caller: Caller) -> String {
         match self {
             Self::CurrentUser => "/users/@me".to_owned(),
             Self::GetMessages {
@@ -216,22 +302,48 @@ impl Endpoint {
                 before,
                 limit,
             } => {
-                let mut path = format!("/channels/{channel}/messages?limit={limit}");
+                let mut path = format!("/channels/{channel}/messages?");
                 if let Some(before) = before {
-                    let _ = write!(path, "&before={before}");
+                    let _ = write!(path, "before={before}&");
                 }
+                let _ = write!(path, "limit={limit}");
                 path
             }
             Self::CreateMessage { channel, .. } | Self::UploadMessage { channel, .. } => {
                 format!("/channels/{channel}/messages")
             }
+            Self::CreateAttachment { channel, .. } => format!("/channels/{channel}/attachments"),
             Self::TriggerTyping { channel } => format!("/channels/{channel}/typing"),
             Self::OpenDm { .. } => "/users/@me/channels".to_owned(),
-            Self::AckMessage { channel, message } | Self::MarkUnread { channel, message } => {
+            Self::AckMessage {
+                channel, message, ..
+            }
+            | Self::MarkUnread { channel, message } => {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
             Self::LeaveGuild { guild } => format!("/users/@me/guilds/{guild}"),
-            Self::JoinInvite { code } => format!("/invites/{}", percent_encode(code)),
+            Self::GetCommands { scope } => match scope {
+                CommandScope::Guild(guild) => format!("/guilds/{guild}/application-command-index"),
+                CommandScope::Channel(channel) => {
+                    format!("/channels/{channel}/application-command-index")
+                }
+                CommandScope::User => "/users/@me/application-command-index".to_owned(),
+            },
+            Self::GetMentions => "/users/@me/mentions?limit=25&roles=true&everyone=true".to_owned(),
+            Self::GetProfile { user, guild } => {
+                let mut path = format!(
+                    "/users/{user}/profile?type=popout&with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=false"
+                );
+                if let Some(guild) = guild {
+                    let _ = write!(path, "&guild_id={guild}");
+                }
+                path
+            }
+            Self::GetInvite { code } => format!(
+                "/invites/{0}?inputValue={0}&with_counts=true&with_expiration=true&with_permissions=true",
+                percent_encode(code)
+            ),
+            Self::JoinInvite { code, .. } => format!("/invites/{}", percent_encode(code)),
             Self::UpdateSettingsProto { .. } => "/users/@me/settings-proto/1".to_owned(),
             Self::EditMessage {
                 channel, message, ..
@@ -243,22 +355,53 @@ impl Endpoint {
                 channel,
                 message,
                 emoji,
+            } => {
+                let query = match caller {
+                    Caller::User => "?location=Message&type=0",
+                    Caller::Bot => "",
+                };
+                format!(
+                    "/channels/{channel}/messages/{message}/reactions/{}/@me{query}",
+                    percent_encode(emoji)
+                )
             }
-            | Self::RemoveReaction {
+            Self::RemoveReaction {
                 channel,
                 message,
                 emoji,
-            } => format!(
-                "/channels/{channel}/messages/{message}/reactions/{}/@me",
-                percent_encode(emoji)
-            ),
+            } => {
+                let target = match caller {
+                    Caller::User => "0/@me?location=Message&burst=false",
+                    Caller::Bot => "@me",
+                };
+                format!(
+                    "/channels/{channel}/messages/{message}/reactions/{}/{target}",
+                    percent_encode(emoji)
+                )
+            }
             Self::GetGuildChannels { guild } => format!("/guilds/{guild}/channels"),
-            Self::AcceptFriend { user } | Self::RemoveRelationship { user } => {
+            Self::AcceptFriend { user }
+            | Self::BlockUser { user }
+            | Self::RemoveRelationship { user } => {
                 format!("/users/@me/relationships/{user}")
             }
+            Self::RequestFriend { .. } => "/users/@me/relationships".to_owned(),
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
-            Self::GetPins { channel } => format!("/channels/{channel}/pins"),
-            Self::JoinThread { thread } => format!("/channels/{thread}/thread-members/@me"),
+            Self::GetPins { channel } => format!("/channels/{channel}/messages/pins?limit=50"),
+            Self::VotePoll {
+                channel, message, ..
+            } => format!("/channels/{channel}/polls/{message}/answers/@me"),
+            Self::Interact { .. } => "/interactions".to_owned(),
+            Self::PinMessage { channel, message } | Self::UnpinMessage { channel, message } => {
+                format!("/channels/{channel}/messages/pins/{message}")
+            }
+            Self::JoinThread { thread } => {
+                let query = match caller {
+                    Caller::User => "?location=Banner",
+                    Caller::Bot => "",
+                };
+                format!("/channels/{thread}/thread-members/@me{query}")
+            }
             Self::StartThread {
                 channel, message, ..
             } => format!("/channels/{channel}/messages/{message}/threads"),
@@ -279,31 +422,75 @@ impl Endpoint {
                 "/channels/{channel}/messages/search?content={}",
                 percent_encode(content)
             ),
-            Self::UpdateGuildSettings { guild, .. } => {
-                format!("/users/@me/guilds/{guild}/settings")
-            }
+            Self::UpdateGuildSettings { .. } => "/users/@me/guilds/settings".to_owned(),
             Self::Raw { path, .. } => path.clone(),
         }
     }
 
-    pub fn body(&self) -> serde_json::Result<Option<String>> {
+    pub fn body(&self, caller: Caller) -> serde_json::Result<Option<String>> {
         match self {
             Self::CreateMessage { message, .. } => serde_json::to_string(message).map(Some),
-            Self::AckMessage { .. } => Ok(Some(r#"{"token":null}"#.to_owned())),
+            Self::VotePoll { answers, .. } => {
+                serde_json::to_string(&serde_json::json!({ "answer_ids": answers })).map(Some)
+            }
+            Self::Interact { interaction } => serde_json::to_string(interaction).map(Some),
+            Self::CreateAttachment {
+                id, filename, size, ..
+            } => {
+                let file = serde_json::json!({
+                    "filename": filename,
+                    "file_size": size,
+                    "id": id.to_string(),
+                    "is_clip": false,
+                    "original_content_type":
+                        mime_guess::from_path(filename).first_raw().unwrap_or_default(),
+                });
+                serde_json::to_string(&serde_json::json!({ "files": [file] })).map(Some)
+            }
+            Self::AckMessage {
+                token,
+                last_viewed,
+                flags,
+                ..
+            } => {
+                let mut body = serde_json::json!({ "token": token, "last_viewed": last_viewed });
+                if let (Some(flags), Some(body)) = (flags, body.as_object_mut()) {
+                    body.insert("flags".to_owned(), (*flags).into());
+                }
+                serde_json::to_string(&body).map(Some)
+            }
             Self::MarkUnread { .. } => Ok(Some(r#"{"manual":true,"mention_count":0}"#.to_owned())),
             Self::LeaveGuild { .. } => Ok(Some(r#"{"lurking":false}"#.to_owned())),
-            Self::JoinInvite { .. } => Ok(Some("{}".to_owned())),
+            Self::JoinInvite { session, .. } => {
+                serde_json::to_string(&serde_json::json!({ "session_id": session })).map(Some)
+            }
             Self::JoinThread { .. } => Ok(None),
-            Self::StartThread { name, .. } => serde_json::to_string(
-                &serde_json::json!({ "name": name, "auto_archive_duration": 1440 }),
-            )
-            .map(Some),
+            Self::StartThread {
+                name, announcement, ..
+            } => {
+                let mut body = serde_json::json!({ "name": name, "auto_archive_duration": 1440 });
+                if caller == Caller::User
+                    && let Some(body) = body.as_object_mut()
+                {
+                    let kind = if *announcement { 10 } else { 11 };
+                    body.insert("type".to_owned(), kind.into());
+                    body.insert("location".to_owned(), "Message".into());
+                }
+                serde_json::to_string(&body).map(Some)
+            }
 
             Self::UpdateSettingsProto { settings } => {
                 serde_json::to_string(&serde_json::json!({ "settings": settings })).map(Some)
             }
 
-            Self::AcceptFriend { .. } => Ok(Some("{}".to_owned())),
+            Self::AcceptFriend { .. } => {
+                Ok(Some(r#"{"confirm_stranger_request":false}"#.to_owned()))
+            }
+            Self::BlockUser { .. } => Ok(Some(r#"{"type":2}"#.to_owned())),
+            Self::RequestFriend { username } => serde_json::to_string(
+                &serde_json::json!({ "username": username, "discriminator": null }),
+            )
+            .map(Some),
             Self::AckBulk { read_states } => {
                 let read_states: Vec<serde_json::Value> = read_states
                     .iter()
@@ -317,13 +504,15 @@ impl Endpoint {
                     .collect();
                 serde_json::to_string(&serde_json::json!({ "read_states": read_states })).map(Some)
             }
-            Self::UpdateGuildSettings { settings, .. } => serde_json::to_string(settings).map(Some),
+            Self::UpdateGuildSettings { guild, settings } => {
+                let guilds = serde_json::json!({ guild.to_string(): settings });
+                serde_json::to_string(&serde_json::json!({ "guilds": guilds })).map(Some)
+            }
 
-            Self::OpenDm { recipient, as_bot } => {
-                let body = if *as_bot {
-                    serde_json::json!({ "recipient_id": recipient })
-                } else {
-                    serde_json::json!({ "recipients": [recipient] })
+            Self::OpenDm { recipient } => {
+                let body = match caller {
+                    Caller::Bot => serde_json::json!({ "recipient_id": recipient }),
+                    Caller::User => serde_json::json!({ "recipients": [recipient] }),
                 };
                 serde_json::to_string(&body).map(Some)
             }
@@ -342,6 +531,12 @@ impl Endpoint {
             | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }
             | Self::RemoveRelationship { .. }
+            | Self::PinMessage { .. }
+            | Self::UnpinMessage { .. }
+            | Self::GetInvite { .. }
+            | Self::GetProfile { .. }
+            | Self::GetMentions
+            | Self::GetCommands { .. }
             | Self::GetPins { .. }
             | Self::GetMessagesAround { .. }
             | Self::ForumPosts { .. }
@@ -349,6 +544,51 @@ impl Endpoint {
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. }
             | Self::Raw { body: None, .. } => Ok(None),
+        }
+    }
+
+    pub fn context(&self) -> Option<serde_json::Value> {
+        match self {
+            Self::JoinInvite { context, .. } => Some(context.clone()),
+            Self::AcceptFriend { .. }
+            | Self::BlockUser { .. }
+            | Self::RemoveRelationship { .. } => Some(serde_json::json!({ "location": "Friends" })),
+            Self::RequestFriend { .. } => Some(serde_json::json!({ "location": "Add Friend" })),
+            Self::OpenDm { .. } => Some(serde_json::json!({})),
+            Self::CurrentUser
+            | Self::GetMessages { .. }
+            | Self::GetMessagesAround { .. }
+            | Self::CreateMessage { .. }
+            | Self::CreateAttachment { .. }
+            | Self::TriggerTyping { .. }
+            | Self::UploadMessage { .. }
+            | Self::AckMessage { .. }
+            | Self::EditMessage { .. }
+            | Self::DeleteMessage { .. }
+            | Self::AddReaction { .. }
+            | Self::RemoveReaction { .. }
+            | Self::GetGuildChannels { .. }
+            | Self::JoinThread { .. }
+            | Self::StartThread { .. }
+            | Self::VotePoll { .. }
+            | Self::Interact { .. }
+            | Self::GetPins { .. }
+            | Self::PinMessage { .. }
+            | Self::UnpinMessage { .. }
+            | Self::ForumPosts { .. }
+            | Self::ActiveThreads { .. }
+            | Self::MarkUnread { .. }
+            | Self::LeaveGuild { .. }
+            | Self::GetInvite { .. }
+            | Self::GetProfile { .. }
+            | Self::GetMentions
+            | Self::GetCommands { .. }
+            | Self::UpdateSettingsProto { .. }
+            | Self::SearchGuild { .. }
+            | Self::SearchChannel { .. }
+            | Self::AckBulk { .. }
+            | Self::UpdateGuildSettings { .. }
+            | Self::Raw { .. } => None,
         }
     }
 }

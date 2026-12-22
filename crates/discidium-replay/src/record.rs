@@ -9,13 +9,15 @@ use serde_json::Value;
 use tracing::warn;
 
 const SECRET_KEYS: &[&str] = &[
-    "token",
     "email",
-    "phone",
-    "analytics_token",
-    "auth_token",
-    "password",
+    "encrypted_user_payload",
+    "installation",
+    "installation_id",
     "mfa_ticket",
+    "password",
+    "phone",
+    "ticket",
+    "upload_url",
 ];
 const REDACTED: &str = "<redacted>";
 
@@ -96,7 +98,9 @@ pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (key, value) in map.iter_mut() {
-                if SECRET_KEYS.contains(&key.as_str()) && !value.is_null() {
+                if (key.ends_with("token") || SECRET_KEYS.contains(&key.as_str()))
+                    && !value.is_null()
+                {
                     *value = Value::String(REDACTED.to_owned());
                 } else {
                     redact(value);

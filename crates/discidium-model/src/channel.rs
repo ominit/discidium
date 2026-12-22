@@ -134,6 +134,8 @@ pub struct Channel {
     pub thread_metadata: Option<ThreadMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member: Option<ThreadMember>,
+    #[serde(default)]
+    pub rate_limit_per_user: Option<u32>,
 }
 
 impl Channel {

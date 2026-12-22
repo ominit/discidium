@@ -1,5 +1,3 @@
-use serde_json::Value;
-
 use super::*;
 
 fn account(kind: AccountKind) -> Account {
@@ -11,7 +9,7 @@ fn account(kind: AccountKind) -> Account {
 
 fn header(properties: &ClientProperties, name: &str) -> Option<String> {
     properties
-        .headers(AccountKind::User)
+        .headers(AccountKind::User, &Liveness::default())
         .unwrap()
         .into_iter()
         .find(|(key, _)| *key == name)
@@ -23,10 +21,14 @@ fn user_identify_looks_like_a_browser() {
     let mut properties = ClientProperties::detect();
     properties.client_build_number = 123;
     let identify = properties
-        .identify(&account(AccountKind::User), None)
+        .identify(&account(AccountKind::User), None, &Liveness::default())
         .unwrap();
     assert_eq!(identify.intents, None);
     assert!(identify.capabilities.is_some());
+    assert_eq!(
+        serde_json::to_string(&identify.presence).unwrap(),
+        r#"{"status":"unknown","since":0,"activities":[],"afk":false}"#
+    );
     assert_eq!(identify.properties["browser"], "Chrome");
     assert_eq!(identify.properties["client_build_number"], 123);
     let decoded = STANDARD
@@ -34,7 +36,26 @@ fn user_identify_looks_like_a_browser() {
         .unwrap();
     assert!(decoded.starts_with(br#"{"os":"#));
     let decoded: Value = serde_json::from_slice(&decoded).unwrap();
-    assert_eq!(decoded, identify.properties);
+    let mut sent = identify.properties;
+    for name in ["is_fast_connect", "gateway_connect_reasons"] {
+        assert!(sent.as_object_mut().unwrap().remove(name).is_some());
+    }
+    assert_eq!(decoded, sent);
+}
+
+#[test]
+fn the_installation_goes_to_both_the_api_and_the_gateway() {
+    let mut properties = ClientProperties::detect();
+    assert_eq!(header(&properties, "x-installation-id"), None);
+    properties.installation_id = Some("123.abc".to_owned());
+    assert_eq!(
+        header(&properties, "x-installation-id").as_deref(),
+        Some("123.abc")
+    );
+    let identify = properties
+        .identify(&account(AccountKind::User), None, &Liveness::default())
+        .unwrap();
+    assert_eq!(identify.properties["installation_id"], "123.abc");
 }
 
 #[test]
@@ -58,7 +79,7 @@ fn user_headers_carry_the_locale_and_timezone() {
 fn bots_send_intents_and_no_browser_headers() {
     let properties = ClientProperties::detect();
     let identify = properties
-        .identify(&account(AccountKind::Bot), None)
+        .identify(&account(AccountKind::Bot), None, &Liveness::default())
         .unwrap();
     assert_eq!(identify.capabilities, None);
     assert_eq!(
@@ -66,7 +87,9 @@ fn bots_send_intents_and_no_browser_headers() {
         Some(1 << 15)
     );
     assert_eq!(identify.token, "secret");
-    let headers = properties.headers(AccountKind::Bot).unwrap();
+    let headers = properties
+        .headers(AccountKind::Bot, &Liveness::default())
+        .unwrap();
     let names: Vec<_> = headers.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["user-agent"]);
 }

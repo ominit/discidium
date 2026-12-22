@@ -23,6 +23,14 @@ impl Harness {
     }
 
     fn build(recording: Recording, web_app: Option<&str>) -> Self {
+        Self::build_in(recording, web_app, None)
+    }
+
+    fn build_in(
+        recording: Recording,
+        web_app: Option<&str>,
+        data_dir: Option<std::path::PathBuf>,
+    ) -> Self {
         let tokio = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -31,7 +39,17 @@ impl Harness {
         let handle = tokio.handle().clone();
         let replay = tokio.block_on(FakeDiscord::start(&recording)).unwrap();
         replay.respond("GET", "/web-app", 200, json!({"BUILD_NUMBER": "777777"}));
-        let web_app = web_app.map(|page| format!("{}{page}", replay.api_url()));
+        replay.respond(
+            "GET",
+            "/experiments?with_guild_experiments=true",
+            200,
+            json!({"fingerprint": "1.a", "installation": "1.b"}),
+        );
+        let web_app = web_app.map(|page| WebApp {
+            page: format!("{}{page}", replay.api_url()),
+            api: replay.api_url(),
+            remote_auth: replay.gateway_url(),
+        });
         let rt = App::new(crate::spec())
             .init(move || {
                 State::new(Backend {
@@ -42,7 +60,7 @@ impl Harness {
                     activity: crate::activity::Activity::default(),
                     fetch_images: false,
                     settings: crate::settings::Store::default(),
-                    cookies: None,
+                    data_dir,
                     replay: Some(replay),
                     recorder: None,
                     web_app,
@@ -119,6 +137,27 @@ fn sessions_wait_for_the_current_build_number() {
     assert!(matches!(h.rt.state.screen, Screen::Starting));
     h.frames_until(connected);
     assert_eq!(identified_build(&h.rt.state), 777_777);
+}
+
+#[test]
+fn the_installation_id_is_fetched_once_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let installation = |saved: Option<&str>| {
+        if let Some(saved) = saved {
+            std::fs::write(dir.path().join("installation"), saved).unwrap();
+        }
+        let mut h = Harness::build_in(
+            Recording::demo(),
+            Some("/web-app"),
+            Some(dir.path().to_owned()),
+        );
+        h.frames_until(connected);
+        h.rt.state.properties.installation_id.clone().unwrap()
+    };
+    assert_eq!(installation(None), "1.b");
+    let saved = std::fs::read_to_string(dir.path().join("installation")).unwrap();
+    assert_eq!(saved, "1.b");
+    assert_eq!(installation(Some("2.c")), "2.c");
 }
 
 #[test]
@@ -270,7 +309,7 @@ fn login_needs_a_token() {
                 activity: crate::activity::Activity::default(),
                 fetch_images: false,
                 settings: crate::settings::Store::default(),
-                cookies: None,
+                data_dir: None,
                 replay: None,
                 recorder: None,
                 web_app: None,
@@ -461,7 +500,7 @@ fn plugin_settings_survive_a_restart() {
             activity: crate::activity::Activity::default(),
             fetch_images: false,
             settings: crate::settings::Store::at(path.clone()),
-            cookies: None,
+            data_dir: None,
             replay: None,
             recorder: None,
             web_app: None,
@@ -957,11 +996,10 @@ fn right_click_marks_read_and_mutes() {
             .requests()
             .iter()
             .any(|request| {
-                request.path == "/users/@me/guilds/2000/settings"
-                    && request
-                        .body
-                        .as_ref()
-                        .is_some_and(|body| body["channel_overrides"]["2102"]["muted"] == true)
+                request.path == "/users/@me/guilds/settings"
+                    && request.body.as_ref().is_some_and(|body| {
+                        body["guilds"]["2000"]["channel_overrides"]["2102"]["muted"] == true
+                    })
             })
     });
 }
@@ -1590,11 +1628,11 @@ fn server_notifications_can_be_changed_from_the_menu() {
             .requests()
             .iter()
             .any(|request| {
-                request.path == "/users/@me/guilds/2000/settings"
+                request.path == "/users/@me/guilds/settings"
                     && request
                         .body
                         .as_ref()
-                        .is_some_and(|body| body["message_notifications"] == 0)
+                        .is_some_and(|body| body["guilds"]["2000"]["message_notifications"] == 0)
             })
     });
     let alerts =
@@ -1607,4 +1645,602 @@ fn server_notifications_can_be_changed_from_the_menu() {
             .unwrap()
             .alerts;
     assert_eq!(alerts, discidium_core::ALERT_ALL);
+}
+
+fn code_stage(rt: &mut Runtime<State>) -> Option<&CodeStage> {
+    rt.state
+        .login_form_mut()
+        .and_then(|form| form.code.as_ref())
+        .map(|code| &code.stage)
+}
+
+#[test]
+fn a_login_code_that_stops_can_be_replaced() {
+    let mut h = Harness::with_web_app("/web-app");
+    h.frames_until(connected);
+    h.rt.state.logout();
+    assert!(matches!(
+        code_stage(&mut h.rt),
+        Some(CodeStage::Loading | CodeStage::Stopped(_))
+    ));
+    h.frames_until(|rt| rt.find("new-code").is_some());
+    h.click("new-code");
+    assert!(h.rt.find("new-code").is_none() || code_stage(&mut h.rt).is_some());
+
+    let attempt = {
+        let form = h.rt.state.login_form_mut().unwrap();
+        form.code.as_ref().unwrap().attempt()
+    };
+    let code = "https://discord.com/ra/abc".to_owned();
+    h.rt.state.code_update(
+        attempt,
+        CodeUpdate::Step(discidium_core::RemoteAuthStep::Code(code)),
+    );
+    assert!(matches!(code_stage(&mut h.rt), Some(CodeStage::Ready(_))));
+    h.rt.state
+        .code_update(attempt - 1, CodeUpdate::Token("stale".to_owned()));
+    assert!(h.rt.state.login_form_mut().is_some());
+    h.rt.state
+        .code_update(attempt, CodeUpdate::Token("replay".to_owned()));
+    h.frames_until(connected);
+}
+
+#[test]
+fn login_works_without_a_code_when_replaying() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("open-plugins");
+    h.click("logout");
+    h.frames_until(|rt| rt.find("login").is_some());
+    assert!(code_stage(&mut h.rt).is_none());
+    assert!(h.rt.find("login-code").is_none());
+}
+
+fn poll_votes(rt: &Runtime<State>) -> Option<Vec<(u32, bool)>> {
+    let client = rt.state.client()?;
+    let messages = &client.snapshot.channel.as_ref()?.messages;
+    let poll = messages.iter().find_map(|message| message.poll.as_ref())?;
+    Some(
+        poll.answers
+            .iter()
+            .map(|answer| (answer.count, answer.mine))
+            .collect(),
+    )
+}
+
+#[test]
+fn clicking_a_poll_answer_moves_the_vote() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let client = h.rt.state.client_mut().unwrap();
+    client.place = Place::Guild(GuildId::new(4000));
+    client.open(ChannelId::new(4102));
+    h.frames_until(|rt| rt.find("answer-3301-2").is_some());
+    assert_eq!(
+        poll_votes(&h.rt),
+        Some(vec![(5, true), (2, false), (1, false)])
+    );
+    h.click("answer-3301-2");
+    h.frames_until(|rt| poll_votes(rt).is_some_and(|votes| votes[1].1));
+    for _ in 0..20 {
+        h.rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        poll_votes(&h.rt),
+        Some(vec![(4, false), (3, true), (1, false)])
+    );
+}
+
+fn posted(rt: &Runtime<State>, method: &str, path: &str) -> Vec<serde_json::Value> {
+    rt.state
+        .backend
+        .replay
+        .iter()
+        .flat_map(FakeDiscord::requests)
+        .filter(|request| request.method == method && request.path == path)
+        .map(|request| request.body.unwrap_or_default())
+        .collect()
+}
+
+fn in_general() -> Harness {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h
+}
+
+#[test]
+fn messages_from_blocked_people_are_folded_away() {
+    let mut h = in_general();
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "RELATIONSHIP_ADD",
+        json!({"id": "1002", "type": 2, "user": {"id": "1002", "username": "grace"}}),
+    );
+    h.frames_until(|rt| rt.find("show-blocked-3005").is_some());
+    let before =
+        h.rt.state
+            .client()
+            .unwrap()
+            .session
+            .cache()
+            .mentions(ChannelId::new(2102));
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    for id in ["3950", "3951"] {
+        fake.dispatch(
+            "MESSAGE_CREATE",
+            json!({
+                "id": id, "channel_id": "2102", "content": "<@1000>", "timestamp": "",
+                "author": {"id": "1002", "username": "grace"},
+                "mentions": [{"id": "1000", "username": "you"}],
+            }),
+        );
+    }
+    h.frames_until(|rt| {
+        let client = rt.state.client().unwrap();
+        let cache = client.session.cache();
+        cache
+            .channel(ChannelId::new(2102))
+            .is_some_and(|channel| channel.last_message_id == Some(MessageId::new(3951)))
+    });
+    let client = h.rt.state.client().unwrap();
+    assert_eq!(
+        client.session.cache().mentions(ChannelId::new(2102)),
+        before
+    );
+    h.click("show-blocked-3005");
+    h.frames_until(|rt| rt.find("show-blocked-3005").is_none());
+    assert!(h.rt.find("msg-3005").is_some());
+}
+
+#[test]
+fn blocking_and_unblocking_from_a_profile() {
+    let mut h = in_general();
+    h.rt.state
+        .open_profile(discidium_core::model::UserId::new(1003));
+    h.click("channel-2101");
+    h.frames_until(|rt| rt.find("profile-block").is_some());
+    h.click("profile-block");
+    let path = "/users/@me/relationships/1003";
+    assert!(posted(&h.rt, "PUT", path).is_empty());
+    h.click("profile-block");
+    h.frames_until(|rt| !posted(rt, "PUT", path).is_empty());
+    assert_eq!(posted(&h.rt, "PUT", path), [json!({"type": 2})]);
+}
+
+#[test]
+fn forwarding_sends_a_reference_to_the_chosen_channel() {
+    let mut h = in_general();
+    h.rt.state.start_forward(MessageId::new(3005));
+    h.rt.state.pick(Some(ChannelId::new(2102)));
+    let path = "/channels/2102/messages";
+    h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
+    let body = posted(&h.rt, "POST", path).remove(0);
+    assert_eq!(
+        body["message_reference"],
+        json!({"type": 1, "guild_id": "2000", "message_id": "3005", "channel_id": "2101"})
+    );
+    assert_eq!(
+        h.rt.state.client().unwrap().channel,
+        Some(ChannelId::new(2101))
+    );
+}
+
+#[test]
+fn the_emoji_panel_fills_the_composer_and_reacts() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    h.frames_until(|rt| rt.find("emoji-search").is_some());
+    h.rt.state.emoji_field().insert("fire");
+    h.frames_until(|rt| rt.find("emoji-🔥").is_some());
+    h.click("emoji-🔥");
+    assert_eq!(h.rt.state.composer_field().text, "🔥");
+    assert!(h.rt.state.client().unwrap().emoji.is_none());
+
+    h.rt.state.react_with_any(MessageId::new(3005));
+    h.rt.state.emoji_field().insert("tada");
+    h.rt.frame(1.0 / 60.0);
+    h.rt.state.pick_emoji(None);
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .iter()
+            .flat_map(FakeDiscord::requests)
+            .any(|request| {
+                request.method == "PUT"
+                    && request
+                        .path
+                        .starts_with("/channels/2101/messages/3005/reactions/%F0%9F%8E%89/@me")
+            })
+    });
+}
+
+#[test]
+fn a_friend_request_goes_out_by_username() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("friends-add");
+    h.frames_until(|rt| rt.find("friend-username").is_some());
+    h.rt.state.friend_field().insert(" @Hopper ");
+    h.click("friend-request");
+    let path = "/users/@me/relationships";
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            let mut friends = client.snapshot.friends.iter();
+            friends.any(|friend| friend.username == "hopper")
+        })
+    });
+    assert_eq!(
+        posted(&h.rt, "POST", path),
+        [json!({"username": "hopper", "discriminator": null})]
+    );
+}
+
+fn block_grace(h: &mut Harness) {
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "RELATIONSHIP_ADD",
+        json!({"id": "1002", "type": 2, "user": {"id": "1002", "username": "grace"}}),
+    );
+    h.frames_until(|rt| rt.find("show-blocked-3005").is_some());
+}
+
+fn says(h: &mut Harness, id: &str, author: &str, extra: serde_json::Value) {
+    let mut message = json!({
+        "id": id, "channel_id": "2101", "content": "hi", "timestamp": "",
+        "author": {"id": author, "username": "someone"},
+    });
+    for (name, value) in extra.as_object().unwrap() {
+        message[name] = value.clone();
+    }
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch("MESSAGE_CREATE", message);
+    let id: MessageId = id.parse().unwrap();
+    h.frames_until(|rt| {
+        let cache = rt.state.client().unwrap().session.cache();
+        cache
+            .messages(ChannelId::new(2101))
+            .is_some_and(|messages| messages.get(id).is_some())
+    });
+}
+
+#[test]
+fn jumping_to_a_folded_message_unfolds_it() {
+    let mut h = in_general();
+    block_grace(&mut h);
+    says(&mut h, "3960", "1002", json!({}));
+    says(&mut h, "3961", "1002", json!({}));
+    assert!(h.rt.find("msg-3961").is_none());
+    h.rt.state.jump_to(MessageId::new(3961));
+    h.frames_until(|rt| rt.find("msg-3961").is_some());
+    assert_eq!(h.rt.state.client().unwrap().notice, None);
+}
+
+#[test]
+fn the_new_line_shows_above_a_folded_message() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "RELATIONSHIP_ADD",
+        json!({"id": "1003", "type": 2, "user": {"id": "1003", "username": "linus"}}),
+    );
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("show-blocked-3004").is_some());
+    assert!(h.rt.find("new-3004").is_some());
+}
+
+#[test]
+fn up_skips_forwarded_messages() {
+    let mut h = in_general();
+    says(
+        &mut h,
+        "3970",
+        "1000",
+        json!({
+            "content": "",
+            "message_snapshots": [{"message": {"content": "someone else's words"}}],
+        }),
+    );
+    h.frames_until(|rt| rt.find("msg-3970").is_some());
+    h.rt.state.edit_last();
+    assert_ne!(h.rt.state.composer_field().text, "someone else's words");
+    assert_ne!(
+        h.rt.state.client().unwrap().draft,
+        Draft::Edit {
+            id: MessageId::new(3970)
+        }
+    );
+}
+
+#[test]
+fn a_forward_remembers_where_it_came_from() {
+    let mut h = in_general();
+    h.rt.state.start_forward(MessageId::new(3005));
+    h.rt.state.select_home();
+    h.rt.state.pick(Some(ChannelId::new(2102)));
+    let path = "/channels/2102/messages";
+    h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
+    assert_eq!(
+        posted(&h.rt, "POST", path)[0]["message_reference"]["channel_id"],
+        "2101"
+    );
+}
+
+#[test]
+fn pasting_a_file_while_editing_leaves_the_edit_alone() {
+    let mut h = in_general();
+    says(&mut h, "3980", "1000", json!({"content": "my words"}));
+    h.frames_until(|rt| rt.find("msg-3980").is_some());
+    h.rt.state.start_edit(MessageId::new(3980));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "x").unwrap();
+    h.rt.state.upload(vec![path]);
+    h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/messages").is_empty());
+    assert_eq!(
+        posted(&h.rt, "POST", "/channels/2101/messages")[0]["content"],
+        ""
+    );
+    assert_eq!(h.rt.state.composer_field().text, "my words");
+}
+
+#[test]
+fn a_profile_fills_in_once_it_loads() {
+    let mut h = in_general();
+    h.click("author-3005");
+    h.frames_until(|rt| {
+        rt.state.client().is_some_and(|client| {
+            let profile = client.snapshot.profile.as_ref();
+            profile.is_some_and(|profile| profile.bio.is_some())
+        })
+    });
+    let profile =
+        h.rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .profile
+            .clone()
+            .unwrap();
+    assert_eq!(profile.bio.unwrap().text, "Writes parsers for fun.");
+    assert_eq!(profile.pronouns.as_deref(), Some("they/them"));
+    assert_eq!(profile.mutual_guilds, ["Rust Corner"]);
+    let asked = |rt: &Runtime<State>| {
+        rt.state
+            .backend
+            .replay
+            .iter()
+            .flat_map(FakeDiscord::requests)
+            .filter(|request| request.path.starts_with("/users/1002/profile"))
+            .count()
+    };
+    h.click("profile-close");
+    h.click("author-3005");
+    for _ in 0..20 {
+        h.rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(asked(&h.rt), 1);
+}
+
+fn shown_text(rt: &Runtime<State>, wanted: &str) -> bool {
+    rt.state
+        .client()
+        .and_then(|client| client.snapshot.channel.as_ref())
+        .is_some_and(|channel| {
+            let mut messages = channel.messages.iter();
+            messages.any(|message| message.content == wanted)
+        })
+}
+
+fn type_command(h: &mut Harness, text: &str) {
+    let composer = h.rt.state.composer_field();
+    composer.clear();
+    composer.insert(text);
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.completion.is_some())
+    });
+    h.frames_until(|rt| rt.find("completion-0").is_some());
+    h.click("completion-0");
+    h.frames_until(|rt| rt.find("form-submit").is_some());
+}
+
+#[test]
+fn a_slash_command_asks_for_its_options_and_runs() {
+    let mut h = in_general();
+    type_command(&mut h, "/ro");
+    h.click("form-submit");
+    h.frames_until(|rt| rt.find("form-error").is_some());
+    h.rt.state.form_field(0).insert("20");
+    h.click("form-1-yes");
+    h.click("form-submit");
+    h.frames_until(|rt| shown_text(rt, "You rolled a die with 20 sides."));
+    assert!(h.rt.state.client().unwrap().form.is_none());
+    let sent = posted(&h.rt, "POST", "/interactions").remove(0);
+    assert_eq!(sent["type"], 2);
+    assert_eq!(sent["application_id"], "1004");
+    assert_eq!(
+        sent["data"]["options"],
+        json!([
+            {"type": 4, "name": "sides", "value": 20},
+            {"type": 5, "name": "secret", "value": true},
+        ])
+    );
+    let client = h.rt.state.client().unwrap();
+    let messages = &client.snapshot.channel.as_ref().unwrap().messages;
+    let answer = messages.last().unwrap();
+    assert!(answer.private);
+    assert_eq!(answer.reply.as_deref(), Some("You used /roll"));
+}
+
+#[test]
+fn a_form_from_an_app_can_be_filled_in() {
+    let mut h = in_general();
+    type_command(&mut h, "/feed");
+    h.click("form-submit");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .and_then(|client| client.form.as_ref())
+            .is_some_and(|form| form.title == "Send feedback")
+    });
+    h.rt.state.form_field(0).insert("More dice");
+    h.rt.frame(0.0);
+    h.click("form-submit");
+    h.frames_until(|rt| shown_text(rt, "Thanks, the team will read it."));
+    let sent = posted(&h.rt, "POST", "/interactions").remove(1);
+    assert_eq!(sent["type"], 5);
+    assert_eq!(
+        sent["data"]["components"],
+        json!([{"type": 1, "components": [
+            {"type": 4, "custom_id": "text", "value": "More dice"},
+        ]}])
+    );
+}
+
+#[test]
+fn escape_closes_a_form_and_text_with_a_slash_still_sends() {
+    let mut h = in_general();
+    type_command(&mut h, "/roll");
+    h.rt.state.escape();
+    assert!(h.rt.state.client().unwrap().form.is_none());
+    h.rt.state.composer_field().insert("/shrug fine");
+    h.rt.state.send();
+    let path = "/channels/2101/messages";
+    h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
+    assert_eq!(posted(&h.rt, "POST", path)[0]["content"], "/shrug fine");
+}
+
+#[test]
+fn a_message_that_is_too_long_stays_in_the_composer() {
+    let mut h = in_general();
+    h.rt.state.composer_field().insert(&"a".repeat(2003));
+    assert_eq!(h.rt.state.client().unwrap().characters_left(), Some(-3));
+    h.rt.state.send();
+    let client = h.rt.state.client().unwrap();
+    assert_eq!(
+        client.notice.as_deref(),
+        Some("That message is 3 characters too long.")
+    );
+    assert_eq!(client.composer.text.len(), 2003);
+    assert!(posted(&h.rt, "POST", "/channels/2101/messages").is_empty());
+}
+
+#[test]
+fn recent_mentions_open_from_anywhere_and_jump() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("open-mentions");
+    h.frames_until(|rt| rt.find("search-hit-3005").is_some());
+    h.click("search-hit-3005");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    assert_eq!(
+        h.rt.state.client().unwrap().channel,
+        Some(ChannelId::new(2101))
+    );
+    h.click("open-mentions");
+    assert!(h.rt.state.client().unwrap().search.is_none());
+}
+
+#[test]
+fn a_shared_name_never_picks_someone_for_you() {
+    let mut h = in_general();
+    says(
+        &mut h,
+        "3990",
+        "1777",
+        json!({
+            "guild_id": "2000",
+            "author": {"id": "1777", "username": "grace_two", "global_name": "Grace"},
+            "member": {"roles": []},
+        }),
+    );
+    let client = h.rt.state.client().unwrap();
+    let cache = client.session.cache();
+    let ids = |guild: u64, name: &str| -> Vec<u64> {
+        let mut found: Vec<u64> = cache
+            .find_users(Some(GuildId::new(guild)), name)
+            .into_iter()
+            .map(|user| user.id.get())
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    assert_eq!(ids(2000, "Grace"), [1002, 1777]);
+    assert_eq!(ids(2000, "@grace"), [1002]);
+    assert_eq!(ids(2000, "@grace_two"), [1777]);
+    assert!(ids(4000, "Grace").is_empty());
+}
+
+#[test]
+fn a_command_runs_where_its_form_was_opened() {
+    let mut h = in_general();
+    type_command(&mut h, "/ro");
+    h.rt.state.form_field(0).insert("6");
+    h.rt.state.reveal_channel(ChannelId::new(2102));
+    h.rt.state.submit_form();
+    h.frames_until(|rt| !posted(rt, "POST", "/interactions").is_empty());
+    let sent = posted(&h.rt, "POST", "/interactions").remove(0);
+    assert_eq!(sent["channel_id"], "2101");
+}
+
+#[test]
+fn editing_a_message_never_turns_into_a_command() {
+    let mut h = in_general();
+    type_command(&mut h, "/ro");
+    h.rt.state.escape();
+    says(&mut h, "3991", "1000", json!({"content": "/roll"}));
+    h.frames_until(|rt| rt.find("msg-3991").is_some());
+    h.rt.state.start_edit(MessageId::new(3991));
+    for _ in 0..5 {
+        h.rt.frame(1.0 / 60.0);
+    }
+    assert!(h.rt.state.client().unwrap().completion.is_none());
+}
+
+#[test]
+fn a_long_caption_is_kept_when_a_file_is_pasted() {
+    let mut h = in_general();
+    h.rt.state.composer_field().insert(&"a".repeat(2100));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "x").unwrap();
+    h.rt.state.upload(vec![path]);
+    let client = h.rt.state.client().unwrap();
+    assert_eq!(client.composer.text.len(), 2100);
+    assert!(client.notice.is_some());
+}
+
+#[test]
+fn commands_load_again_after_a_new_session() {
+    let mut h = in_general();
+    type_command(&mut h, "/ro");
+    h.rt.state.escape();
+    let ready = Recording::demo()
+        .dispatches()
+        .find(|payload| payload["t"] == "READY")
+        .unwrap()["d"]
+        .clone();
+    let channel = ChannelId::new(2101);
+    let commands = |rt: &Runtime<State>| {
+        let client = rt.state.client().unwrap();
+        client.session.cache().commands(channel).count()
+    };
+    assert_eq!(commands(&h.rt), 2);
+    h.rt.state
+        .backend
+        .replay
+        .as_ref()
+        .unwrap()
+        .dispatch("READY", ready);
+    h.frames_until(|rt| commands(rt) == 0);
+    type_command(&mut h, "/feed");
+    assert_eq!(commands(&h.rt), 2);
+    assert_eq!(h.rt.state.client().unwrap().notice, None);
 }

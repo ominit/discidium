@@ -27,6 +27,10 @@ impl Cache {
 }
 
 impl Cache {
+    pub fn is_blocked(&self, user: UserId) -> bool {
+        self.relationship(user) == Some(RelationshipKind::Blocked)
+    }
+
     pub fn relationship(&self, user: UserId) -> Option<RelationshipKind> {
         self.relationships.get(&user).copied()
     }

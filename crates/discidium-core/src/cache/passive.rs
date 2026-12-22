@@ -31,7 +31,7 @@ impl Cache {
         channel.last_message_id = Some(last);
         self.read.entry(id).or_insert(ReadMark {
             last_read: previous,
-            mentions: 0,
+            ..ReadMark::default()
         });
     }
 }

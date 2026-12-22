@@ -39,6 +39,13 @@ pub enum ClientEvent {
     ChannelOpened {
         channel: ChannelId,
     },
+    CommandsLoaded {
+        channel: ChannelId,
+    },
+    FormOpened(Arc<serde_json::Value>),
+    ProfileLoaded {
+        user: discidium_model::UserId,
+    },
     PinsLoaded {
         channel: ChannelId,
     },

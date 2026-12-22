@@ -2,6 +2,12 @@ use super::*;
 
 const THREAD_NAME_LIMIT: usize = 80;
 
+#[derive(Default)]
+struct UploadDraft {
+    content: String,
+    reply_to: Option<discidium_core::ReplyTo>,
+}
+
 impl State {
     pub fn send(&mut self) {
         let Some(client) = self.client_mut() else {
@@ -11,10 +17,17 @@ impl State {
             return;
         };
         let content = completion::expand_pills(&client.composer).trim().to_owned();
+        let excess = content
+            .chars()
+            .count()
+            .saturating_sub(client.message_limit());
+        if excess > 0 {
+            client.notice = Some(format!("That message is {excess} characters too long."));
+            return;
+        }
         client.completion = None;
         client.composer.clear();
         client.last_draft.clear();
-        client.last_typing = None;
         if content.is_empty() {
             return;
         }
@@ -225,7 +238,13 @@ impl State {
             .snapshot
             .channel
             .as_ref()
-            .and_then(|channel| channel.messages.iter().rev().find(|message| message.own))
+            .and_then(|channel| {
+                channel
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.editable())
+            })
             .map(|message| message.id)
         else {
             return false;
@@ -282,22 +301,25 @@ impl State {
         if paths.is_empty() {
             return;
         }
-        if let Some((client, channel, content)) = self.take_upload_draft() {
-            client.session.send_files(channel, content, paths);
+        if let Some((client, channel, draft)) = self.take_upload_draft() {
+            client
+                .session
+                .send_files(channel, draft.content, paths, draft.reply_to);
         }
     }
 
     pub fn paste(&mut self, content: &rune::ClipboardContent) -> bool {
         if let Some(image) = content.image() {
             let bytes = image.png().to_vec();
-            if let Some((client, channel, text)) = self.take_upload_draft() {
+            if let Some((client, channel, draft)) = self.take_upload_draft() {
                 client.session.send_uploads(
                     channel,
-                    text,
+                    draft.content,
                     vec![discidium_core::http::Upload {
                         name: "image.png".to_owned(),
                         bytes,
                     }],
+                    draft.reply_to,
                 );
             }
             return true;
@@ -309,7 +331,7 @@ impl State {
         false
     }
 
-    fn take_upload_draft(&mut self) -> Option<(&mut ClientScreen, ChannelId, String)> {
+    fn take_upload_draft(&mut self) -> Option<(&mut ClientScreen, ChannelId, UploadDraft)> {
         let client = self.client_mut()?;
         let channel = client.channel?;
         if !client
@@ -320,11 +342,21 @@ impl State {
         {
             return None;
         }
+        if matches!(client.draft, Draft::Edit { .. }) {
+            return Some((client, channel, UploadDraft::default()));
+        }
+        if client.too_long() {
+            return None;
+        }
+        let reply_to = match std::mem::replace(&mut client.draft, Draft::Message) {
+            Draft::Reply { id, ping, .. } => Some(discidium_core::ReplyTo { message: id, ping }),
+            Draft::Message | Draft::Edit { .. } => None,
+        };
         let content = completion::expand_pills(&client.composer).trim().to_owned();
         client.completion = None;
         client.composer.clear();
         client.last_draft.clear();
-        Some((client, channel, content))
+        Some((client, channel, UploadDraft { content, reply_to }))
     }
 
     pub fn dismiss_notice(&mut self) {
@@ -357,6 +389,48 @@ impl State {
             && let Some(channel) = client.channel
         {
             client.session.join_thread(channel);
+        }
+    }
+
+    pub fn set_pinned(&mut self, message: MessageId, pinned: bool) {
+        if let Some(client) = self.client_mut()
+            && let Some(channel) = client.channel
+        {
+            client.menu = None;
+            client.session.set_pinned(channel, message, pinned);
+        }
+    }
+
+    pub fn vote(&mut self, message: MessageId, answer: u32) {
+        if let Some(client) = self.client()
+            && let Some(channel) = client.channel
+        {
+            client.session.vote(channel, message, answer);
+        }
+    }
+
+    pub fn press_button(&mut self, message: MessageId, custom_id: String) {
+        if let Some(client) = self.client()
+            && let Some(channel) = client.channel
+        {
+            client.session.press_button(channel, message, &custom_id);
+        }
+    }
+
+    pub fn show_blocked(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.show_blocked = true;
+            client.refresh();
+        }
+    }
+
+    pub fn start_forward(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut() {
+            client.menu = None;
+            client.forwarding = client.channel.map(|channel| (channel, message));
+            let mut switcher = Switcher::new();
+            switcher.refresh(&client.session.cache());
+            client.switcher = Some(switcher);
         }
     }
 

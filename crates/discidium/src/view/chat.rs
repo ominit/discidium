@@ -58,7 +58,7 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
         );
     }
     if let Some(switcher) = &client.switcher {
-        return pane.child(switcher_panel(switcher, p));
+        return pane.child(switcher_panel(switcher, client.forwarding.is_some(), p));
     }
     let Some(channel) = &client.snapshot.channel else {
         if client.place == Place::Home {
@@ -113,7 +113,7 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
     } else {
         pane
     };
-    pane.child(typing(channel, p))
+    pane.child(typing(client, channel, p))
         .child(composer(client, channel, images, p))
 }
 
@@ -258,6 +258,8 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                         images: &s.images,
                         compact: s.compact,
                         threadable: channel.threadable,
+                        can_pin: channel.can_pin,
+                        can_moderate: channel.can_moderate,
                         highlighted: client
                             .is_some_and(|client| client.highlight == Some(message.id)),
                         picker: (picking == Some(message.id)).then(|| Picker {
@@ -296,6 +298,7 @@ fn messages(channel: &ChannelView, _p: &Palette) -> El {
                                 .flatten()
                                 .map(|preview| &preview.url)
                                 .chain(message.stickers.iter().map(|(_, url)| url))
+                                .chain(message.component_previews().map(|preview| &preview.url))
                                 .filter(|url| s.images.get(url).is_some())
                                 .count(),
                         ),
@@ -347,19 +350,30 @@ fn top_row(channel: &ChannelView, p: &Palette) -> El {
     )
 }
 
-fn typing(channel: &ChannelView, p: &Palette) -> El {
+fn typing(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+    let over = client.characters_left();
+    let side = match over {
+        Some(left) if left < 0 => text(left.to_string()).font(SMALL).color(p.danger),
+        Some(left) => text(left.to_string()).font(SMALL).color(p.muted),
+        None => text(channel.slowmode.clone().unwrap_or_default())
+            .font(SMALL)
+            .color(p.faint),
+    };
     row()
         .key("typing")
         .w_full()
         .h(20.0)
         .px(16.0)
         .center_y()
+        .justify_between()
+        .gap(12.0)
         .child(
             text(channel.typing.clone().unwrap_or_default())
                 .font(SMALL)
                 .color(p.muted)
                 .truncate(),
         )
+        .child(side.key("composer-note"))
 }
 
 fn completion_list(completion: &Completion, images: &Images, p: &Palette) -> El {
@@ -406,7 +420,10 @@ fn completion_list(completion: &Completion, images: &Images, p: &Palette) -> El 
                     );
                     entry = entry.child(face);
                 }
-                ItemKind::Channel | ItemKind::Everyone => {}
+                ItemKind::Glyph => {
+                    entry = entry.child(text(item.tag.as_str()).font(TITLE).color(p.text));
+                }
+                ItemKind::Channel | ItemKind::Command | ItemKind::Everyone => {}
             }
             entry = entry.child(text(item.label.as_str()).font(BODY).color(p.text));
             if let Some(detail) = &item.detail {
@@ -425,6 +442,9 @@ fn completion_list(completion: &Completion, images: &Images, p: &Palette) -> El 
 
 fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
     let mut area = col().w_full().px(16.0).pb(16.0);
+    if let Some(panel) = &client.emoji {
+        area = area.child(super::emoji::view(panel, p));
+    }
     if channel.joinable {
         return area.child(
             row()
@@ -539,31 +559,50 @@ fn composer(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &P
         })
         .collect();
 
+    let input = text_input(&client.composer, BODY)
+        .key("composer")
+        .placeholder(channel.placeholder.as_str(), p.faint)
+        .color(p.text)
+        .w_full()
+        .padding(12.0)
+        .radius(8.0)
+        .fill(p.input)
+        .on_edit(|s: &mut State| s.composer_field())
+        .on_input_change(|s: &mut State, _tx: &mut Tx| s.composer_changed())
+        .on_input_paste(
+            |s: &mut State, content: &rune::ClipboardContent, _tx: &mut Tx| s.paste(content),
+        )
+        .on_input_selection(|s: &mut State, _tx: &mut Tx| s.composer_changed())
+        .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
+            s.completion_key(&event.key)
+                || (event.key == rune::Key::Up && !event.mods.alt && s.edit_last())
+                || s.shortcut(event)
+        })
+        .on_submit(|s: &mut State, _tx| s.send())
+        .pill_inline_image(move |tag| {
+            emoji
+                .get(tag)
+                .map(|pixels| rune::InlineImage::new(pixels.clone(), 20.0, 16.0, 4.0))
+        });
     area.child(
-        text_input(&client.composer, BODY)
-            .key("composer")
-            .placeholder(channel.placeholder.as_str(), p.faint)
-            .color(p.text)
+        row()
             .w_full()
-            .padding(12.0)
-            .radius(8.0)
-            .fill(p.input)
-            .on_edit(|s: &mut State| s.composer_field())
-            .on_input_change(|s: &mut State, _tx: &mut Tx| s.composer_changed())
-            .on_input_paste(
-                |s: &mut State, content: &rune::ClipboardContent, _tx: &mut Tx| s.paste(content),
-            )
-            .on_input_selection(|s: &mut State, _tx: &mut Tx| s.composer_changed())
-            .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
-                s.completion_key(&event.key)
-                    || (event.key == rune::Key::Up && !event.mods.alt && s.edit_last())
-                    || s.shortcut(event)
-            })
-            .on_submit(|s: &mut State, _tx| s.send())
-            .pill_inline_image(move |tag| {
-                emoji
-                    .get(tag)
-                    .map(|pixels| rune::InlineImage::new(pixels.clone(), 20.0, 16.0, 4.0))
-            }),
+            .gap(8.0)
+            .child(input.grow(1.0).shrink().min_w(0.0))
+            .child(
+                el().key("emoji-button")
+                    .size(44.0, 44.0)
+                    .self_end()
+                    .radius(8.0)
+                    .center()
+                    .fill(p.input)
+                    .hover(p.hover)
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label("Emoji")
+                    .focusable(true)
+                    .on_press(|s: &mut State| s.toggle_emoji())
+                    .child(text("😀").font(TITLE).color(p.muted)),
+            ),
     )
 }

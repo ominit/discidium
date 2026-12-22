@@ -130,18 +130,24 @@ wreq-util = "0.2.1"
 
 base64 = "0.23.1"
 directories = "6.0.0"
+emojis = "0.9.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
+getrandom = { features = ["sys_rng"], version = "0.4.3" }
 jiff = "1.0.2"
+mime_guess = "2.0.5"
 prost = { default-features = false, features = [
   "derive",
   "std",
 ], version = "0.14.6" }
 
+qrcodegen = "1.8.0"
+rsa = "0.10.0"
 rustls-native-certs = "0.8.5"
 serde = { features = ["derive"], version = "1.0.229" }
-serde_json = { features = ["raw_value"], version = "1.0.157" }
+serde_json = { features = ["preserve_order", "raw_value"], version = "1.0.157" }
+sha2 = "0.11.3"
 sys-locale = "0.3.2"
 sysinfo = { default-features = false, features = [
   "system",

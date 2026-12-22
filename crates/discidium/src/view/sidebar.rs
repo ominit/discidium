@@ -300,6 +300,18 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                 .font(SMALL)
                 .color(if s.games.sharing { p.text } else { p.faint }),
         );
+    let mentions = el()
+        .key("open-mentions")
+        .size(28.0, 28.0)
+        .center()
+        .radius(4.0)
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label("Recent mentions")
+        .focusable(true)
+        .on_press(|s: &mut State| s.open_mentions())
+        .child(text("@").font(NAME).color(p.muted));
     let plugins = el()
         .key("open-plugins")
         .size(28.0, 28.0)
@@ -335,6 +347,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                         .truncate(),
                 ),
         )
+        .children(client.session.capabilities().search.then_some(mentions))
         .child(game)
         .child(plugins)
 }

@@ -20,9 +20,12 @@ fn builds_message_history_paths() {
         before: Some(MessageId::new(9)),
         limit: 50,
     };
-    assert_eq!(endpoint.path(), "/channels/5/messages?limit=50&before=9");
-    assert_eq!(endpoint.method(), Method::Get);
-    assert_eq!(endpoint.body().unwrap(), None);
+    assert_eq!(
+        endpoint.path(Caller::User),
+        "/channels/5/messages?before=9&limit=50"
+    );
+    assert_eq!(endpoint.method(Caller::User), Method::Get);
+    assert_eq!(endpoint.body(Caller::User).unwrap(), None);
 }
 
 #[test]
@@ -33,8 +36,8 @@ fn encodes_reaction_emoji() {
         emoji: "👍".to_owned(),
     };
     assert_eq!(
-        endpoint.path(),
-        "/channels/1/messages/2/reactions/%F0%9F%91%8D/@me"
+        endpoint.path(Caller::User),
+        "/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?location=Message&type=0"
     );
     let custom = Endpoint::RemoveReaction {
         channel: ChannelId::new(1),
@@ -42,10 +45,10 @@ fn encodes_reaction_emoji() {
         emoji: "blob:123".to_owned(),
     };
     assert_eq!(
-        custom.path(),
-        "/channels/1/messages/2/reactions/blob:123/@me"
+        custom.path(Caller::User),
+        "/channels/1/messages/2/reactions/blob:123/0/@me?location=Message&burst=false"
     );
-    assert_eq!(custom.method(), Method::Delete);
+    assert_eq!(custom.method(Caller::User), Method::Delete);
 }
 
 #[test]
@@ -55,11 +58,75 @@ fn encodes_search_queries() {
         content: "borrow checker & you".to_owned(),
     };
     assert_eq!(
-        endpoint.path(),
+        endpoint.path(Caller::User),
         "/guilds/5/messages/search?content=borrow%20checker%20%26%20you"
     );
     assert_eq!(
-        route_key(endpoint.method(), &endpoint.path()),
+        route_key(endpoint.method(Caller::User), &endpoint.path(Caller::User)),
         "GET/guilds/5/messages/search"
     );
+}
+
+#[test]
+fn users_and_bots_get_the_requests_meant_for_them() {
+    let join = Endpoint::JoinThread {
+        thread: ChannelId::new(7),
+    };
+    assert_eq!(join.method(Caller::User), Method::Post);
+    assert_eq!(
+        join.path(Caller::User),
+        "/channels/7/thread-members/@me?location=Banner"
+    );
+    assert_eq!(join.method(Caller::Bot), Method::Put);
+    assert_eq!(join.path(Caller::Bot), "/channels/7/thread-members/@me");
+
+    let react = Endpoint::RemoveReaction {
+        channel: ChannelId::new(1),
+        message: MessageId::new(2),
+        emoji: "blob:123".to_owned(),
+    };
+    assert_eq!(
+        react.path(Caller::Bot),
+        "/channels/1/messages/2/reactions/blob:123/@me"
+    );
+}
+
+#[test]
+fn acks_only_mention_flags_that_changed() {
+    let ack = |flags| {
+        Endpoint::AckMessage {
+            channel: ChannelId::new(1),
+            message: MessageId::new(2),
+            token: None,
+            last_viewed: 4000,
+            flags,
+        }
+        .body(Caller::User)
+        .unwrap()
+        .unwrap()
+    };
+    assert_eq!(ack(None), r#"{"token":null,"last_viewed":4000}"#);
+    assert_eq!(
+        ack(Some(1)),
+        r#"{"token":null,"last_viewed":4000,"flags":1}"#
+    );
+}
+
+#[test]
+fn attachments_name_their_type() {
+    let body = |filename: &str| {
+        let body = Endpoint::CreateAttachment {
+            channel: ChannelId::new(1),
+            id: 0,
+            filename: filename.to_owned(),
+            size: 9,
+        }
+        .body(Caller::User)
+        .unwrap()
+        .unwrap();
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["files"][0].clone()
+    };
+    assert_eq!(body("cat.png")["original_content_type"], "image/png");
+    assert_eq!(body("cat.png")["file_size"], 9);
+    assert_eq!(body("notes")["original_content_type"], "");
 }

@@ -21,6 +21,8 @@ pub enum ItemKind {
     Person,
     Channel,
     Emoji,
+    Glyph,
+    Command,
     Everyone,
 }
 
@@ -78,7 +80,49 @@ pub fn token(edit: &TextEdit) -> Option<(usize, usize, char, String)> {
     Some((token_start, end, sigil, query.to_lowercase()))
 }
 
+pub fn command_query(edit: &TextEdit) -> Option<String> {
+    let (start, end) = edit.range();
+    if start != end || end != edit.text.len() || edit.text.contains('\n') {
+        return None;
+    }
+    edit.text.strip_prefix('/').map(str::to_lowercase)
+}
+
+fn commands(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> {
+    let mut ranked: Vec<(u8, CompletionItem)> = cache
+        .commands(channel.id)
+        .filter_map(|command| {
+            Some((
+                rank(&[&command.name], query)?,
+                CompletionItem {
+                    kind: ItemKind::Command,
+                    tag: command.key(),
+                    label: format!("/{}", command.name),
+                    detail: Some(format!("{} ({})", command.description, command.app)),
+                    avatar: None,
+                    seed: 0,
+                },
+            ))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked
+        .into_iter()
+        .take(LIMIT)
+        .map(|(_, item)| item)
+        .collect()
+}
+
 pub fn complete(cache: &Cache, channel: &Channel, edit: &TextEdit) -> Option<Completion> {
+    if let Some(query) = command_query(edit) {
+        let items = commands(cache, channel, &query);
+        return (!items.is_empty()).then_some(Completion {
+            start: 0,
+            end: edit.text.len(),
+            items,
+            index: 0,
+        });
+    }
     let (start, end, sigil, query) = token(edit)?;
     let items = match sigil {
         '@' => people(cache, channel, &query),
@@ -220,9 +264,7 @@ fn channels(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem
 
 fn emojis(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> {
     let here = channel.guild_id;
-    let anywhere = cache
-        .me()
-        .is_some_and(|me| me.bot || me.premium_type.is_some_and(|kind| kind > 0));
+    let anywhere = crate::emoji::can_use_everywhere(cache);
 
     let mut ranked: Vec<(bool, u8, String, CompletionItem)> = cache
         .guilds()
@@ -253,6 +295,23 @@ fn emojis(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
             ))
         })
         .collect();
+    ranked.extend(crate::emoji::all_standard().filter_map(|emoji| {
+        let rank = crate::emoji::matches(emoji, query)?;
+        let choice = crate::emoji::standard(emoji);
+        Some((
+            false,
+            rank,
+            choice.name.clone(),
+            CompletionItem {
+                kind: ItemKind::Glyph,
+                tag: choice.tag,
+                label: format!(":{}:", choice.name),
+                detail: None,
+                avatar: None,
+                seed: 0,
+            },
+        ))
+    }));
     ranked.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
     ranked
         .into_iter()

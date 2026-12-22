@@ -23,7 +23,12 @@ fn client(base_url: String, auth: Auth) -> Client {
         base_url,
         auth,
         transport: Transport::bot().unwrap(),
-        headers: vec![("x-super-properties", "eyJvcyI6InRlc3QifQ==".to_owned())],
+        headers: Arc::new(|| {
+            Ok(vec![(
+                "x-super-properties",
+                "eyJvcyI6InRlc3QifQ==".to_owned(),
+            )])
+        }),
         tap: None,
         max_retries: 2,
     })
@@ -101,12 +106,14 @@ async fn retries_after_a_429() {
         .execute(&Endpoint::CreateMessage {
             channel: ChannelId::new(5),
             message: CreateMessage {
+                mobile_network_type: None,
                 content: "hello".to_owned(),
                 nonce: Some("42".to_owned()),
                 tts: false,
                 message_reference: None,
                 allowed_mentions: None,
                 flags: 0,
+                attachments: Vec::new(),
             },
         })
         .await
@@ -212,4 +219,63 @@ async fn reports_api_errors() {
     };
     assert_eq!((status, code), (401, Some(0)));
     assert_eq!(message, "401: Unauthorized");
+}
+
+#[tokio::test]
+async fn slow_mode_is_reported_instead_of_waited_out() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let url = serve(Router::new().route(
+        "/channels/5/typing",
+        post(move || async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                r#"{"message":"Slowmode","code":20016,"retry_after":7200.0,"global":false}"#,
+            )
+        }),
+    ))
+    .await;
+    let error = client(url, Auth::User("t".to_owned()))
+        .execute(&Endpoint::TriggerTyping {
+            channel: ChannelId::new(5),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "slow mode is on here. You can try again in 2 hours"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_long_wait_is_never_held_open() {
+    let url = serve(Router::new().route(
+        "/users/@me",
+        get(|| async {
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                r#"{"message":"no","retry_after":600.0,"global":true}"#,
+            )
+        }),
+    ))
+    .await;
+    let client = client(url, Auth::User("t".to_owned()));
+    for _ in 0..2 {
+        let error = client.execute(&Endpoint::CurrentUser).await.unwrap_err();
+        assert!(error.to_string().ends_with("10 minutes"), "{error}");
+    }
+}
+
+#[test]
+fn waits_are_spoken_plainly() {
+    for (seconds, words) in [
+        (0.4, "1 second"),
+        (30.0, "30 seconds"),
+        (90.0, "2 minutes"),
+        (3600.0 * 6.0, "6 hours"),
+    ] {
+        assert_eq!(spoken(Duration::from_secs_f64(seconds)), words);
+    }
 }

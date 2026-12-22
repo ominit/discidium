@@ -3,6 +3,8 @@ mod endpoint;
 mod ratelimit;
 mod web;
 
-pub use client::{Auth, Client, Config, Error, Response};
-pub use endpoint::{CreateMessage, Endpoint, MessageReference, Method, Upload};
-pub use web::{WEB_APP, web_build_number};
+pub use client::{Auth, Client, Config, Error, Headers, Response};
+pub use endpoint::{
+    Caller, CommandScope, CreateMessage, Endpoint, MessageReference, Method, Upload, UploadedFile,
+};
+pub use web::{Experiments, WebApp};

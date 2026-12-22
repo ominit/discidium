@@ -7,13 +7,14 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::{Config, Gateway, GatewayEvent};
+use crate::{AppSession, Attention, AttentionFeed, Config, Gateway, GatewayEvent};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -122,6 +123,7 @@ fn config(url: &str) -> Config {
             compress: false,
             large_threshold: None,
             client_state: None,
+            qos_token: None,
         },
         Transport::bot().unwrap(),
     );
@@ -311,4 +313,131 @@ async fn closes_the_socket_when_dropped() {
             Some(Ok(_)) => {}
         }
     }
+}
+
+fn focused(id: &str) -> Attention {
+    Attention {
+        active: true,
+        session: Some(AppSession {
+            id: id.to_owned(),
+            started_ms: 5,
+        }),
+    }
+}
+
+fn user_config(url: &str) -> (Config, watch::Sender<Attention>) {
+    let sender = watch::Sender::new(Attention::default());
+    let mut config = config(url);
+    config.attention = Some(AttentionFeed {
+        updates: sender.subscribe(),
+        launch_id: "launch".to_owned(),
+    });
+    (config, sender)
+}
+
+#[tokio::test]
+async fn users_report_focus_and_time_spent() {
+    let server = Server::start().await;
+    let (config, attention) = user_config(&server.url);
+    let (_gateway, _events) = Gateway::spawn(config);
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    let identify = peer.recv_op(2).await;
+    assert_eq!(identify["d"]["properties"]["client_app_state"], "unfocused");
+    assert_eq!(identify["d"]["qos_token"], "CgA=");
+    peer.ready(3, &server.url).await;
+    peer.send(json!({"op": 1, "d": null})).await;
+    let quiet = peer.recv().await;
+    assert_eq!(
+        quiet,
+        json!({"op": 40, "d": {"seq": 3, "qos": {"active": false, "ver": 32, "reasons": []}}})
+    );
+
+    attention.send_replace(focused("first"));
+    let spent = peer.recv().await;
+    assert_eq!(
+        spent,
+        json!({"op": 41, "d": {
+            "initialization_timestamp": 5, "session_id": "first", "client_launch_id": "launch",
+        }})
+    );
+    let beat = peer.recv().await;
+    assert_eq!(
+        beat["d"]["qos"],
+        json!({"active": true, "ver": 32, "reasons": ["foregrounded"]})
+    );
+}
+
+#[tokio::test]
+async fn a_new_connection_reuses_the_qos_token_from_ready() {
+    let server = Server::start().await;
+    let (config, attention) = user_config(&server.url);
+    attention.send_replace(focused("first"));
+    let (_gateway, _events) = Gateway::spawn(config);
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    let identify = peer.recv_op(2).await;
+    assert_eq!(identify["d"]["qos_token"], "CgIIAQ==");
+    assert_eq!(
+        identify["d"]["properties"]["client_heartbeat_session_id"],
+        "first"
+    );
+    peer.dispatch(
+        1,
+        "READY",
+        json!({
+            "user": {"id": "1", "username": "me"}, "session_id": "s", "guilds": [],
+            "qos_token": "AQI=",
+        }),
+    )
+    .await;
+    peer.recv_op(41).await;
+    peer.send(json!({"op": 9, "d": false})).await;
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    let identify = peer.recv_op(2).await;
+    assert_eq!(identify["d"]["qos_token"], "CgIIARICAQI=");
+}
+
+#[tokio::test]
+async fn a_session_that_starts_while_resuming_is_still_reported() {
+    let server = Server::start().await;
+    let (config, attention) = user_config(&server.url);
+    attention.send_replace(focused("first"));
+    let (_gateway, _events) = Gateway::spawn(config);
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    peer.recv_op(2).await;
+    peer.ready(1, &server.url).await;
+    assert_eq!(peer.recv_op(41).await["d"]["session_id"], "first");
+    peer.recv_op(40).await;
+
+    peer.send(json!({"op": 7, "d": null})).await;
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    peer.recv_op(6).await;
+    attention.send_replace(focused("second"));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    peer.dispatch(2, "RESUMED", json!(null)).await;
+    assert_eq!(peer.recv_op(41).await["d"]["session_id"], "second");
+}
+
+#[tokio::test]
+async fn resuming_does_not_repeat_a_reported_session() {
+    let server = Server::start().await;
+    let (config, attention) = user_config(&server.url);
+    attention.send_replace(focused("first"));
+    let (_gateway, _events) = Gateway::spawn(config);
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    peer.recv_op(2).await;
+    peer.ready(1, &server.url).await;
+    peer.recv_op(41).await;
+    peer.send(json!({"op": 7, "d": null})).await;
+    let mut peer = server.accept().await;
+    peer.hello(45_000).await;
+    peer.recv_op(6).await;
+    peer.dispatch(2, "RESUMED", json!(null)).await;
+    peer.send(json!({"op": 1, "d": null})).await;
+    assert_eq!(peer.recv().await["op"], 40);
 }

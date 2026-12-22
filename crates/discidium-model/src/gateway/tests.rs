@@ -71,7 +71,7 @@ fn serializes_commands() {
     });
     assert_eq!(
         presence.to_json().unwrap(),
-        r#"{"op":3,"d":{"since":null,"activities":[],"status":"idle","afk":false}}"#
+        r#"{"op":3,"d":{"status":"idle","since":0,"activities":[],"afk":false}}"#
     );
     assert_eq!(
         Command::Heartbeat(Some(5)).to_json().unwrap(),

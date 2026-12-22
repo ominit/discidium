@@ -30,7 +30,28 @@ fn section(title: &str, p: &Palette) -> El {
         .mt(12.0)
 }
 
-pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette) -> El {
+const LISTED: usize = 6;
+
+fn shortened(names: &[String]) -> String {
+    let shown = names
+        .iter()
+        .take(LISTED)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match names.len().saturating_sub(LISTED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+pub fn view(
+    profile: &ProfileView,
+    confirming: bool,
+    platforms: bool,
+    images: &Images,
+    p: &Palette,
+) -> El {
     let id = profile.id;
     let image = profile.avatar.as_deref().and_then(|url| images.get(url));
     let mut name = row()
@@ -86,9 +107,30 @@ pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette
                 ),
         )
         .child(name.mt(8.0))
-        .child(text(profile.username.as_str()).font(SMALL).color(p.muted));
+        .child(
+            text(match &profile.pronouns {
+                Some(pronouns) => format!("{}, {pronouns}", profile.username),
+                None => profile.username.clone(),
+            })
+            .font(SMALL)
+            .color(p.muted)
+            .wrap(),
+        );
     if platforms && !profile.platforms.is_empty() {
         card = card.child(super::sidebar::platform_badges(&profile.platforms, p));
+    }
+    if !profile.badges.is_empty() {
+        card = card.child(
+            text(profile.badges.join(", "))
+                .font(SMALL)
+                .color(p.faint)
+                .wrap(),
+        );
+    }
+    if let Some(bio) = &profile.bio {
+        card = card
+            .child(section("About me", p))
+            .child(super::message::small_rendered(bio, p));
     }
     card = card
         .child(section("Status", p))
@@ -121,6 +163,26 @@ pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette
                     })),
             );
     }
+    for (title, names) in [
+        ("Mutual servers", &profile.mutual_guilds),
+        ("Mutual friends", &profile.mutual_friends),
+    ] {
+        if !names.is_empty() {
+            card = card
+                .child(section(title, p))
+                .child(text(shortened(names)).font(SMALL).color(p.text).wrap());
+        }
+    }
+    if !profile.connections.is_empty() {
+        card = card
+            .child(section("Connections", p))
+            .children(profile.connections.iter().map(|(service, name)| {
+                text(format!("{name} ({service})"))
+                    .font(SMALL)
+                    .color(p.text)
+                    .wrap()
+            }));
+    }
     if !profile.own {
         let mut actions = row().w_full().gap(8.0).mt(16.0).child(
             button("profile-message".to_owned(), "Message", p)
@@ -132,7 +194,30 @@ pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette
                     .on_press(move |s: &mut State| s.accept_friend(id)),
             );
         }
-        card = card.child(actions);
+        actions = if !profile.can_block {
+            actions
+        } else if profile.relationship == Some(RelationshipKind::Blocked) {
+            actions.child(
+                button("profile-unblock".to_owned(), "Unblock", p)
+                    .fill(p.input)
+                    .on_press(move |s: &mut State| s.remove_friend(id)),
+            )
+        } else {
+            actions.child(
+                button(
+                    "profile-block".to_owned(),
+                    if confirming {
+                        "Click again to block"
+                    } else {
+                        "Block"
+                    },
+                    p,
+                )
+                .fill(p.danger)
+                .on_press(move |s: &mut State| s.block(id)),
+            )
+        };
+        card = card.child(actions.flex_wrap());
     }
     card
 }

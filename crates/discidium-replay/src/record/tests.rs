@@ -9,9 +9,14 @@ fn redacts_secrets_at_any_depth() {
         "d": {"token": "secret", "properties": {"os": "Linux"}},
         "users": [{"email": "a@b.c", "phone": null, "username": "x"}],
     });
+    value["d"]["qos_token"] = "secret".into();
+    value["connected_accounts"] = json!([{"access_token": "secret", "name": "x"}]);
     redact(&mut value);
     assert_eq!(value["d"]["token"], REDACTED);
     assert_eq!(value["d"]["properties"]["os"], "Linux");
+    assert_eq!(value["d"]["qos_token"], REDACTED);
+    assert_eq!(value["connected_accounts"][0]["access_token"], REDACTED);
+    assert_eq!(value["connected_accounts"][0]["name"], "x");
     assert_eq!(value["users"][0]["email"], REDACTED);
     assert_eq!(value["users"][0]["phone"], Value::Null);
 }

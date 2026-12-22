@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+use discidium_http::CommandScope;
 use discidium_model::gateway::{Event, ReactionChange, Ready};
 use discidium_model::{
     Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildEmoji, GuildId, Member, Message,
@@ -73,6 +74,16 @@ impl Messages {
             .binary_search_by(|entry| entry.message.id.cmp(&id))
     }
 
+    fn get_mut(&mut self, id: MessageId) -> Option<&mut MessageEntry> {
+        let index = self.position(id).ok()?;
+        self.entries.get_mut(index)
+    }
+
+    pub fn get(&self, id: MessageId) -> Option<&MessageEntry> {
+        let index = self.position(id).ok()?;
+        self.entries.get(index)
+    }
+
     fn upsert(&mut self, message: Message, state: MessageState) {
         match self.position(message.id) {
             Ok(index) => {
@@ -116,6 +127,7 @@ pub struct ChannelEntry<'a> {
 struct ReadMark {
     last_read: Option<MessageId>,
     mentions: u32,
+    flags: Option<u8>,
 }
 
 #[derive(Default)]
@@ -139,6 +151,8 @@ pub struct Cache {
     pins: BTreeMap<ChannelId, Vec<Message>>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
     relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
+    profiles: profiles::Profiles,
+    commands: BTreeMap<CommandScope, Vec<AppCommand>>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
     version: u64,
@@ -232,7 +246,7 @@ impl Cache {
             .map(|typers| {
                 typers
                     .iter()
-                    .filter(|(_, until)| *until > now)
+                    .filter(|(id, until)| *until > now && !self.is_blocked(*id))
                     .filter_map(|(id, _)| self.users.get(id))
                     .collect()
             })
@@ -353,15 +367,23 @@ impl Cache {
             }
             Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
             Event::MessageUpdate(update) => {
-                if let Some(entry) =
-                    self.messages
-                        .get_mut(&update.channel_id)
-                        .and_then(|messages| {
-                            let index = messages.position(update.id).ok()?;
-                            messages.entries.get_mut(index)
-                        })
+                if let Some(entry) = self
+                    .messages
+                    .get_mut(&update.channel_id)
+                    .and_then(|messages| messages.get_mut(update.id))
                 {
                     update.as_ref().clone().apply(&mut entry.message);
+                }
+            }
+            Event::PollVote { vote, added } => {
+                let mine = self.me.as_ref().is_some_and(|me| me.id == vote.user_id);
+                if let Some(poll) = self
+                    .messages
+                    .get_mut(&vote.channel_id)
+                    .and_then(|messages| messages.get_mut(vote.message_id))
+                    .and_then(|entry| entry.message.poll.as_mut())
+                {
+                    poll.vote(vote.answer_id, *added, mine);
                 }
             }
             Event::ReactionAdd(change) => self.react(change, true),
@@ -394,13 +416,9 @@ impl Cache {
             }
             Event::MemberListUpdate(update) => self.apply_member_list(update),
             Event::MessageAck(ack) => {
-                self.read.insert(
-                    ack.channel_id,
-                    ReadMark {
-                        last_read: Some(ack.message_id),
-                        mentions: ack.mention_count.unwrap_or_default(),
-                    },
-                );
+                let mark = self.read.entry(ack.channel_id).or_default();
+                mark.last_read = Some(ack.message_id);
+                mark.mentions = ack.mention_count.unwrap_or_default();
             }
             Event::MessageDelete(delete) => {
                 if let Some(messages) = self.messages.get_mut(&delete.channel_id) {
@@ -499,6 +517,12 @@ impl Cache {
             sticker_items: Vec::new(),
             mention_roles: Vec::new(),
             member: None,
+            pinned: false,
+            message_snapshots: Vec::new(),
+            poll: None,
+            components: Vec::new(),
+            application_id: None,
+            interaction: None,
         };
         self.messages
             .entry(channel)
@@ -509,12 +533,25 @@ impl Cache {
 
     pub fn fail_pending(&mut self, channel: ChannelId, nonce: MessageId, error: String) {
         self.version = self.version.wrapping_add(1);
-        if let Some(entry) = self.messages.get_mut(&channel).and_then(|messages| {
-            let index = messages.position(nonce).ok()?;
-            messages.entries.get_mut(index)
-        }) && entry.state == MessageState::Pending
+        if let Some(entry) = self
+            .messages
+            .get_mut(&channel)
+            .and_then(|messages| messages.get_mut(nonce))
+            && entry.state == MessageState::Pending
         {
             entry.state = MessageState::Failed(error);
+        }
+    }
+
+    pub fn set_my_votes(&mut self, channel: ChannelId, message: MessageId, answers: &[u32]) {
+        if let Some(poll) = self
+            .messages
+            .get_mut(&channel)
+            .and_then(|messages| messages.get_mut(message))
+            .and_then(|entry| entry.message.poll.as_mut())
+        {
+            poll.set_my_votes(answers);
+            self.version = self.version.wrapping_add(1);
         }
     }
 
@@ -527,6 +564,53 @@ impl Cache {
 
     pub fn pins(&self, channel: ChannelId) -> Option<&[Message]> {
         self.pins.get(&channel).map(Vec::as_slice)
+    }
+
+    pub fn commands(&self, channel: ChannelId) -> impl Iterator<Item = &AppCommand> {
+        let here = self.command_scope(channel);
+        [Some(here), Some(CommandScope::User)]
+            .into_iter()
+            .flatten()
+            .filter_map(|scope| self.commands.get(&scope))
+            .flatten()
+    }
+
+    pub fn command_scope(&self, channel: ChannelId) -> CommandScope {
+        self.channels
+            .get(&channel)
+            .and_then(|channel| channel.guild_id)
+            .map_or(CommandScope::Channel(channel), CommandScope::Guild)
+    }
+
+    pub fn set_commands(&mut self, scope: CommandScope, commands: Vec<AppCommand>) {
+        self.version = self.version.wrapping_add(1);
+        self.commands.insert(scope, commands);
+    }
+
+    pub fn find_users(&self, guild: Option<GuildId>, name: &str) -> Vec<&User> {
+        let wanted = name.trim_start_matches('@').to_lowercase();
+        let here: Vec<&User> = self
+            .users
+            .values()
+            .filter(|user| {
+                guild.is_none_or(|guild| self.guild_members.contains_key(&(guild, user.id)))
+            })
+            .collect();
+        let by_username: Vec<&User> = here
+            .iter()
+            .copied()
+            .filter(|user| user.username.to_lowercase() == wanted)
+            .collect();
+        if name.starts_with('@') && by_username.len() == 1 {
+            return by_username;
+        }
+        here.into_iter()
+            .filter(|user| {
+                let nick = guild.and_then(|guild| self.nickname(guild, user.id));
+                user.username.to_lowercase() == wanted
+                    || nick.unwrap_or_else(|| user.display_name()).to_lowercase() == wanted
+            })
+            .collect()
     }
 
     pub fn set_pins(&mut self, channel: ChannelId, messages: Vec<Message>) {
@@ -579,6 +663,7 @@ impl Cache {
                     ReadMark {
                         last_read: entry.last_message_id,
                         mentions: entry.mention_count.unwrap_or_default(),
+                        flags: entry.flags,
                     },
                 );
             }
@@ -787,12 +872,15 @@ fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
         .map(|member| member.roles.clone())
 }
 
+use crate::AppCommand;
+
 mod layout;
 pub use layout::RailEntry;
 pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
 use members::GuildMember;
 mod passive;
+mod profiles;
 mod reactions;
 mod relationships;
 

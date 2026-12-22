@@ -1,3 +1,5 @@
+mod code;
+
 use rune::{Color, Cursor, El, col, el, row, text, text_input};
 
 use crate::palette::{BODY, NAME, Palette, SMALL, TITLE};
@@ -41,11 +43,8 @@ pub fn view(form: &LoginForm, p: &Palette) -> El {
         .on_press(|s: &mut State| s.login())
         .child(text("Log in").font(NAME).color(Color::WHITE));
     let mut card = col()
-        .w(440.0)
-        .padding(32.0)
+        .w(376.0)
         .gap(16.0)
-        .radius(12.0)
-        .fill(p.sidebar)
         .child(text("Welcome to Discidium").font(TITLE).color(p.text))
         .child(
             text("Paste a Discord token to sign in. Discidium keeps it in your system keychain.")
@@ -57,6 +56,7 @@ pub fn view(form: &LoginForm, p: &Palette) -> El {
             text_input(&form.token, BODY)
                 .single_line()
                 .key("token")
+                .label("Token")
                 .placeholder("Token", p.faint)
                 .color(p.text)
                 .w_full()
@@ -101,5 +101,14 @@ pub fn view(form: &LoginForm, p: &Palette) -> El {
             .color(p.faint)
             .wrap(),
     );
-    col().w_full().h_full().center().fill(p.rail).child(card)
+    let mut panel = row()
+        .padding(32.0)
+        .gap(32.0)
+        .radius(12.0)
+        .fill(p.sidebar)
+        .child(card);
+    if let Some(code) = &form.code {
+        panel = panel.child(code::view(code, p));
+    }
+    col().w_full().h_full().center().fill(p.rail).child(panel)
 }

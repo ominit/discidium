@@ -28,6 +28,24 @@ impl Cache {
             .contains(Permissions::VIEW_CHANNEL)
     }
 
+    pub fn find_channels<'a>(
+        &'a self,
+        guild: &'a GuildInfo,
+        matches: impl Fn(&Channel) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a Channel> {
+        guild
+            .channels
+            .iter()
+            .filter_map(|id| self.channels.get(id))
+            .filter(move |channel| {
+                channel.kind.has_text()
+                    && !channel.kind.is_thread()
+                    && channel.kind != ChannelKind::Category
+                    && matches(channel)
+                    && self.can_view(channel)
+            })
+    }
+
     pub fn channel_entries(&self, guild: GuildId) -> Vec<ChannelEntry<'_>> {
         let Some(info) = self.guilds.get(&guild) else {
             return Vec::new();

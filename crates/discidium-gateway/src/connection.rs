@@ -1,17 +1,23 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use discidium_model::gateway::{Command, Event, Hello, Opcode, Payload, Resume};
+use discidium_model::gateway::{
+    Command, Event, Hello, Identify, Opcode, Payload, Resume, TimeSpent,
+};
 use discidium_model::traffic::Traffic;
 use discidium_net::WebSocket;
 use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
+use serde_json::value::RawValue;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tracing::{debug, warn};
 
+use crate::attention::{Activity, Attention, qos_token};
 use crate::limiter::Limiter;
 use crate::{Config, GatewayEvent, Inflater};
 
@@ -56,9 +62,19 @@ pub async fn run(
     events: UnboundedSender<GatewayEvent>,
 ) {
     let mut session = None;
+    let mut derived_qos = None;
+    let mut reported_session = None;
     let mut failures: u32 = 0;
     loop {
-        let outcome = connect_once(&config, &mut session, &mut commands, &events).await;
+        let outcome = connect_once(
+            &config,
+            &mut session,
+            &mut derived_qos,
+            &mut reported_session,
+            &mut commands,
+            &events,
+        )
+        .await;
         let reconnect = match outcome {
             Outcome::Shutdown => return,
             Outcome::Fatal { code, reason } => {
@@ -137,6 +153,8 @@ fn url_for(config: &Config, session: Option<&Session>) -> String {
 async fn connect_once(
     config: &Config,
     session: &mut Option<Session>,
+    derived_qos: &mut Option<String>,
+    reported_session: &mut Option<String>,
     commands: &mut UnboundedReceiver<Command>,
     events: &UnboundedSender<GatewayEvent>,
 ) -> Outcome {
@@ -160,6 +178,14 @@ async fn connect_once(
         limiter: Limiter::new(SEND_LIMIT, SEND_WINDOW),
         pending: VecDeque::new(),
         healthy: false,
+        activity: Activity::new(
+            config
+                .attention
+                .as_ref()
+                .is_some_and(|feed| feed.updates.borrow().active),
+        ),
+        reported_session,
+        derived_qos,
     };
     let outcome = connection.drive(session, commands, events).await;
     let code = match &outcome {
@@ -182,10 +208,14 @@ struct Connection<'a> {
     limiter: Limiter,
     pending: VecDeque<Command>,
     healthy: bool,
+    activity: Activity,
+    reported_session: &'a mut Option<String>,
+    derived_qos: &'a mut Option<String>,
 }
 
 enum Flow {
     Continue,
+    Opened,
     HeartbeatNow,
     Acked,
     Stop(Outcome),
@@ -212,11 +242,16 @@ impl Connection<'_> {
                 session_id: session.id.clone(),
                 seq: session.seq,
             }),
-            None => Command::Identify(Box::new(self.config.identify.clone())),
+            None => Command::Identify(Box::new(self.identify())),
         };
         if let Err(outcome) = self.write(&hello_reply).await {
             return outcome;
         }
+        let mut attention = self
+            .config
+            .attention
+            .as_ref()
+            .map(|feed| feed.updates.clone());
 
         loop {
             let flush_at = self
@@ -234,9 +269,13 @@ impl Connection<'_> {
                     match flow {
                         Flow::Continue => {}
                         Flow::Acked => acked = true,
+                        Flow::Opened => {
+                            if let Err(outcome) = self.report_session(session.as_ref()).await {
+                                return outcome;
+                            }
+                        }
                         Flow::HeartbeatNow => {
-                            let seq = session.as_ref().map(|session| session.seq);
-                            if let Err(outcome) = self.write(&Command::Heartbeat(seq)).await {
+                            if let Err(outcome) = self.heartbeat(session.as_ref()).await {
                                 return outcome;
                             }
                         }
@@ -249,8 +288,23 @@ impl Connection<'_> {
                     }
                     acked = false;
                     next_heartbeat += interval;
-                    let seq = session.as_ref().map(|session| session.seq);
-                    if let Err(outcome) = self.write(&Command::Heartbeat(seq)).await {
+                    if let Err(outcome) = self.heartbeat(session.as_ref()).await {
+                        return outcome;
+                    }
+                }
+                now = next_attention(&mut attention) => {
+                    let woke = self.activity.change(now.active);
+                    if !self.healthy {
+                        continue;
+                    }
+                    let reported = match self.report_session(session.as_ref()).await {
+                        Ok(reported) => reported,
+                        Err(outcome) => return outcome,
+                    };
+                    if woke
+                        && !reported
+                        && let Err(outcome) = self.heartbeat(session.as_ref()).await
+                    {
                         return outcome;
                     }
                 }
@@ -270,6 +324,59 @@ impl Connection<'_> {
                 }
             }
         }
+    }
+
+    fn identify(&self) -> Identify {
+        let mut identify = self.config.identify.clone();
+        if let Some(feed) = &self.config.attention {
+            let attention = feed.updates.borrow().clone();
+            identify.qos_token = Some(qos_token(attention.active, self.derived_qos.as_deref()));
+            if let Some(properties) = identify.properties.as_object_mut() {
+                properties.insert(
+                    "client_app_state".to_owned(),
+                    json!(if attention.active {
+                        "focused"
+                    } else {
+                        "unfocused"
+                    }),
+                );
+                if let Some(session) = attention.session {
+                    properties.insert("client_heartbeat_session_id".to_owned(), json!(session.id));
+                }
+            }
+        }
+        identify
+    }
+
+    async fn heartbeat(&mut self, session: Option<&Session>) -> Result<(), Outcome> {
+        let seq = session.map(|session| session.seq);
+        let beat = if self.config.attention.is_some() {
+            Command::QosHeartbeat(self.activity.heartbeat(seq.unwrap_or_default()))
+        } else {
+            Command::Heartbeat(seq)
+        };
+        self.write(&beat).await
+    }
+
+    async fn report_session(&mut self, session: Option<&Session>) -> Result<bool, Outcome> {
+        let Some(feed) = &self.config.attention else {
+            return Ok(false);
+        };
+        let Some(current) = feed.updates.borrow().session.clone() else {
+            return Ok(false);
+        };
+        if self.reported_session.as_ref() == Some(&current.id) {
+            return Ok(false);
+        }
+        *self.reported_session = Some(current.id.clone());
+        let spent = Command::TimeSpent(TimeSpent {
+            initialization_timestamp: current.started_ms,
+            session_id: current.id,
+            client_launch_id: feed.launch_id.clone(),
+        });
+        self.write(&spent).await?;
+        self.heartbeat(session).await?;
+        Ok(true)
     }
 
     async fn wait_for_hello(&mut self) -> Result<Duration, Outcome> {
@@ -394,6 +501,8 @@ impl Connection<'_> {
             | Opcode::VoiceStateUpdate
             | Opcode::Resume
             | Opcode::RequestGuildMembers
+            | Opcode::QosHeartbeat
+            | Opcode::TimeSpent
             | Opcode::Unknown(_) => Flow::Continue,
         }
     }
@@ -408,23 +517,31 @@ impl Connection<'_> {
         if let Some(session) = session.as_mut() {
             session.seq = session.seq.max(seq);
         }
-        let (Some(name), Some(data)) = (payload.t.as_deref(), payload.d.as_deref()) else {
+        let Some(name) = payload.t.as_deref() else {
             return Flow::Continue;
         };
+        let data = payload.d.as_deref().unwrap_or(RawValue::NULL);
         let event = Event::parse(name, data).unwrap_or_else(|error| {
             warn!(%error, event = name, "event did not match the model, passing it on raw");
             Event::unknown(name, data)
         });
+        let mut opened = false;
         match &event {
             Event::Ready(ready) => {
                 self.healthy = true;
+                opened = true;
+                *self.reported_session = None;
+                self.derived_qos.clone_from(&ready.qos_token);
                 *session = Some(Session {
                     id: ready.session_id.clone(),
                     resume_url: ready.resume_gateway_url.clone(),
                     seq,
                 });
             }
-            Event::Resumed => self.healthy = true,
+            Event::Resumed => {
+                opened = true;
+                self.healthy = true;
+            }
             Event::GuildCreate(_)
             | Event::GuildUpdate(_)
             | Event::GuildDelete { .. }
@@ -455,6 +572,7 @@ impl Connection<'_> {
             | Event::MessageAck(_)
             | Event::MemberListUpdate(_)
             | Event::ReactionAdd(_)
+            | Event::PollVote { .. }
             | Event::ReactionAddMany(_)
             | Event::ReactionRemove(_)
             | Event::ReactionRemoveAll(_)
@@ -466,7 +584,7 @@ impl Connection<'_> {
         if events.send(GatewayEvent::Dispatch { seq, event }).is_err() {
             return Flow::Stop(Outcome::Shutdown);
         }
-        Flow::Continue
+        if opened { Flow::Opened } else { Flow::Continue }
     }
 
     async fn flush(&mut self) -> Result<(), Outcome> {
@@ -505,6 +623,15 @@ impl Connection<'_> {
                 ))
             })
     }
+}
+
+async fn next_attention(feed: &mut Option<watch::Receiver<Attention>>) -> Attention {
+    if let Some(updates) = feed
+        && updates.changed().await.is_ok()
+    {
+        return updates.borrow_and_update().clone();
+    }
+    std::future::pending().await
 }
 
 fn close_outcome(frame: Option<&CloseFrame>, healthy: bool) -> Outcome {

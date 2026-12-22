@@ -34,12 +34,14 @@ fn message() -> Outbound {
     Outbound::Rest(Endpoint::CreateMessage {
         channel: ChannelId::new(1),
         message: CreateMessage {
+            mobile_network_type: None,
             content: "hi".to_owned(),
             nonce: None,
             tts: false,
             message_reference: None,
             allowed_mentions: None,
             flags: 0,
+            attachments: Vec::new(),
         },
     })
 }

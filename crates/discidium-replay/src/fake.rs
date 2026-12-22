@@ -34,6 +34,7 @@ struct Route {
 }
 
 struct Shared {
+    addr: SocketAddr,
     dispatches: Vec<Value>,
     heartbeat_interval: u64,
     routes: Mutex<VecDeque<Route>>,
@@ -43,6 +44,7 @@ struct Shared {
     changed: Notify,
     next_id: std::sync::atomic::AtomicU64,
     messages: Mutex<std::collections::HashMap<String, Value>>,
+    votes: Mutex<std::collections::HashMap<String, Vec<Value>>>,
 }
 
 impl Shared {
@@ -94,6 +96,18 @@ impl Shared {
             })
             .and_then(|guild| guild.get("id").cloned())
             .unwrap_or(Value::Null)
+    }
+
+    fn recorded_votes(&self, message: &str) -> Vec<Value> {
+        Self::lock(&self.messages)
+            .get(message)
+            .and_then(|message| message.pointer("/poll/results/answer_counts"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|count| count.get("me_voted") == Some(&Value::Bool(true)))
+            .filter_map(|count| count.get("id").cloned())
+            .collect()
     }
 
     fn next_snowflake(&self) -> u64 {
@@ -156,7 +170,10 @@ impl FakeDiscord {
             })
             .collect();
         let (live, _) = broadcast::channel(256);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
         let shared = Arc::new(Shared {
+            addr,
             dispatches: recording.dispatches().cloned().collect(),
             heartbeat_interval: 41_250,
             routes: Mutex::new(routes),
@@ -166,14 +183,13 @@ impl FakeDiscord {
             changed: Notify::new(),
             next_id: std::sync::atomic::AtomicU64::new(0),
             messages: Mutex::new(known_messages(recording)),
+            votes: Mutex::default(),
         });
         let router = Router::new()
             .route("/gateway", get(gateway))
             .route("/gateway/", get(gateway))
             .route("/api/{*rest}", any(rest))
             .with_state(Arc::clone(&shared));
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
         let task = tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, router).await {
                 tracing::warn!(%error, "fake Discord server stopped");
@@ -328,7 +344,7 @@ async fn session(mut socket: WebSocket, shared: Arc<Shared>) {
                 Shared::lock(&shared.sent).push(payload);
                 shared.changed.notify_waiters();
                 let replies: Vec<Value> = match op {
-                    Some(1) => vec![json!({"op": 11})],
+                    Some(1 | 40) => vec![json!({"op": 11})],
                     Some(2) => shared.dispatches.iter().map(|dispatch| {
                         seq += 1;
                         with_seq(dispatch.clone(), seq)
@@ -484,7 +500,66 @@ fn fallback(
             ))
         }
 
-        ("GET", ["channels", _, "pins"]) => Some((200, json!([]))),
+        ("GET", ["channels", _, "messages", "pins"]) => {
+            Some((200, json!({"items": [], "has_more": false})))
+        }
+        (verb @ ("PUT" | "DELETE"), ["channels", channel, "messages", "pins", id]) => {
+            let mut message = Shared::lock(&shared.messages).get(*id).cloned()?;
+            if let Some(object) = message.as_object_mut() {
+                object.insert("pinned".to_owned(), json!(verb == "PUT"));
+            }
+            shared.remember(&message);
+            shared.broadcast("MESSAGE_UPDATE", message);
+            shared.broadcast("CHANNEL_PINS_UPDATE", json!({"channel_id": channel}));
+            Some((204, Value::Null))
+        }
+        ("PUT", ["channels", channel, "polls", id, "answers", "@me"]) => {
+            let me = shared.me().get("id").cloned().unwrap_or(Value::Null);
+            let chosen = field("answer_ids").as_array().cloned().unwrap_or_default();
+            let before = Shared::lock(&shared.votes)
+                .insert((*id).to_owned(), chosen.clone())
+                .unwrap_or_else(|| shared.recorded_votes(id));
+            let vote = |answer: &Value| {
+                json!({
+                    "user_id": me, "channel_id": channel, "message_id": id, "answer_id": answer,
+                })
+            };
+            for answer in before.iter().filter(|answer| !chosen.contains(answer)) {
+                shared.broadcast("MESSAGE_POLL_VOTE_REMOVE", vote(answer));
+            }
+            for answer in chosen.iter().filter(|answer| !before.contains(answer)) {
+                shared.broadcast("MESSAGE_POLL_VOTE_ADD", vote(answer));
+            }
+            Some((204, Value::Null))
+        }
+        ("GET", ["guilds", _, "application-command-index"]) => Some((200, demo_commands())),
+        ("GET", [.., "application-command-index"]) => {
+            Some((200, json!({"applications": [], "application_commands": []})))
+        }
+        ("POST", ["interactions"]) => {
+            interaction(shared, body?);
+            Some((204, Value::Null))
+        }
+        ("POST", ["channels", _, "attachments"]) => {
+            let files = field("files").as_array().cloned().unwrap_or_default();
+            let attachments: Vec<Value> = files
+                .iter()
+                .map(|file| {
+                    let name = file
+                        .get("filename")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let stored = format!("{}/{name}", shared.next_snowflake());
+                    json!({
+                        "id": file.get("id"),
+                        "upload_url": format!("http://{}/api/stored/{stored}", shared.addr),
+                        "upload_filename": stored,
+                    })
+                })
+                .collect();
+            Some((200, json!({ "attachments": attachments })))
+        }
+        ("PUT", ["stored", _, _]) => Some((200, Value::Null)),
 
         ("POST", ["channels", channel, "messages"]) => {
             let mut message = json!({
@@ -493,7 +568,7 @@ fn fallback(
                 "author": shared.me(),
                 "content": field("content"),
                 "nonce": field("nonce"),
-                "attachments": field("attachments").as_array().cloned().unwrap_or_default(),
+                "attachments": sent_attachments(&field("attachments")),
                 "timestamp": now_iso(),
                 "type": 0,
             });
@@ -530,6 +605,16 @@ fn fallback(
                 "reactions",
                 emoji,
                 "@me",
+            ]
+            | [
+                "channels",
+                channel,
+                "messages",
+                id,
+                "reactions",
+                emoji,
+                _,
+                "@me",
             ],
         ) => {
             let emoji = percent_decode(emoji);
@@ -544,12 +629,54 @@ fn fallback(
             );
             Some((204, Value::Null))
         }
-        ("PATCH", ["users", "@me", "guilds", _, "settings"]) => Some((200, json!({}))),
+        ("PATCH", ["users", "@me", "guilds", "settings"]) => Some((200, json!({}))),
         ("PATCH", ["users", "@me", "settings-proto", _]) => {
             Some((200, json!({"settings": field("settings")})))
         }
 
         ("POST", ["read-states", "ack-bulk"]) => Some((204, Value::Null)),
+        ("GET", ["users", "@me", "mentions"]) => {
+            let me = format!("<@{}>", shared.me().get("id").and_then(Value::as_str)?);
+            let mut found: Vec<Value> = Shared::lock(&shared.messages)
+                .values()
+                .filter(|message| {
+                    let content = message.get("content").and_then(Value::as_str);
+                    content.is_some_and(|content| content.contains(&me))
+                })
+                .cloned()
+                .collect();
+            found.sort_by_key(|message| {
+                let id = message.get("id").and_then(Value::as_str);
+                std::cmp::Reverse(id.and_then(|id| id.parse::<u64>().ok()))
+            });
+            Some((200, Value::Array(found)))
+        }
+        ("GET", ["users", id, "profile"]) => {
+            let mutual = shared
+                .dispatches
+                .iter()
+                .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
+                .and_then(|ready| ready.pointer("/d/guilds/0/id"))?;
+            Some((
+                200,
+                json!({
+                    "user": shared.user(id),
+                    "user_profile": {"bio": "Writes **parsers** for fun.", "pronouns": "they/them"},
+                    "badges": [{"id": "early", "description": "Early Supporter"}],
+                    "mutual_guilds": [{"id": mutual, "nick": null}],
+                    "mutual_friends": [{"id": "1002", "username": "grace", "global_name": "Grace"}],
+                    "connected_accounts": [{"type": "github", "id": "1", "name": "example"}],
+                }),
+            ))
+        }
+        ("GET", ["invites", code]) => Some((
+            200,
+            json!({
+                "code": code,
+                "guild": {"id": "7000", "name": format!("Invite {code}")},
+                "channel": {"id": "7001", "type": 0},
+            }),
+        )),
         ("POST", ["invites", code]) => {
             let guild = shared.next_snowflake().to_string();
             let channel = shared.next_snowflake().to_string();
@@ -563,7 +690,7 @@ fn fallback(
             );
             Some((200, json!({"code": code, "guild": {"id": guild}})))
         }
-        ("PUT", ["channels", thread, "thread-members", "@me"]) => {
+        ("POST" | "PUT", ["channels", thread, "thread-members", "@me"]) => {
             let me = shared.me().get("id").cloned().unwrap_or(Value::Null);
             shared.broadcast("THREAD_MEMBER_UPDATE", json!({"id": thread, "user_id": me}));
             Some((204, Value::Null))
@@ -584,10 +711,23 @@ fn fallback(
             shared.broadcast("GUILD_DELETE", json!({"id": id}));
             Some((204, Value::Null))
         }
-        ("PUT", ["users", "@me", "relationships", id]) => {
+        ("POST", ["users", "@me", "relationships"]) => {
+            let id = shared.next_snowflake().to_string();
             shared.broadcast(
                 "RELATIONSHIP_ADD",
-                json!({"id": id, "type": 1, "user": shared.user(id)}),
+                json!({
+                    "id": id,
+                    "type": 4,
+                    "user": {"id": id, "username": field("username")},
+                }),
+            );
+            Some((204, Value::Null))
+        }
+        ("PUT", ["users", "@me", "relationships", id]) => {
+            let kind = field("type").as_u64().unwrap_or(1);
+            shared.broadcast(
+                "RELATIONSHIP_ADD",
+                json!({"id": id, "type": kind, "user": shared.user(id)}),
             );
             Some((204, Value::Null))
         }
@@ -602,6 +742,94 @@ fn fallback(
         }
         _ => None,
     }
+}
+
+fn demo_commands() -> Value {
+    json!({
+        "applications": [{"id": "1004", "name": "helperbot"}],
+        "application_commands": [
+            {
+                "id": "9001", "application_id": "1004", "version": "1", "type": 1,
+                "name": "roll", "description": "Roll some dice",
+                "options": [
+                    {"type": 4, "name": "sides", "description": "Sides on each die", "required": true},
+                    {"type": 5, "name": "secret", "description": "Show only you the result"},
+                ],
+            },
+            {
+                "id": "9002", "application_id": "1004", "version": "1", "type": 1,
+                "name": "feedback", "description": "Send feedback to the server team",
+            },
+        ],
+    })
+}
+
+fn interaction(shared: &Shared, sent: &Value) {
+    let channel = sent.get("channel_id").cloned().unwrap_or(Value::Null);
+    let command = sent.pointer("/data/name").and_then(Value::as_str);
+    let kind = sent.get("type").and_then(Value::as_u64);
+    if command == Some("feedback") {
+        let form = json!({
+            "id": shared.next_snowflake().to_string(),
+            "channel_id": channel,
+            "custom_id": "feedback",
+            "title": "Send feedback",
+            "nonce": sent.get("nonce"),
+            "application": {"id": "1004", "name": "helperbot"},
+            "components": [{"type": 1, "components": [{
+                "type": 4, "custom_id": "text", "label": "What should we know?", "style": 2,
+            }]}],
+        });
+        shared.broadcast("INTERACTION_MODAL_CREATE", form);
+        return;
+    }
+    let content = match (kind, command) {
+        (Some(2), Some("roll")) => {
+            let sides = sent.pointer("/data/options/0/value").cloned();
+            format!(
+                "You rolled a die with {} sides.",
+                sides.unwrap_or(Value::Null)
+            )
+        }
+        (Some(5), _) => "Thanks, the team will read it.".to_owned(),
+        _ => return,
+    };
+    let private = sent.pointer("/data/options/1/value") == Some(&Value::Bool(true));
+    let mut message = json!({
+        "id": shared.next_snowflake().to_string(),
+        "channel_id": channel,
+        "type": 20,
+        "author": shared.user("1004"),
+        "application_id": "1004",
+        "content": content,
+        "timestamp": now_iso(),
+        "flags": if private { 64 } else { 0 },
+    });
+    if let (Some(name), Some(message)) = (command, message.as_object_mut()) {
+        message.insert(
+            "interaction".to_owned(),
+            json!({"id": "1", "type": 2, "name": name, "user": shared.me()}),
+        );
+    }
+    shared.broadcast("MESSAGE_CREATE", message);
+}
+
+fn sent_attachments(sent: &Value) -> Vec<Value> {
+    sent.as_array()
+        .into_iter()
+        .flatten()
+        .map(
+            |file| match file.get("uploaded_filename").and_then(Value::as_str) {
+                Some(stored) => json!({
+                    "id": file.get("id"),
+                    "filename": file.get("filename"),
+                    "url": format!("https://cdn.example/{stored}"),
+                    "size": 0,
+                }),
+                None => file.clone(),
+            },
+        )
+        .collect()
 }
 
 fn now_iso() -> String {

@@ -2,6 +2,8 @@ mod activity;
 mod cookies;
 #[cfg(test)]
 mod demo;
+mod emoji;
+mod form;
 mod format;
 mod games;
 mod images;
@@ -10,18 +12,20 @@ mod markdown;
 mod notify;
 mod options;
 mod palette;
+mod private_file;
 mod settings;
 mod snapshot;
 mod state;
 mod switcher;
 mod view;
-mod web_build;
+mod web_app;
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use discidium_core::http::WEB_APP;
+use directories::ProjectDirs;
+use discidium_core::http::WebApp;
 use discidium_replay::{FakeDiscord, Recorder, Recording};
 use rune::{App, AppSpec, ColorScheme};
 use tracing::error;
@@ -73,7 +77,7 @@ fn start() -> Result<(), String> {
         })
         .transpose()?;
 
-    let web_app = replay.is_none().then(|| WEB_APP.to_owned());
+    let web_app = replay.is_none().then(WebApp::default);
     let app = App::new(spec())
         .app_id("discidium")
         .color_scheme(ColorScheme::Dark);
@@ -87,15 +91,14 @@ fn start() -> Result<(), String> {
         activity: Activity::system(),
         fetch_images: !demo,
         settings: crate::settings::Store::system(),
-        cookies: if replay.is_none() {
-            cookies::system_path()
-        } else {
-            None
-        },
+        data_dir: ProjectDirs::from("", "", "discidium")
+            .filter(|_| replay.is_none())
+            .map(|dirs| dirs.data_local_dir().to_owned()),
         replay,
         web_app,
         recorder,
     };
+    let app = app.on_focus(|state: &mut State, focused, _tx| state.window_focus(focused));
     app.init(move || State::new(backend)).run();
     drop(runtime);
     Ok(())

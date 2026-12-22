@@ -6,7 +6,9 @@ pub mod lenient;
 mod member_list;
 mod message;
 mod permissions;
+mod poll;
 mod presence;
+mod profile;
 mod read_state;
 mod relationship;
 mod role;
@@ -19,9 +21,14 @@ pub use channel::{Channel, ChannelKind, ThreadMember, ThreadMetadata};
 pub use guild::{Guild, GuildEmoji};
 pub use id::{ChannelId, GuildId, Id, MessageId, RoleId, UserId};
 pub use member_list::{ListGroup, ListItem, ListMember, ListOp, ListPresence, MemberListUpdate};
-pub use message::{Attachment, Message, MessageUpdate, Reaction, ReactionEmoji, StickerItem};
+pub use message::{
+    Application, Attachment, Message, MessageInteraction, MessageSnapshot, MessageUpdate, Reaction,
+    ReactionEmoji, SnapshotMessage, StickerItem,
+};
 pub use permissions::{Overwrite, Permissions, Viewer};
+pub use poll::{Poll, PollAnswer, PollCount, PollMedia, PollResults, PollVote};
 pub use presence::{ClientStatus, Presence, PresenceUser, Status};
+pub use profile::{ConnectedAccount, MutualGuild, Profile, ProfileBadge, ProfileText};
 pub use read_state::{ChannelOverride, Entries, GuildSettings, MessageAck, MuteConfig, ReadState};
 pub use relationship::{Relationship, RelationshipKind};
 pub use role::{Member, Role};

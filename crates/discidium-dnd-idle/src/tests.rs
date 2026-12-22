@@ -88,6 +88,7 @@ fn identifies_in_dnd_and_owns_presence_updates() {
         compress: false,
         large_threshold: None,
         client_state: None,
+        qos_token: None,
     })));
     plugin.outbound(&mut identify);
     let Outbound::Gateway(Command::Identify(identify)) = identify else {

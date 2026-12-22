@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use discidium_model::traffic::{Tap, Traffic};
 use discidium_net::Transport;
 use discidium_net::client as wreq;
@@ -12,8 +14,11 @@ use wreq::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap};
 use wreq::multipart::{Form, Part};
 
 use crate::Endpoint;
-use crate::endpoint::{Method, route_key};
+use crate::endpoint::{Caller, Method, route_key};
 use crate::ratelimit::{Limiter, seconds};
+
+const SLOWMODE_CODES: [u64; 2] = [20_016, 20_022];
+const PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub enum Auth {
@@ -22,6 +27,13 @@ pub enum Auth {
 }
 
 impl Auth {
+    const fn caller(&self) -> Caller {
+        match self {
+            Self::User(_) => Caller::User,
+            Self::Bot(_) => Caller::Bot,
+        }
+    }
+
     fn header(&self) -> String {
         match self {
             Self::User(token) => token.clone(),
@@ -30,12 +42,14 @@ impl Auth {
     }
 }
 
+pub type Headers = Arc<dyn Fn() -> serde_json::Result<Vec<(&'static str, String)>> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Config {
     pub base_url: String,
     pub auth: Auth,
     pub transport: Transport,
-    pub headers: Vec<(&'static str, String)>,
+    pub headers: Headers,
     pub tap: Option<Arc<dyn Tap>>,
     pub max_retries: u32,
 }
@@ -54,7 +68,9 @@ pub enum Error {
         "Discord wants you to solve a CAPTCHA first. Do this once in the official Discord app, then try again here"
     )]
     Captcha,
-    #[error("still rate limited after retrying, retry after {retry_after:?}")]
+    #[error("slow mode is on here. You can try again in {}", spoken(*.retry_after))]
+    Slowmode { retry_after: Duration },
+    #[error("Discord asked us to slow down. Try again in {}", spoken(*.retry_after))]
     RateLimited { retry_after: Duration },
     #[error("could not decode the response: {0}")]
     Decode(#[from] serde_json::Error),
@@ -86,6 +102,8 @@ struct ApiError {
 
 #[derive(Deserialize)]
 struct RateLimitBody {
+    #[serde(default)]
+    code: Option<u64>,
     retry_after: f64,
     #[serde(default)]
     global: bool,
@@ -113,14 +131,24 @@ impl Client {
         reason = "the bucket stays locked for the whole request so requests on one route go out one at a time"
     )]
     pub async fn execute(&self, endpoint: &Endpoint) -> Result<Response, Error> {
-        let method = endpoint.method();
-        let path = endpoint.path();
-        let body = endpoint.body()?;
+        let caller = self.config.auth.caller();
+        let method = endpoint.method(caller);
+        let path = endpoint.path(caller);
+        let body = endpoint.body(caller)?;
+        let context = match caller {
+            Caller::User => endpoint.context(),
+            Caller::Bot => None,
+        };
         let bucket = self.limiter.bucket(route_key(method, &path));
         let mut bucket = bucket.lock().await;
         let mut attempt = 0;
         loop {
-            if let Some(wait) = self.limiter.global_wait(Instant::now()) {
+            let global = self.limiter.global_wait(Instant::now());
+            let wait = global.max(bucket.wait_time(Instant::now()));
+            if let Some(retry_after) = wait.filter(|wait| *wait > PATIENCE) {
+                return Err(Error::RateLimited { retry_after });
+            }
+            if let Some(wait) = global {
                 sleep(wait).await;
             }
             if let Some(wait) = bucket.wait_time(Instant::now()) {
@@ -128,7 +156,13 @@ impl Client {
                 sleep(wait).await;
             }
             let response = self
-                .send(method, &path, body.as_deref(), multipart(endpoint)?)
+                .send(
+                    method,
+                    &path,
+                    body.as_deref(),
+                    multipart(endpoint)?,
+                    context.as_ref(),
+                )
                 .await?;
             let status = response.status().as_u16();
             let headers = response.headers().clone();
@@ -154,12 +188,19 @@ impl Client {
                     .and_then(|limit| seconds(limit.retry_after))
                     .or_else(|| header_f64(&headers, "retry-after").and_then(seconds))
                     .unwrap_or(Duration::from_secs(1));
+                if limit
+                    .as_ref()
+                    .and_then(|limit| limit.code)
+                    .is_some_and(|code| SLOWMODE_CODES.contains(&code))
+                {
+                    return Err(Error::Slowmode { retry_after });
+                }
                 let global = limit.is_some_and(|limit| limit.global)
                     || headers.contains_key("x-ratelimit-global");
                 if global {
                     self.limiter.block_globally(Instant::now() + retry_after);
                 }
-                if attempt >= self.config.max_retries {
+                if attempt >= self.config.max_retries || retry_after > PATIENCE {
                     return Err(Error::RateLimited { retry_after });
                 }
                 attempt += 1;
@@ -169,18 +210,20 @@ impl Client {
             if (200..300).contains(&status) {
                 return Ok(Response { status, body: text });
             }
-            let api: Option<ApiError> = serde_json::from_str(&text).ok();
-            if status == 400 && api.as_ref().is_some_and(|api| api.captcha_key.is_some()) {
-                return Err(Error::Captcha);
-            }
-            return Err(Error::Api {
-                status,
-                code: api.as_ref().and_then(|api| api.code),
-                message: api
-                    .and_then(|api| api.message)
-                    .unwrap_or_else(|| text.chars().take(200).collect()),
-            });
+            return Err(failure(status, &text));
         }
+    }
+
+    pub async fn upload(&self, url: &str, bytes: Vec<u8>) -> Result<(), Error> {
+        self.config
+            .transport
+            .upload(url)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body(bytes)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
     }
 
     async fn send(
@@ -189,6 +232,7 @@ impl Client {
         path: &str,
         body: Option<&str>,
         form: Option<Form>,
+        context: Option<&serde_json::Value>,
     ) -> Result<wreq::Response, Error> {
         let method = match method {
             Method::Get => wreq::Method::GET,
@@ -203,8 +247,14 @@ impl Client {
             .transport
             .api(method, &url)
             .header(AUTHORIZATION, self.config.auth.header());
-        for (name, value) in &self.config.headers {
-            request = request.header(*name, value);
+        for (name, value) in (self.config.headers)()? {
+            request = request.header(name, value);
+        }
+        if let Some(context) = context {
+            request = request.header(
+                "x-context-properties",
+                STANDARD.encode(serde_json::to_string(context)?),
+            );
         }
         if let Some(body) = body {
             request = request
@@ -216,6 +266,33 @@ impl Client {
         }
         Ok(request.send().await?)
     }
+}
+
+pub fn failure(status: u16, text: &str) -> Error {
+    let api: Option<ApiError> = serde_json::from_str(text).ok();
+    if status == 400 && api.as_ref().is_some_and(|api| api.captcha_key.is_some()) {
+        return Error::Captcha;
+    }
+    Error::Api {
+        status,
+        code: api.as_ref().and_then(|api| api.code),
+        message: api
+            .and_then(|api| api.message)
+            .unwrap_or_else(|| text.chars().take(200).collect()),
+    }
+}
+
+fn spoken(wait: Duration) -> String {
+    let seconds = wait.as_secs_f64().ceil();
+    let (amount, unit) = if seconds < 90.0 {
+        (seconds, "second")
+    } else if seconds < 90.0 * 60.0 {
+        ((seconds / 60.0).ceil(), "minute")
+    } else {
+        ((seconds / 3600.0).ceil(), "hour")
+    };
+    let plural = if amount > 1.0 { "s" } else { "" };
+    format!("{amount} {unit}{plural}")
 }
 
 fn multipart(endpoint: &Endpoint) -> Result<Option<Form>, Error> {

@@ -1,3 +1,4 @@
+mod attention;
 mod connection;
 mod inflate;
 mod limiter;
@@ -5,6 +6,7 @@ mod limiter;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use attention::{AppSession, Attention, AttentionFeed};
 pub use connection::run;
 use discidium_model::gateway::{Command, Event, Identify};
 use discidium_model::traffic::Tap;
@@ -20,6 +22,7 @@ pub struct Config {
     pub identify: Identify,
     pub tap: Option<Arc<dyn Tap>>,
     pub transport: Transport,
+    pub attention: Option<AttentionFeed>,
     pub max_backoff: Duration,
 }
 
@@ -37,6 +40,7 @@ impl Config {
             identify,
             tap: None,
             transport,
+            attention: None,
             max_backoff: Duration::from_mins(1),
         }
     }

@@ -1,3 +1,8 @@
+use std::borrow::Cow;
+use std::fmt;
+use std::marker::PhantomData;
+
+use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::{ChannelId, GuildId, Id, MessageId};
@@ -11,23 +16,41 @@ impl<T> Default for Entries<T> {
     }
 }
 
-impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for Entries<T> {
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Entries<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        #[serde(bound = "T: serde::de::DeserializeOwned")]
-        enum Shape<T> {
-            List(#[serde(deserialize_with = "crate::lenient::vec")] Vec<T>),
-            Wrapped {
-                #[serde(default, deserialize_with = "crate::lenient::vec")]
-                entries: Vec<T>,
-            },
-        }
-        Ok(match Shape::deserialize(deserializer)? {
-            Shape::List(entries) | Shape::Wrapped { entries } => Self(entries),
-        })
+        deserializer.deserialize_any(EntriesVisitor(PhantomData))
     }
 }
+
+struct EntriesVisitor<T>(PhantomData<T>);
+
+impl<'de, T: DeserializeOwned> Visitor<'de> for EntriesVisitor<T> {
+    type Value = Entries<T>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list, or an object with an entries list")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        crate::lenient::text_seq(seq).map(Entries)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut entries = Vec::new();
+        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+            if key == "entries" {
+                entries = map.next_value::<Lenient<T>>()?.0;
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(Entries(entries))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(bound = "T: DeserializeOwned")]
+struct Lenient<T>(#[serde(deserialize_with = "crate::lenient::text_vec")] Vec<T>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ReadState {
@@ -38,6 +61,8 @@ pub struct ReadState {
     pub mention_count: Option<u32>,
     #[serde(default)]
     pub read_state_type: Option<u8>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub flags: Option<u8>,
 }
 
 impl ReadState {

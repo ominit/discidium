@@ -1,5 +1,5 @@
 use discidium_core::model::RelationshipKind;
-use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text, text_input};
 
 use super::avatar;
 use crate::images::Images;
@@ -12,6 +12,7 @@ fn tab(label: String, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
         FriendsTab::Online => "friends-online",
         FriendsTab::All => "friends-all",
         FriendsTab::Pending => "friends-pending",
+        FriendsTab::Add => "friends-add",
     };
     row()
         .key(key)
@@ -137,6 +138,58 @@ fn friend_row(friend: &FriendItem, platforms: bool, images: &Images, p: &Palette
         .child(actions)
 }
 
+fn add_friend(client: &ClientScreen, p: &Palette) -> El {
+    col()
+        .w_full()
+        .max_w(560.0)
+        .px(32.0)
+        .py(24.0)
+        .gap(12.0)
+        .child(
+            text("Add someone by their Discord username.")
+                .font(BODY)
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text_input(&client.friend_field, BODY)
+                        .single_line()
+                        .key("friend-username")
+                        .label("Username")
+                        .placeholder("Username", p.faint)
+                        .color(p.text)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .padding(10.0)
+                        .radius(6.0)
+                        .fill(p.rail)
+                        .on_edit(|s: &mut State| s.friend_field())
+                        .on_submit(|s: &mut State, _tx| s.request_friend()),
+                )
+                .child(
+                    row()
+                        .key("friend-request")
+                        .h(40.0)
+                        .px(16.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(p.accent)
+                        .hover(p.hover)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Send friend request")
+                        .focusable(true)
+                        .on_press(|s: &mut State| s.request_friend())
+                        .child(text("Send friend request").font(NAME).color(Color::WHITE)),
+                ),
+        )
+}
+
 pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) -> El {
     let current = client.friends_tab;
     let friends = &client.snapshot.friends;
@@ -164,7 +217,23 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
             FriendsTab::Pending,
             current,
             p,
-        ));
+        ))
+        .children(
+            client
+                .session
+                .capabilities()
+                .relationships
+                .then(|| tab("Add friend".to_owned(), FriendsTab::Add, current, p)),
+        );
+    if current == FriendsTab::Add {
+        return col()
+            .key("friends")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(tabs)
+            .child(add_friend(client, p));
+    }
     let shown: Vec<&FriendItem> = friends
         .iter()
         .filter(|friend| friend.shown_in(current))
@@ -173,6 +242,7 @@ pub fn view(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette
         FriendsTab::Online => format!("ONLINE — {}", shown.len()),
         FriendsTab::All => format!("ALL FRIENDS — {}", shown.len()),
         FriendsTab::Pending => format!("PENDING — {}", shown.len()),
+        FriendsTab::Add => String::new(),
     };
     let list = col()
         .key("friends-list")

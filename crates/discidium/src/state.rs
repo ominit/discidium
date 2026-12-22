@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use discidium_core::http::WebApp;
 use discidium_core::model::gateway::Event;
 use discidium_core::model::{ChannelId, GuildId, MessageId};
 use discidium_core::net::Transport;
 use discidium_core::{
-    Account, AccountKind, ClientEvent, ClientProperties, ConnectionState, Session, SessionConfig,
-    SessionId,
+    Account, AccountKind, ClientEvent, ClientProperties, ConnectionState, Liveness, Session,
+    SessionConfig, SessionId,
 };
 use discidium_dnd_idle::{DndIdle, Settings as DndIdleSettings};
 use discidium_replay::{FakeDiscord, Recorder};
@@ -24,9 +25,12 @@ use crate::images::{AVATAR_PT, Images};
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Place, Snapshot};
 use crate::switcher::Switcher;
-use crate::{cookies, keychain, notify, web_build};
+use crate::{cookies, keychain, notify, web_app};
 
-const TYPING_REPEAT: Duration = Duration::from_secs(8);
+pub use code_login::{CodeLogin, CodeStage, CodeUpdate};
+
+const NITRO: u8 = 2;
+const COUNT_FROM_LEFT: usize = 200;
 const WATCHING: Duration = Duration::from_mins(2);
 const IDLE_CHOICES: [u64; 5] = [1, 5, 10, 15, 30];
 
@@ -38,8 +42,12 @@ pub enum Inbox {
         event: ClientEvent,
     },
     StoredAccounts(Option<Vec<Account>>),
-    WebBuild(Option<u64>),
+    Properties(Box<ClientProperties>),
     OpenChannel(ChannelId),
+    CodeLogin {
+        attempt: u64,
+        update: CodeUpdate,
+    },
     Avatar {
         url: String,
         bytes: Vec<u8>,
@@ -53,6 +61,7 @@ pub struct LoginForm {
     pub bot: bool,
     pub error: Option<String>,
     pub adding: bool,
+    pub code: Option<CodeLogin>,
 }
 
 impl LoginForm {
@@ -64,6 +73,7 @@ impl LoginForm {
             bot: false,
             error,
             adding: false,
+            code: None,
         }
     }
 }
@@ -108,8 +118,14 @@ pub struct ClientScreen {
     jump: Option<Jump>,
     pub context: Option<ContextTarget>,
     pub profile: Option<discidium_core::model::UserId>,
+    pub confirm_block: bool,
     pub react_picker: Option<MessageId>,
+    pub emoji: Option<crate::emoji::Panel>,
+    pub form: Option<crate::form::Form>,
+    pub forwarding: Option<(ChannelId, MessageId)>,
+    pub show_blocked: bool,
     pub friends_tab: crate::snapshot::FriendsTab,
+    pub friend_field: TextEdit,
     pub completion: Option<completion::Completion>,
     completion_key: Option<(String, (usize, usize))>,
     completion_dismissed: Option<usize>,
@@ -118,7 +134,6 @@ pub struct ClientScreen {
     pub notice: Option<String>,
     seen_version: Option<u64>,
     last_draft: String,
-    last_typing: Option<Instant>,
     save_on_connect: bool,
     connected_once: bool,
     token: String,
@@ -164,10 +179,10 @@ pub struct Backend {
     pub activity: Activity,
     pub fetch_images: bool,
     pub settings: Store,
-    pub cookies: Option<PathBuf>,
+    pub data_dir: Option<PathBuf>,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
-    pub web_app: Option<String>,
+    pub web_app: Option<WebApp>,
 }
 
 struct PendingSession {
@@ -195,7 +210,9 @@ pub struct State {
     keychain_writable: bool,
     properties: ClientProperties,
     transport: Option<Transport>,
-    awaiting_build: Option<Vec<PendingSession>>,
+    liveness: Arc<Liveness>,
+    last_input: Option<Instant>,
+    awaiting_properties: Option<Vec<PendingSession>>,
 }
 
 impl State {
@@ -203,7 +220,12 @@ impl State {
         let (inbox_tx, inbox) = channel();
         let properties = ClientProperties::detect();
         let transport = Transport::browser(
-            &Arc::new(cookies::open(backend.cookies.clone())),
+            &Arc::new(cookies::open(
+                backend
+                    .data_dir
+                    .as_ref()
+                    .map(|dir| dir.join("cookies.json")),
+            )),
             &properties.accept_language(),
         )
         .inspect_err(|error| warn!(%error, "could not set up networking"))
@@ -238,16 +260,26 @@ impl State {
             keychain_writable: true,
             properties,
             transport: transport.clone(),
-            awaiting_build: None,
+            liveness: Arc::default(),
+            last_input: None,
+            awaiting_properties: None,
         };
-        if let Some(page) = state.backend.web_app.clone()
+        if let Some(app) = state.backend.web_app.clone()
             && let Some(transport) = transport
         {
-            state.awaiting_build = Some(Vec::new());
-            web_build::look_up(
+            state.awaiting_properties = Some(Vec::new());
+            web_app::visit(
                 &state.backend.runtime,
-                transport,
-                page,
+                web_app::Visit {
+                    app,
+                    transport,
+                    properties: state.properties.clone(),
+                    installation_file: state
+                        .backend
+                        .data_dir
+                        .as_ref()
+                        .map(|dir| dir.join("installation")),
+                },
                 state.inbox_tx.clone(),
                 Arc::clone(&state.backend.wake),
             );
@@ -267,7 +299,7 @@ impl State {
         } else if state.backend.keychain {
             keychain::load(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
         } else {
-            state.screen = Screen::Login(Box::new(LoginForm::new(None)));
+            state.show_login(None);
         }
         state
     }
@@ -307,11 +339,20 @@ impl State {
         }
     }
 
+    pub fn window_focus(&mut self, focused: bool) {
+        self.liveness.set_focused(focused, unix_ms());
+    }
+
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         while let Ok(message) = self.inbox.try_recv() {
             changed = true;
             self.receive(message);
+        }
+        let input = rune::last_input();
+        if input != self.last_input {
+            self.last_input = input;
+            self.liveness.touch(unix_ms());
         }
         if let Screen::Client(client) = &self.screen
             && client.connection == ConnectionState::Connected
@@ -339,6 +380,9 @@ impl State {
         client.notice_draft();
         if let Some(switcher) = client.switcher.as_mut() {
             changed |= switcher.refresh(&client.session.cache());
+        }
+        if let Some(panel) = client.emoji.as_mut() {
+            changed |= panel.refresh(&client.session.cache());
         }
         if let Some(channel) = client.channel
             && client.hold_ack != Some(channel)
@@ -503,6 +547,7 @@ impl State {
                                 .chain(message.embeds.iter().flat_map(|embed| {
                                     embed.image.iter().chain(embed.thumbnail.iter())
                                 }))
+                                .chain(message.component_previews())
                         })
                         .chain(client.lightbox.iter().map(|lightbox| &lightbox.image))
                         .map(|preview| {
@@ -527,21 +572,23 @@ impl State {
                 }
                 let accounts = accounts.unwrap_or_default();
                 if accounts.is_empty() && matches!(self.screen, Screen::Starting) {
-                    self.screen = Screen::Login(Box::new(LoginForm::new(None)));
+                    self.show_login(None);
                 }
                 for (index, account) in accounts.into_iter().enumerate() {
                     self.start_session(account, false, index == 0);
                 }
             }
-            Inbox::WebBuild(build) => {
-                if let Some(build) = build {
-                    self.properties.client_build_number = build;
-                }
-                for pending in self.awaiting_build.take().unwrap_or_default() {
+            Inbox::Properties(properties) => {
+                self.properties = *properties;
+                for pending in self.awaiting_properties.take().unwrap_or_default() {
                     self.start_session(pending.account, pending.save_on_connect, pending.activate);
+                }
+                if self.login_form_mut().is_some() {
+                    self.request_code();
                 }
             }
             Inbox::Client { session, event } => self.client_event(session, event),
+            Inbox::CodeLogin { attempt, update } => self.code_update(attempt, update),
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
             Inbox::Detectable(list) => self.games.detectable(list),
@@ -591,6 +638,12 @@ impl State {
             client.notice = Some(format!("Couldn't {action}: {error}"));
         }
         client.receive_search(&event);
+        if let ClientEvent::FormOpened(form) = &event {
+            client.open_modal(Arc::clone(form));
+        }
+        if matches!(event, ClientEvent::CommandsLoaded { .. }) {
+            client.completion_key = None;
+        }
 
         let ClientEvent::Connection(connection) = event else {
             return;
@@ -607,9 +660,8 @@ impl State {
                 }
             }
             ConnectionState::Failed { reason } if !client.connected_once => {
-                let mut form = LoginForm::new(Some(reason.clone()));
-                form.adding = !self.parked.is_empty();
-                self.screen = Screen::Login(Box::new(form));
+                let reason = reason.clone();
+                self.show_login(Some(reason));
                 self.save_accounts();
                 return;
             }
@@ -642,6 +694,10 @@ impl State {
         } else {
             AccountKind::User
         };
+        self.sign_in(kind, token);
+    }
+
+    fn sign_in(&mut self, kind: AccountKind, token: String) {
         if let Some(index) = self
             .parked
             .iter()
@@ -661,7 +717,7 @@ impl State {
     }
 
     fn start_session(&mut self, account: Account, save_on_connect: bool, activate: bool) {
-        if let Some(waiting) = &mut self.awaiting_build {
+        if let Some(waiting) = &mut self.awaiting_properties {
             waiting.push(PendingSession {
                 account,
                 save_on_connect,
@@ -679,6 +735,7 @@ impl State {
         if kind == AccountKind::User {
             config.transport.clone_from(&self.transport);
         }
+        config.liveness = Arc::clone(&self.liveness);
         config.middleware.push(Arc::clone(&self.silent_typing) as _);
         config.middleware.push(Arc::clone(&self.dnd_idle) as _);
         if let Some(recorder) = &self.backend.recorder {
@@ -700,9 +757,7 @@ impl State {
                     warn!(%error, "could not start a saved account");
                     return;
                 }
-                let mut form = LoginForm::new(Some(error.to_string()));
-                form.adding = !self.parked.is_empty();
-                self.screen = Screen::Login(Box::new(form));
+                self.show_login(Some(error.to_string()));
                 return;
             }
         };
@@ -747,10 +802,16 @@ impl State {
             jump: None,
             context: None,
             profile: None,
+            confirm_block: false,
 
             react_picker: None,
+            emoji: None,
+            form: None,
+            forwarding: None,
+            show_blocked: false,
 
             friends_tab: crate::snapshot::FriendsTab::default(),
+            friend_field: TextEdit::new(""),
 
             completion: None,
             completion_key: None,
@@ -762,7 +823,6 @@ impl State {
             notice: None,
             seen_version: None,
             last_draft: String::new(),
-            last_typing: None,
             save_on_connect,
             connected_once: false,
             token,
@@ -833,10 +893,7 @@ impl State {
             current.status_menu = false;
             self.parked.push(*current);
         }
-        let mut form = LoginForm::new(None);
-
-        form.adding = true;
-        self.screen = Screen::Login(Box::new(form));
+        self.show_login(None);
     }
 
     pub fn cancel_add_account(&mut self) {
@@ -867,19 +924,51 @@ impl State {
     }
 
     pub fn logout(&mut self) {
-        self.screen = match self.parked.pop() {
+        match self.parked.pop() {
             Some(mut next) => {
                 next.status_menu = false;
                 next.refresh();
-                Screen::Client(Box::new(next))
+                self.screen = Screen::Client(Box::new(next));
             }
-            None => Screen::Login(Box::new(LoginForm::new(None))),
-        };
+            None => self.show_login(None),
+        }
         self.save_accounts();
     }
 }
 
 impl ClientScreen {
+    fn message_limit(&self) -> usize {
+        let nitro = self
+            .session
+            .cache()
+            .me()
+            .is_some_and(|me| me.premium_type == Some(NITRO));
+        if nitro { 4000 } else { 2000 }
+    }
+
+    fn too_long(&mut self) -> bool {
+        let used = completion::expand_pills(&self.composer)
+            .trim()
+            .chars()
+            .count();
+        let excess = used.saturating_sub(self.message_limit());
+        if excess > 0 {
+            self.notice = Some(format!("That message is {excess} characters too long."));
+        }
+        excess > 0
+    }
+
+    pub fn characters_left(&self) -> Option<i64> {
+        let limit = self.message_limit();
+        let used = completion::expand_pills(&self.composer).chars().count();
+        if used + COUNT_FROM_LEFT < limit {
+            return None;
+        }
+        i64::try_from(limit)
+            .ok()?
+            .checked_sub(i64::try_from(used).ok()?)
+    }
+
     pub fn message(&self, id: MessageId) -> Option<&crate::snapshot::MessageItem> {
         self.snapshot
             .channel
@@ -913,6 +1002,7 @@ impl ClientScreen {
                 unread_from: self.unread_from,
                 profile: self.profile,
                 pins: self.pins_open,
+                show_blocked: self.show_blocked,
                 ..snapshot::Focus::at(self.place, self.channel)
             },
             Instant::now(),
@@ -940,6 +1030,8 @@ impl ClientScreen {
     fn open(&mut self, channel: ChannelId) {
         if self.channel != Some(channel) {
             self.leave_channel();
+            self.show_blocked = false;
+            self.emoji = None;
         }
         self.settings_open = false;
         self.draft = Draft::Message;
@@ -957,7 +1049,6 @@ impl ClientScreen {
         self.composer.set_caret(end);
         self.composer.focused = true;
         self.last_draft.clone_from(&self.composer.text);
-        self.last_typing = None;
         self.refresh();
         self.session.ack(channel);
         self.load_open_channel();
@@ -993,6 +1084,14 @@ impl ClientScreen {
         });
     }
 
+    fn is_folded(&self, channel: ChannelId, message: MessageId) -> bool {
+        let cache = self.session.cache();
+        cache
+            .messages(channel)
+            .and_then(|messages| messages.get(message))
+            .is_some_and(|entry| cache.is_blocked(entry.message.author.id))
+    }
+
     fn follow_jump(&mut self, tx: &mut Tx) -> bool {
         let Some(jump) = self.jump else {
             return false;
@@ -1019,7 +1118,11 @@ impl ClientScreen {
                 false
             }
             Jump::Message { id, requested } => {
-                if let Some(message) = view.messages.iter().find(|message| message.id == id) {
+                if let Some(message) = view
+                    .messages
+                    .iter()
+                    .find(|message| message.id == id && message.blocked == 0)
+                {
                     tx.scroll_center(message.key.clone());
                     self.highlight = Some(id);
                     self.jump = None;
@@ -1029,6 +1132,11 @@ impl ClientScreen {
                     self.jump = None;
                     return false;
                 };
+                if !self.show_blocked && self.is_folded(channel, id) {
+                    self.show_blocked = true;
+                    self.refresh();
+                    return true;
+                }
                 if self.session.history_loading(channel) {
                     return false;
                 }
@@ -1051,12 +1159,32 @@ impl ClientScreen {
         }
     }
 
+    fn open_emoji(&mut self, purpose: crate::emoji::Purpose) {
+        let cache = self.session.cache();
+        let guild = self
+            .channel
+            .and_then(|channel| cache.channel(channel))
+            .and_then(|channel| channel.guild_id);
+        let panel = crate::emoji::Panel::new(purpose, guild, &cache);
+        drop(cache);
+        self.composer.focused = false;
+        self.emoji = Some(panel);
+    }
+
     fn update_completion(&mut self) {
         let key = (self.composer.text.clone(), self.composer.range());
         if self.completion_key.as_ref() == Some(&key) {
             return;
         }
         self.completion_key = Some(key);
+        let commanding = completion::command_query(&self.composer).is_some();
+        if commanding && matches!(self.draft, Draft::Edit { .. }) {
+            self.completion = None;
+            return;
+        }
+        if commanding && let Some(channel) = self.channel {
+            self.session.load_commands(channel);
+        }
         let cache = self.session.cache();
         let next = self
             .channel
@@ -1077,11 +1205,22 @@ impl ClientScreen {
         let Some(item) = completion.items.get(index.unwrap_or(completion.index)) else {
             return;
         };
-        self.composer.replace_with_pill(
-            completion.start..completion.end,
-            item.tag.clone(),
-            &item.label,
-        );
+        if item.kind == completion::ItemKind::Command {
+            let key = item.tag.clone();
+            self.open_command(&key);
+            return;
+        }
+        if item.kind == completion::ItemKind::Glyph {
+            self.composer
+                .set_selection(completion.start, completion.end);
+            self.composer.insert(&item.tag);
+        } else {
+            self.composer.replace_with_pill(
+                completion.start..completion.end,
+                item.tag.clone(),
+                &item.label,
+            );
+        }
         self.composer.insert(" ");
         self.composer.focused = true;
     }
@@ -1098,14 +1237,6 @@ impl ClientScreen {
         if self.composer.text.trim().is_empty() {
             return;
         }
-        let now = Instant::now();
-        if self
-            .last_typing
-            .is_some_and(|sent| now.duration_since(sent) < TYPING_REPEAT)
-        {
-            return;
-        }
-        self.last_typing = Some(now);
         self.session.start_typing(channel);
     }
 }
@@ -1118,7 +1249,10 @@ fn unix_ms() -> u64 {
         })
 }
 
+mod code_login;
 pub mod completion;
+mod emoji;
+mod forms;
 mod messages;
 mod navigation;
 mod plugins;

@@ -95,7 +95,7 @@ pub(super) fn attachment_item(attachment: &discidium_core::model::Attachment) ->
     }
 }
 
-fn media_preview(media: &serde_json::Value) -> Option<Preview> {
+pub(super) fn media_preview(media: &serde_json::Value) -> Option<Preview> {
     let size = |name: &str| {
         media
             .get(name)

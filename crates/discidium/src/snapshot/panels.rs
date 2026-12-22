@@ -6,6 +6,7 @@ pub enum FriendsTab {
     Online,
     All,
     Pending,
+    Add,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,7 @@ impl FriendItem {
                 self.kind == RelationshipKind::Friend
                     && !matches!(self.status, Status::Offline | Status::Invisible)
             }
+            FriendsTab::Add => false,
             FriendsTab::All => self.kind == RelationshipKind::Friend,
             FriendsTab::Pending => matches!(
                 self.kind,
@@ -49,7 +51,14 @@ pub struct ProfileView {
     pub created: String,
     pub bot: bool,
     pub own: bool,
+    pub can_block: bool,
     pub relationship: Option<RelationshipKind>,
+    pub pronouns: Option<String>,
+    pub bio: Option<Rendered>,
+    pub badges: Vec<String>,
+    pub mutual_guilds: Vec<String>,
+    pub mutual_friends: Vec<String>,
+    pub connections: Vec<(String, String)>,
 }
 
 pub(super) fn profile_view(
@@ -63,6 +72,9 @@ pub(super) fn profile_view(
         .and_then(|guild| cache.nickname(guild, id))
         .unwrap_or_else(|| user.display_name())
         .to_owned();
+    let details = cache.profile(id, guild);
+    let lookup = CacheNames::new(cache, guild);
+    let names = lookup.names();
     Some(ProfileView {
         id,
         initials: initials(&name),
@@ -85,7 +97,34 @@ pub(super) fn profile_view(
         created: day_label(id.timestamp_ms(), today),
         bot: user.bot,
         own: cache.me().is_some_and(|me| me.id == id),
+        can_block: cache.me().is_some_and(|me| !me.bot),
         relationship: cache.relationship(id),
+        pronouns: details
+            .and_then(|details| details.pronouns())
+            .map(str::to_owned),
+        bio: details
+            .and_then(|details| details.bio())
+            .map(|bio| markdown::render_with(bio, &names)),
+        badges: details
+            .iter()
+            .flat_map(|details| &details.badges)
+            .map(|badge| badge.description.clone())
+            .collect(),
+        mutual_guilds: details
+            .iter()
+            .flat_map(|details| &details.mutual_guilds)
+            .filter_map(|mutual| cache.guild(mutual.id)?.name.clone())
+            .collect(),
+        mutual_friends: details
+            .iter()
+            .flat_map(|details| &details.mutual_friends)
+            .map(|friend| friend.display_name().to_owned())
+            .collect(),
+        connections: details
+            .iter()
+            .flat_map(|details| &details.connected_accounts)
+            .map(|account| (account.service.clone(), account.name.clone()))
+            .collect(),
     })
 }
 

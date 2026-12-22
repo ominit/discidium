@@ -1,5 +1,5 @@
 use discidium_core::Cache;
-use discidium_core::model::{ChannelId, ChannelKind};
+use discidium_core::model::{Channel, ChannelId};
 use rune::TextEdit;
 
 const LIMIT: usize = 8;
@@ -56,41 +56,60 @@ impl Switcher {
 
 pub fn search(cache: &Cache, query: &str) -> Vec<Hit> {
     let query = query.trim().to_lowercase();
-    let direct = cache.private_channels().into_iter().map(|channel| Hit {
-        channel: channel.id,
-        label: cache.channel_label(channel),
-        place: "Direct message".to_owned(),
-    });
-    let in_guilds = cache.guilds().flat_map(|guild| {
-        let place = guild.name.clone().unwrap_or_default();
-        cache
-            .channel_entries(guild.id)
-            .into_iter()
-            .filter(|entry| {
-                entry.channel.kind != ChannelKind::Category && entry.channel.kind.has_text()
-            })
-            .map(move |entry| Hit {
-                channel: entry.channel.id,
-                label: cache.channel_label(entry.channel),
-                place: place.clone(),
-            })
-    });
-    let mut ranked: Vec<(u8, Hit)> = direct
-        .chain(in_guilds)
-        .filter_map(|hit| {
-            let label = hit.label.to_lowercase();
-            let rank = if query.is_empty() || label.starts_with(&query) {
-                0
-            } else if label.contains(&query) {
-                1
-            } else {
-                return None;
+    let rank = |label: &str| {
+        let label = label.to_lowercase();
+        if label.starts_with(&query) {
+            Some(0)
+        } else if label.contains(&query) {
+            Some(1)
+        } else {
+            None
+        }
+    };
+    let mut ranked: Vec<(u8, usize, u32, Hit)> = cache
+        .private_channels()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(order, channel)| {
+            let label = cache.channel_label(channel);
+            let hit = Hit {
+                channel: channel.id,
+                place: "Direct message".to_owned(),
+                label,
             };
-            Some((rank, hit))
+            Some((
+                rank(&hit.label)?,
+                0,
+                u32::try_from(order).unwrap_or(u32::MAX),
+                hit,
+            ))
         })
         .collect();
-    ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.into_iter().take(LIMIT).map(|(_, hit)| hit).collect()
+    for (order, guild) in cache.guilds().enumerate() {
+        let named = |channel: &Channel| {
+            channel
+                .name
+                .as_deref()
+                .is_some_and(|name| rank(name).is_some())
+        };
+        let found = cache.find_channels(guild, named).filter_map(|channel| {
+            let label = cache.channel_label(channel);
+            let hit = Hit {
+                channel: channel.id,
+                place: guild.name.clone().unwrap_or_default(),
+                label,
+            };
+            let position = u32::try_from(channel.position.unwrap_or_default()).unwrap_or_default();
+            Some((rank(&hit.label)?, order + 1, position, hit))
+        });
+        ranked.extend(found);
+    }
+    ranked.sort_by_key(|(rank, place, position, _)| (*rank, *place, *position));
+    ranked
+        .into_iter()
+        .take(LIMIT)
+        .map(|(_, _, _, hit)| hit)
+        .collect()
 }
 
 #[cfg(test)]

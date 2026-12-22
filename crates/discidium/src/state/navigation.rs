@@ -41,9 +41,43 @@ impl State {
         }
     }
 
+    pub fn friend_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => &mut client.friend_field,
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn request_friend(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let username = client
+            .friend_field
+            .text
+            .trim()
+            .trim_start_matches('@')
+            .to_lowercase();
+        if username.is_empty() {
+            return;
+        }
+        client.friend_field.clear();
+        client.friends_tab = crate::snapshot::FriendsTab::Pending;
+        client.session.request_friend(username);
+    }
+
     pub fn accept_friend(&mut self, user: discidium_core::model::UserId) {
         if let Some(client) = self.client() {
             client.session.accept_friend(user);
+        }
+    }
+
+    pub fn block(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client_mut() {
+            if client.confirm_block {
+                client.session.block(user);
+            }
+            client.confirm_block = !client.confirm_block;
         }
     }
 
@@ -56,6 +90,14 @@ impl State {
     pub fn open_profile(&mut self, user: discidium_core::model::UserId) {
         if let Some(client) = self.client_mut() {
             client.profile = (client.profile != Some(user)).then_some(user);
+            client.confirm_block = false;
+            if client.profile.is_some() {
+                let guild = match client.place {
+                    Place::Guild(guild) => Some(guild),
+                    Place::Home => None,
+                };
+                client.session.load_profile(user, guild);
+            }
             client.refresh();
         }
     }
@@ -228,6 +270,15 @@ impl State {
         let Some(client) = self.client_mut() else {
             return false;
         };
+        if client.form.take().is_some() {
+            client.composer.focused = true;
+            return true;
+        }
+        client.forwarding = None;
+        if client.emoji.take().is_some() {
+            client.composer.focused = true;
+            return true;
+        }
         if client.switcher.take().is_some() || client.context.take().is_some() {
             return true;
         }
@@ -256,6 +307,7 @@ impl State {
 
     pub fn toggle_switcher(&mut self) {
         if let Some(client) = self.client_mut() {
+            client.forwarding = None;
             client.switcher = match client.switcher.take() {
                 Some(_) => None,
                 None => {
@@ -294,6 +346,10 @@ impl State {
             return;
         };
         client.switcher = None;
+        if let Some((source, message)) = client.forwarding.take() {
+            client.session.forward(source, message, channel);
+            return;
+        }
         self.reveal_channel(channel);
     }
 

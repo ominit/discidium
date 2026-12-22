@@ -27,6 +27,8 @@ pub(super) struct RowView<'a> {
     pub(super) highlighted: bool,
     pub(super) compact: bool,
     pub(super) threadable: bool,
+    pub(super) can_pin: bool,
+    pub(super) can_moderate: bool,
 
     pub(super) revealed: bool,
 }
@@ -65,6 +67,11 @@ fn picker(id: MessageId, picker: &Picker<'_>, p: &Palette) -> El {
                     .child(face)
             },
         ))
+        .child(
+            action(format!("more-emoji-{id}"), "More", p.text, p)
+                .h(34.0)
+                .on_press(move |s: &mut State| s.react_with_any(id)),
+        )
 }
 
 #[derive(Clone, Copy, Default)]
@@ -77,7 +84,28 @@ pub(super) fn preview_size(points: u32) -> f32 {
     f32::from(u16::try_from(points).unwrap_or(u16::MAX))
 }
 
+fn blocked_row(message: &MessageItem, p: &Palette) -> El {
+    let label = match message.blocked {
+        1 => "1 message from someone you blocked".to_owned(),
+        count => format!("{count} messages from people you blocked"),
+    };
+    row()
+        .w_full()
+        .pl(72.0)
+        .py(6.0)
+        .gap(8.0)
+        .center_y()
+        .child(text(label).font(SMALL).color(p.faint))
+        .child(
+            action(format!("show-blocked-{}", message.id), "Show", p.text, p)
+                .on_press(|s: &mut State| s.show_blocked()),
+        )
+}
+
 pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
+    if message.blocked > 0 {
+        return separated(message, blocked_row(message, p), p);
+    }
     let show_platforms = view.show_platforms;
     let content_color = match message.delivery {
         Delivery::Sent => p.text,
@@ -124,6 +152,9 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         }
         body = body.child(line);
     }
+    if message.forwarded {
+        body = body.child(text("↪ Forwarded").font(SMALL).color(p.muted));
+    }
     if !message.content.is_empty() {
         let emojis = Emojis {
             images: &view.emojis,
@@ -164,6 +195,17 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     }
     for embed in &message.embeds {
         body = body.child(embed_card(embed, view.images, p));
+    }
+    for item in &message.components {
+        body = body.child(super::components::component(
+            message.id,
+            item,
+            view.images,
+            p,
+        ));
+    }
+    if let Some(poll) = &message.poll {
+        body = body.child(super::components::poll_card(message.id, poll, p));
     }
     for (index, (attachment, loaded)) in message.attachments.iter().zip(&view.previews).enumerate()
     {
@@ -283,6 +325,9 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
             ),
         );
     }
+    if message.private {
+        body = body.child(text("Only you can see this.").font(SMALL).color(p.faint));
+    }
     if let Delivery::Failed(error) = &message.delivery {
         body = body.child(
             text(format!("Not sent: {error}"))
@@ -306,7 +351,7 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         );
     }
     if view.menu_open {
-        body = body.child(actions(message, view.confirming, view.threadable, p));
+        body = body.child(actions(message, view, p));
     }
     if let Some(choices) = &view.picker {
         body = body.child(picker(message.id, choices, p));
@@ -361,6 +406,10 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         })
         .child(gutter)
         .child(body);
+    separated(message, line, p)
+}
+
+fn separated(message: &MessageItem, line: El, p: &Palette) -> El {
     let mut entry = col().key(message.key.as_str()).w_full();
     if let Some(day) = &message.day {
         entry = entry.child(
@@ -378,7 +427,7 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
     if message.new_divider {
         entry = entry.child(
             row()
-                .key(format!("new-{id}"))
+                .key(format!("new-{}", message.id))
                 .w_full()
                 .pl(16.0)
                 .pt(12.0)
@@ -415,7 +464,7 @@ fn action(key: String, label: &str, color: Color, p: &Palette) -> El {
         .child(text(label.to_owned()).font(SMALL).color(color))
 }
 
-fn actions(message: &MessageItem, confirming: bool, threadable: bool, p: &Palette) -> El {
+fn actions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let id = message.id;
     let raw = message.raw.clone();
     let link = message.link.clone();
@@ -453,10 +502,28 @@ fn actions(message: &MessageItem, confirming: bool, threadable: bool, p: &Palett
                 },
             ),
         );
-    if threadable && message.delivery == Delivery::Sent {
+    if view.threadable && message.delivery == Delivery::Sent {
         bar = bar.child(
             action(format!("thread-{id}"), "Start thread", p.text, p)
                 .on_press(move |s: &mut State| s.start_thread(id)),
+        );
+    }
+    if message.delivery == Delivery::Sent {
+        bar = bar.child(
+            action(format!("forward-{id}"), "Forward", p.text, p)
+                .on_press(move |s: &mut State| s.start_forward(id)),
+        );
+    }
+    if view.can_pin && message.delivery == Delivery::Sent {
+        let pinned = message.pinned;
+        bar = bar.child(
+            action(
+                format!("pin-{id}"),
+                if pinned { "Unpin" } else { "Pin" },
+                p.text,
+                p,
+            )
+            .on_press(move |s: &mut State| s.set_pinned(id, !pinned)),
         );
     }
     if !message.own {
@@ -466,25 +533,26 @@ fn actions(message: &MessageItem, confirming: bool, threadable: bool, p: &Palett
                 .on_press(move |s: &mut State| s.open_dm(author)),
         );
     }
-    if message.own {
-        bar = bar
-            .child(
-                action(format!("edit-{id}"), "Edit", p.text, p)
-                    .on_press(move |s: &mut State| s.start_edit(id)),
+    if message.editable() {
+        bar = bar.child(
+            action(format!("edit-{id}"), "Edit", p.text, p)
+                .on_press(move |s: &mut State| s.start_edit(id)),
+        );
+    }
+    if message.own || view.can_moderate {
+        bar = bar.child(
+            action(
+                format!("delete-{id}"),
+                if view.confirming {
+                    "Click again to delete"
+                } else {
+                    "Delete"
+                },
+                p.danger,
+                p,
             )
-            .child(
-                action(
-                    format!("delete-{id}"),
-                    if confirming {
-                        "Click again to delete"
-                    } else {
-                        "Delete"
-                    },
-                    p.danger,
-                    p,
-                )
-                .on_press(move |s: &mut State| s.delete(id)),
-            );
+            .on_press(move |s: &mut State| s.delete(id)),
+        );
     }
     bar.child(
         action(format!("close-{id}"), "Close", p.muted, p)
@@ -612,7 +680,7 @@ fn styled(
     element
 }
 
-fn media(preview: &Preview, images: &Images, scale: f32, p: &Palette) -> El {
+pub(super) fn media(preview: &Preview, images: &Images, scale: f32, p: &Palette) -> El {
     let width = super::message::preview_size(preview.width) * scale;
     let height = super::message::preview_size(preview.height) * scale;
     let frame = el().size(width, height).radius(4.0);
@@ -637,6 +705,10 @@ fn syntax_color(kind: Syntax) -> Color {
 
 pub(super) fn small_rendered(rendered: &Rendered, p: &Palette) -> El {
     styled(rendered, SMALL, p.text, None, Emojis::default(), p)
+}
+
+pub(super) fn embed_text(rendered: &Rendered, font: TextStyle, p: &Palette) -> El {
+    styled(rendered, font, p.text, None, Emojis::default(), p)
 }
 
 fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {

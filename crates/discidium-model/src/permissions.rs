@@ -12,7 +12,10 @@ impl Permissions {
     pub const ADMINISTRATOR: Self = Self(1 << 3);
     pub const VIEW_CHANNEL: Self = Self(1 << 10);
     pub const SEND_MESSAGES: Self = Self(1 << 11);
+    pub const MANAGE_MESSAGES: Self = Self(1 << 13);
     pub const READ_MESSAGE_HISTORY: Self = Self(1 << 16);
+    pub const PIN_MESSAGES: Self = Self(1 << 51);
+    pub const BYPASS_SLOWMODE: Self = Self(1 << 52);
     pub const ALL: Self = Self(u64::MAX);
 
     pub const fn contains(self, other: Self) -> bool {

@@ -118,6 +118,9 @@ impl ClientScreen {
             | ClientEvent::RequestFailed { .. }
             | ClientEvent::ChannelOpened { .. }
             | ClientEvent::PinsLoaded { .. }
+            | ClientEvent::CommandsLoaded { .. }
+            | ClientEvent::FormOpened(_)
+            | ClientEvent::ProfileLoaded { .. }
             | ClientEvent::ForumLoaded { .. }
             | ClientEvent::SearchResults { .. }
             | ClientEvent::SearchFailed { .. } => {}
@@ -151,6 +154,28 @@ impl State {
             results: SearchResults::Loading,
         });
         client.session.search(scope, query);
+        client.refresh();
+    }
+
+    pub fn open_mentions(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if client
+            .search
+            .take_if(|search| search.scope == SearchScope::Mentions)
+            .is_some()
+        {
+            return;
+        }
+        client.settings_open = false;
+        client.profile = None;
+        client.search = Some(Search {
+            scope: SearchScope::Mentions,
+            query: String::new(),
+            results: SearchResults::Loading,
+        });
+        client.session.search(SearchScope::Mentions, String::new());
         client.refresh();
     }
 

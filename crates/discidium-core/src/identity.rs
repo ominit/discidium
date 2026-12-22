@@ -1,11 +1,13 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use discidium_model::Status;
 use discidium_model::gateway::{Identify, PresenceUpdate};
 use discidium_net::{browser_user_agent, browser_version};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::{Account, AccountKind};
+use crate::session::now_ms;
+use crate::{Account, AccountKind, Liveness};
 
 const USER_CAPABILITIES: u64 = 30_717;
 const BOT_INTENTS: u64 = (1 << 0) | (1 << 9) | (1 << 11) | (1 << 12) | (1 << 14) | (1 << 15);
@@ -31,6 +33,7 @@ pub struct ClientProperties {
     pub client_build_number: u64,
     pub launch_id: String,
     pub launch_signature: String,
+    pub installation_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -53,6 +56,9 @@ struct WebProperties<'a> {
     client_event_source: Option<&'a str>,
     client_launch_id: &'a str,
     launch_signature: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_heartbeat_session_id: Option<String>,
+    client_app_state: &'static str,
 }
 
 impl ClientProperties {
@@ -73,12 +79,13 @@ impl ClientProperties {
                 .unwrap_or_else(|| DEFAULT_LOCALE.to_owned()),
             timezone: jiff::tz::TimeZone::system().iana_name().map(str::to_owned),
             client_build_number: FALLBACK_BUILD_NUMBER,
-            launch_id: uuid(random_uuid_bits()),
+            launch_id: random_uuid(),
             launch_signature: uuid(random_uuid_bits() & CLEAN_LAUNCH_MASK),
+            installation_id: None,
         }
     }
 
-    fn web(&self) -> WebProperties<'_> {
+    fn web(&self, liveness: &Liveness) -> WebProperties<'_> {
         WebProperties {
             os: &self.os,
             browser: &self.browser,
@@ -98,6 +105,8 @@ impl ClientProperties {
             client_event_source: None,
             client_launch_id: &self.launch_id,
             launch_signature: &self.launch_signature,
+            client_heartbeat_session_id: liveness.session_id(now_ms()),
+            client_app_state: liveness.app_state(),
         }
     }
 
@@ -120,7 +129,11 @@ impl ClientProperties {
             .join(",")
     }
 
-    pub fn headers(&self, kind: AccountKind) -> serde_json::Result<Vec<(&'static str, String)>> {
+    pub fn headers(
+        &self,
+        kind: AccountKind,
+        liveness: &Liveness,
+    ) -> serde_json::Result<Vec<(&'static str, String)>> {
         if kind == AccountKind::Bot {
             return Ok(vec![("user-agent", BOT_USER_AGENT.to_owned())]);
         }
@@ -128,7 +141,7 @@ impl ClientProperties {
             ("x-debug-options", "bugReporterEnabled".to_owned()),
             (
                 "x-super-properties",
-                STANDARD.encode(serde_json::to_string(&self.web())?),
+                STANDARD.encode(serde_json::to_string(&self.web(liveness))?),
             ),
             (
                 "x-discord-locale",
@@ -138,24 +151,46 @@ impl ClientProperties {
         if let Some(timezone) = &self.timezone {
             headers.push(("x-discord-timezone", timezone.clone()));
         }
+        if let Some(installation) = &self.installation_id {
+            headers.push(("x-installation-id", installation.clone()));
+        }
         Ok(headers)
+    }
+
+    fn gateway_properties(&self, liveness: &Liveness) -> serde_json::Result<Value> {
+        let mut properties = serde_json::to_value(self.web(liveness))?;
+        if let Some(properties) = properties.as_object_mut() {
+            properties.insert("is_fast_connect".to_owned(), json!(false));
+            properties.insert("gateway_connect_reasons".to_owned(), json!("COLD_START"));
+            if let Some(installation) = &self.installation_id {
+                properties.insert("installation_id".to_owned(), json!(installation));
+            }
+        }
+        Ok(properties)
     }
 
     pub fn identify(
         &self,
         account: &Account,
         presence: Option<PresenceUpdate>,
+        liveness: &Liveness,
     ) -> serde_json::Result<Identify> {
         Ok(match account.kind {
             AccountKind::User => Identify {
                 token: account.token.clone(),
-                properties: serde_json::to_value(self.web())?,
+                properties: self.gateway_properties(liveness)?,
                 capabilities: Some(USER_CAPABILITIES),
                 intents: None,
-                presence,
+                presence: Some(presence.unwrap_or(PresenceUpdate {
+                    status: Status::Unknown,
+                    since: Some(0),
+                    activities: Vec::new(),
+                    afk: false,
+                })),
                 compress: false,
                 large_threshold: None,
                 client_state: Some(json!({"guild_versions": {}})),
+                qos_token: None,
             },
             AccountKind::Bot => Identify {
                 token: account.token.clone(),
@@ -170,6 +205,7 @@ impl ClientProperties {
                 compress: false,
                 large_threshold: Some(250),
                 client_state: None,
+                qos_token: None,
             },
         })
     }
@@ -212,6 +248,10 @@ fn discord_locale(browser: &str) -> &'static str {
 
 fn random_uuid_bits() -> u128 {
     (fastrand::u128(..) & !(0xf << 76) & !(0x3 << 62)) | (0x4 << 76) | (0x2 << 62)
+}
+
+pub fn random_uuid() -> String {
+    uuid(random_uuid_bits())
 }
 
 fn uuid(bits: u128) -> String {

@@ -10,8 +10,10 @@ version.workspace = true
 workspace = true
 
 [dependencies]
+base64 = { workspace = true }
 discidium-model = { workspace = true }
 discidium-net = { workspace = true }
+mime_guess = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

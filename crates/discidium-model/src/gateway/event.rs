@@ -3,7 +3,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, LegacyUserSettings,
-    Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, Presence,
+    Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, PollVote, Presence,
     ReactionEmoji, ReadState, Relationship, Role, RoleId, Status, ThreadMember, User, UserId,
     UserSettings, VoiceState,
 };
@@ -14,13 +14,13 @@ pub struct Ready {
     pub session_id: String,
     #[serde(default)]
     pub resume_gateway_url: Option<String>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     pub guilds: Vec<Guild>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     pub private_channels: Vec<Channel>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     pub users: Vec<User>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     pub presences: Vec<Presence>,
     #[serde(default)]
     pub merged_members: Vec<Vec<Member>>,
@@ -36,6 +36,8 @@ pub struct Ready {
     pub user_settings_proto: Option<String>,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub user_settings: Option<LegacyUserSettings>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub qos_token: Option<String>,
 }
 
 impl Ready {
@@ -228,6 +230,7 @@ pub enum Event {
     MessageAck(MessageAck),
     MemberListUpdate(Box<MemberListUpdate>),
     ReactionAdd(ReactionChange),
+    PollVote { vote: PollVote, added: bool },
     ReactionAddMany(Box<ReactionAddMany>),
     ReactionRemove(ReactionChange),
     ReactionRemoveAll(ReactionChange),
@@ -278,6 +281,14 @@ impl Event {
             "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
             "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
             "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
+            "MESSAGE_POLL_VOTE_ADD" => Self::PollVote {
+                vote: serde_json::from_str(json)?,
+                added: true,
+            },
+            "MESSAGE_POLL_VOTE_REMOVE" => Self::PollVote {
+                vote: serde_json::from_str(json)?,
+                added: false,
+            },
             "MESSAGE_REACTION_ADD" => Self::ReactionAdd(serde_json::from_str(json)?),
             "MESSAGE_REACTION_ADD_MANY" => Self::ReactionAddMany(serde_json::from_str(json)?),
             "MESSAGE_REACTION_REMOVE" => Self::ReactionRemove(serde_json::from_str(json)?),
@@ -334,6 +345,8 @@ impl Event {
             Self::MessageDelete(_) => "MESSAGE_DELETE",
             Self::MessageAck(_) => "MESSAGE_ACK",
             Self::MemberListUpdate(_) => "GUILD_MEMBER_LIST_UPDATE",
+            Self::PollVote { added: true, .. } => "MESSAGE_POLL_VOTE_ADD",
+            Self::PollVote { added: false, .. } => "MESSAGE_POLL_VOTE_REMOVE",
             Self::ReactionAdd(_) => "MESSAGE_REACTION_ADD",
             Self::ReactionAddMany(_) => "MESSAGE_REACTION_ADD_MANY",
             Self::ReactionRemove(_) => "MESSAGE_REACTION_REMOVE",

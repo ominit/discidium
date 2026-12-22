@@ -1,3 +1,5 @@
+use discidium_core::model::{Attachment, Message, Permissions, SnapshotMessage, StickerItem};
+
 use super::*;
 
 const QUICK_REACTIONS: [&str; 10] = ["👍", "👎", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀", "✅"];
@@ -40,12 +42,42 @@ pub(super) fn reaction_choices(cache: &Cache, guild: Option<GuildId>) -> Vec<Rea
     quick.chain(custom).collect()
 }
 
+struct Shown<'a> {
+    content: &'a str,
+    attachments: &'a [Attachment],
+    embeds: &'a [serde_json::Value],
+    stickers: &'a [StickerItem],
+    components: &'a [serde_json::Value],
+}
+
+impl<'a> Shown<'a> {
+    fn new(message: &'a Message, forwarded: Option<&'a SnapshotMessage>) -> Self {
+        match forwarded {
+            Some(original) => Self {
+                content: &original.content,
+                attachments: &original.attachments,
+                embeds: &original.embeds,
+                stickers: &original.sticker_items,
+                components: &original.components,
+            },
+            None => Self {
+                content: &message.content,
+                attachments: &message.attachments,
+                embeds: &message.embeds,
+                stickers: &message.sticker_items,
+                components: &message.components,
+            },
+        }
+    }
+}
+
 pub(super) fn channel_view(
     cache: &Cache,
     channel: &Channel,
     now: Instant,
     today: &ZonedDateTime,
     unread_from: Option<MessageId>,
+    show_blocked: bool,
 ) -> ChannelView {
     let label = cache.channel_label(channel);
     let parent = channel
@@ -71,12 +103,25 @@ pub(super) fn channel_view(
         .messages(channel.id)
         .map(|messages| messages.entries())
         .unwrap_or_default();
-    let mut messages = Vec::with_capacity(entries.len());
+    let mut messages: Vec<MessageItem> = Vec::with_capacity(entries.len());
     let mut previous: Option<(UserId, u64)> = None;
     let mut previous_day: Option<String> = None;
     let mut divider_placed = false;
+    let now_ms = u64::try_from(today.timestamp().as_millisecond()).unwrap_or_default();
     for entry in entries {
         let message = &entry.message;
+        let blocked = !show_blocked && cache.is_blocked(message.author.id);
+        if blocked && let Some(run) = messages.last_mut().filter(|last| last.blocked > 0) {
+            run.blocked += 1;
+            run.version = run.version.wrapping_add(1);
+            previous = None;
+            continue;
+        }
+        let forwarded = message
+            .message_snapshots
+            .first()
+            .map(|snapshot| &snapshot.message);
+        let shown = Shown::new(message, forwarded);
         let sent_at =
             parse_timestamp_ms(&message.timestamp).unwrap_or_else(|| message.id.timestamp_ms());
         let day_label = day_label(sent_at, today);
@@ -86,7 +131,7 @@ pub(super) fn channel_view(
             || previous.is_none_or(|(author, at)| {
                 author != message.author.id || sent_at.saturating_sub(at) > GROUP_GAP_MS
             });
-        previous = Some((message.author.id, sent_at));
+        previous = (!blocked).then_some((message.author.id, sent_at));
         let delivery = match &entry.state {
             MessageState::Sent => Delivery::Sent,
             MessageState::Pending => Delivery::Pending,
@@ -103,7 +148,7 @@ pub(super) fn channel_view(
             && unread_from.is_some_and(|read| message.id > read);
         divider_placed |= new_divider;
         let mentioned = !own && cache.mentions_me(message);
-        let (content, formatted) = match system_line(message.kind, &author, &message.content) {
+        let (content, formatted) = match system_line(message.kind, &author, shown.content) {
             Some(line) => {
                 let formatted = crate::markdown::Rendered {
                     styles: vec![(0, line.len(), crate::markdown::Style::Italic)],
@@ -113,9 +158,9 @@ pub(super) fn channel_view(
                 (line, formatted)
             }
             None => {
-                let mut raw = message.content.clone();
-                for sticker in message
-                    .sticker_items
+                let mut raw = shown.content.to_owned();
+                for sticker in shown
+                    .stickers
                     .iter()
                     .filter(|sticker| sticker.image_url().is_none())
                 {
@@ -128,7 +173,7 @@ pub(super) fn channel_view(
                 (formatted.text.clone(), formatted)
             }
         };
-        let embeds: Vec<EmbedItem> = message.embeds.iter().filter_map(embed_item).collect();
+        let embeds: Vec<EmbedItem> = shown.embeds.iter().filter_map(embed_item).collect();
         let reactions: Vec<ReactionItem> = message
             .reactions
             .iter()
@@ -149,14 +194,27 @@ pub(super) fn channel_view(
             })
             .collect();
         let attachments: Vec<AttachmentItem> =
-            message.attachments.iter().map(attachment_item).collect();
-        let reply = message.referenced_message.as_ref().map(|replied| {
-            format!(
-                "{}: {}",
-                author_name(cache, &replied.author),
-                render_content(&replied.content, &names)
-            )
-        });
+            shown.attachments.iter().map(attachment_item).collect();
+        let reply = message
+            .referenced_message
+            .as_ref()
+            .map(|replied| {
+                format!(
+                    "{}: {}",
+                    author_name(cache, &replied.author),
+                    render_content(&replied.content, &names)
+                )
+            })
+            .or_else(|| {
+                let used = message.interaction.as_ref()?;
+                (!used.name.is_empty())
+                    .then(|| format!("{} used /{}", author_name(cache, &used.user), used.name))
+            });
+        let mut components = component_items(shown.components, &names);
+        if forwarded.is_some() {
+            deactivate(&mut components);
+        }
+        let poll = message.poll.as_ref().map(|poll| poll_item(poll, now_ms));
         let edited = message.edited_timestamp.is_some();
         let author_platforms = if header {
             platforms(cache, message.author.id)
@@ -180,6 +238,14 @@ pub(super) fn channel_view(
         )
             .hash(&mut hasher);
         (author_color, mentioned, new_divider).hash(&mut hasher);
+        (
+            &components,
+            &poll,
+            forwarded.is_some(),
+            message.pinned,
+            blocked,
+        )
+            .hash(&mut hasher);
         messages.push(MessageItem {
             id: message.id,
             day,
@@ -191,7 +257,7 @@ pub(super) fn channel_view(
                         .avatar_url(AVATAR_SIZE)
                 })
                 .flatten(),
-            raw: message.content.clone(),
+            raw: shown.content.to_owned(),
             own,
             author_color,
             mentioned,
@@ -216,9 +282,15 @@ pub(super) fn channel_view(
                 .as_ref()
                 .map(|replied| replied.id),
             reply,
+            forwarded: forwarded.is_some(),
+            private: message.is_ephemeral(),
+            blocked: u32::from(blocked),
+            pinned: message.pinned,
+            poll,
+            components,
             platforms: author_platforms,
-            stickers: message
-                .sticker_items
+            stickers: shown
+                .stickers
                 .iter()
                 .filter_map(|sticker| Some((sticker.name.clone(), sticker.image_url()?)))
                 .collect(),
@@ -240,7 +312,7 @@ pub(super) fn channel_view(
         placeholder,
         can_send: cache
             .permissions(channel)
-            .contains(discidium_core::model::Permissions::SEND_MESSAGES),
+            .contains(Permissions::SEND_MESSAGES),
         reaction_choices: reaction_choices(cache, channel.guild_id),
         forum: channel.kind.has_posts().then(|| Forum {
             loaded: cache.forum_loaded(channel.id),
@@ -250,6 +322,15 @@ pub(super) fn channel_view(
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),
         detached: state.is_some_and(|state| state.detached),
+        can_moderate: channel.guild_id.is_some()
+            && cache
+                .permissions(channel)
+                .contains(Permissions::MANAGE_MESSAGES),
+        slowmode: slowmode(cache, channel),
+        can_pin: channel.kind.is_private()
+            || cache
+                .permissions(channel)
+                .contains(Permissions::PIN_MESSAGES),
         threadable: channel.guild_id.is_some()
             && !channel.kind.is_thread()
             && channel.kind.has_text()
@@ -261,6 +342,26 @@ pub(super) fn channel_view(
 
         typing,
     }
+}
+
+fn slowmode(cache: &Cache, channel: &Channel) -> Option<String> {
+    let seconds = channel.rate_limit_per_user.filter(|seconds| *seconds > 0)?;
+    if cache
+        .permissions(channel)
+        .contains(Permissions::BYPASS_SLOWMODE)
+    {
+        return None;
+    }
+    let (amount, unit) = match seconds {
+        0..60 => (seconds, "second"),
+        60..3600 => (seconds / 60, "minute"),
+        _ => (seconds / 3600, "hour"),
+    };
+    Some(if amount == 1 {
+        format!("Slow mode: one message every {unit}")
+    } else {
+        format!("Slow mode: one message every {amount} {unit}s")
+    })
 }
 
 fn system_line(kind: u8, author: &str, content: &str) -> Option<String> {

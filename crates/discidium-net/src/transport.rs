@@ -14,6 +14,7 @@ use crate::Cookies;
 
 pub const ORIGIN_URL: &str = "https://discord.com";
 const APP_URL: &str = "https://discord.com/channels/@me";
+const LOGIN_URL: &str = "https://discord.com/login";
 const REDIRECTS: usize = 10;
 
 const REQUEST_ORDER: &[&str] = &[
@@ -146,6 +147,14 @@ impl Transport {
     }
 
     pub fn api(&self, method: Method, url: &str) -> RequestBuilder {
+        self.api_from(APP_URL, method, url)
+    }
+
+    pub fn logged_out_api(&self, method: Method, url: &str) -> RequestBuilder {
+        self.api_from(LOGIN_URL, method, url)
+    }
+
+    fn api_from(&self, page: &'static str, method: Method, url: &str) -> RequestBuilder {
         let sends_origin = method != Method::GET;
         let request = self.http.request(method, url);
         if !self.browser {
@@ -156,7 +165,7 @@ impl Transport {
             .header("sec-fetch-site", "same-origin")
             .header("sec-fetch-mode", "cors")
             .header("sec-fetch-dest", "empty")
-            .header(REFERER, APP_URL)
+            .header(REFERER, page)
             .header("priority", "u=1, i");
         if sends_origin {
             request.header(ORIGIN, ORIGIN_URL)
@@ -183,6 +192,21 @@ impl Transport {
             }
         }
         request
+    }
+
+    pub fn upload(&self, url: &str) -> RequestBuilder {
+        let request = self.http.put(url);
+        if !self.browser {
+            return request;
+        }
+        request
+            .header(ACCEPT, "*/*")
+            .header(ORIGIN, ORIGIN_URL)
+            .header("sec-fetch-site", "cross-site")
+            .header("sec-fetch-mode", "cors")
+            .header("sec-fetch-dest", "empty")
+            .header(REFERER, "https://discord.com/")
+            .header("priority", "u=1, i")
     }
 
     pub fn image(&self, url: &str) -> RequestBuilder {

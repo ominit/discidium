@@ -4,11 +4,19 @@ use crate::palette::{BODY, Palette, SMALL, TITLE};
 use crate::state::State;
 use crate::switcher::Switcher;
 
-pub(super) fn switcher_panel(switcher: &Switcher, p: &Palette) -> El {
+pub(super) fn switcher_panel(switcher: &Switcher, forwarding: bool, p: &Palette) -> El {
     let input = text_input(&switcher.query, TITLE)
         .single_line()
         .key("switcher-input")
-        .placeholder("Where would you like to go?", p.faint)
+        .label("Channel or person")
+        .placeholder(
+            if forwarding {
+                "Where should this message go?"
+            } else {
+                "Where would you like to go?"
+            },
+            p.faint,
+        )
         .color(p.text)
         .w_full()
         .padding(12.0)
@@ -65,8 +73,12 @@ pub(super) fn switcher_panel(switcher: &Switcher, p: &Palette) -> El {
         .child(input)
         .children(hits)
         .child(
-            text("Ctrl+K or Cmd+K opens this. Use the arrow keys and Enter, or Escape to close.")
-                .font(SMALL)
-                .color(p.faint),
+            text(if forwarding {
+                "Pick a channel or person to forward to, or press Escape to cancel."
+            } else {
+                "Ctrl+K or Cmd+K opens this. Use the arrow keys and Enter, or Escape to close."
+            })
+            .font(SMALL)
+            .color(p.faint),
         )
 }

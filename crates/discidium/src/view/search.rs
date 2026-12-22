@@ -1,3 +1,4 @@
+use discidium_core::SearchScope;
 use rune::{Cursor, El, ScrollSpec, col, el, row, text};
 
 use super::message::small_rendered;
@@ -37,7 +38,9 @@ fn hit(item: &SearchHit, p: &Palette) -> El {
 }
 
 pub fn view(search: &Search, p: &Palette) -> El {
+    let mentions = search.scope == SearchScope::Mentions;
     let title = match &search.results {
+        _ if mentions => "Recent mentions".to_owned(),
         SearchResults::Found { total, .. } => {
             format!("{total} result{}", if *total == 1 { "" } else { "s" })
         }
@@ -53,15 +56,27 @@ pub fn view(search: &Search, p: &Palette) -> El {
         .gap(8.0)
         .scroll(ScrollSpec::default());
     let list = match &search.results {
-        SearchResults::Loading => list.child(text("Searching...").font(SMALL).color(p.muted)),
+        SearchResults::Loading => list.child(
+            text(if mentions {
+                "Loading..."
+            } else {
+                "Searching..."
+            })
+            .font(SMALL)
+            .color(p.muted),
+        ),
         SearchResults::Failed(error) => {
             list.child(text(error.as_str()).font(SMALL).color(p.danger).wrap())
         }
         SearchResults::Found { hits, .. } if hits.is_empty() => list.child(
-            text(format!("Nothing matches \"{}\".", search.query))
-                .font(SMALL)
-                .color(p.muted)
-                .wrap(),
+            text(if mentions {
+                "Nobody has mentioned you recently.".to_owned()
+            } else {
+                format!("Nothing matches \"{}\".", search.query)
+            })
+            .font(SMALL)
+            .color(p.muted)
+            .wrap(),
         ),
         SearchResults::Found { hits, .. } => list.children(hits.iter().map(|item| hit(item, p))),
     };

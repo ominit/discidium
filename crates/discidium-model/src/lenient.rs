@@ -1,5 +1,6 @@
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, SeqAccess};
 use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 
 pub fn vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
@@ -21,4 +22,33 @@ where
 {
     let item: Option<serde_json::Value> = Option::deserialize(deserializer)?;
     Ok(item.and_then(|item| T::deserialize(item).ok()))
+}
+
+pub fn text_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let items: Option<Vec<Box<RawValue>>> = Option::deserialize(deserializer)?;
+    Ok(items
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| from_text(item))
+        .collect())
+}
+
+pub fn text_seq<'de, A, T>(mut seq: A) -> Result<Vec<T>, A::Error>
+where
+    A: SeqAccess<'de>,
+    T: DeserializeOwned,
+{
+    let mut items = Vec::new();
+    while let Some(item) = seq.next_element::<Box<RawValue>>()? {
+        items.extend(from_text(&item));
+    }
+    Ok(items)
+}
+
+fn from_text<T: DeserializeOwned>(item: &RawValue) -> Option<T> {
+    serde_json::from_str(item.get()).ok()
 }

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, GuildId, Member, MessageId, RoleId, User};
+use crate::{ChannelId, GuildId, Member, MessageId, Poll, RoleId, User};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -59,6 +59,55 @@ pub struct Message {
         skip_serializing_if = "Option::is_none"
     )]
     pub member: Option<Member>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub message_snapshots: Vec<MessageSnapshot>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub poll: Option<Poll>,
+    #[serde(default)]
+    pub components: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub application_id: Option<crate::Id<Application>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub interaction: Option<MessageInteraction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MessageInteraction {
+    #[serde(default)]
+    pub name: String,
+    pub user: User,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Application {}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MessageSnapshot {
+    pub message: SnapshotMessage,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub embeds: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub sticker_items: Vec<StickerItem>,
+    #[serde(default)]
+    pub components: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,7 +171,13 @@ pub struct Reaction {
     pub emoji: ReactionEmoji,
 }
 
+const EPHEMERAL: u64 = 1 << 6;
+
 impl Message {
+    pub const fn is_ephemeral(&self) -> bool {
+        self.flags & EPHEMERAL != 0
+    }
+
     pub fn nonce_str(&self) -> Option<String> {
         match self.nonce.as_ref()? {
             serde_json::Value::String(s) => Some(s.clone()),
@@ -149,6 +204,14 @@ pub struct MessageUpdate {
     pub attachments: Option<Vec<Attachment>>,
     #[serde(default)]
     pub embeds: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub poll: Option<Poll>,
+    #[serde(default)]
+    pub components: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub flags: Option<u64>,
 }
 
 impl MessageUpdate {
@@ -164,6 +227,18 @@ impl MessageUpdate {
         }
         if let Some(embeds) = self.embeds {
             message.embeds = embeds;
+        }
+        if let Some(pinned) = self.pinned {
+            message.pinned = pinned;
+        }
+        if self.poll.is_some() {
+            message.poll = self.poll;
+        }
+        if let Some(components) = self.components {
+            message.components = components;
+        }
+        if let Some(flags) = self.flags {
+            message.flags = flags;
         }
     }
 }

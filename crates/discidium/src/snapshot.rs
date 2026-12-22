@@ -192,6 +192,12 @@ pub struct MessageItem {
     pub clock: String,
     pub stickers: Vec<(String, String)>,
     pub link: String,
+    pub forwarded: bool,
+    pub private: bool,
+    pub blocked: u32,
+    pub pinned: bool,
+    pub poll: Option<PollItem>,
+    pub components: Vec<ComponentItem>,
     pub platforms: Vec<Platform>,
     pub version: u64,
 }
@@ -210,6 +216,9 @@ pub struct ChannelView {
     pub forum: Option<Forum>,
     pub detached: bool,
     pub threadable: bool,
+    pub can_pin: bool,
+    pub can_moderate: bool,
+    pub slowmode: Option<String>,
     pub joinable: bool,
     pub reaction_choices: Vec<ReactionChoice>,
 }
@@ -262,6 +271,7 @@ pub struct Focus {
     pub unread_from: Option<MessageId>,
     pub profile: Option<UserId>,
     pub pins: bool,
+    pub show_blocked: bool,
 }
 
 impl Focus {
@@ -272,6 +282,7 @@ impl Focus {
             unread_from: None,
             profile: None,
             pins: false,
+            show_blocked: false,
         }
     }
 }
@@ -283,6 +294,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         unread_from,
         profile,
         pins,
+        show_blocked,
     } = *focus;
     let guild_of = match place {
         Place::Guild(guild) => Some(guild),
@@ -365,7 +377,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
     };
     let channel = selected
         .and_then(|id| cache.channel(id))
-        .map(|channel| channel_view(cache, channel, now, today, unread_from));
+        .map(|channel| channel_view(cache, channel, now, today, unread_from, show_blocked));
     let members = match place {
         Place::Guild(guild) => member_rows(cache, guild),
         Place::Home => Vec::new(),
@@ -580,12 +592,15 @@ fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
         .collect()
 }
 
+mod components;
 mod media;
 mod messages;
 mod panels;
 #[cfg(test)]
 mod tests;
 
+pub use components::{ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollItem};
+use components::{component_items, deactivate, poll_item};
 #[cfg(test)]
 use media::fit_preview;
 pub use media::{AttachmentItem, EmbedItem, Preview};

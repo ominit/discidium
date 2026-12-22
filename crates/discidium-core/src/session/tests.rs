@@ -6,9 +6,9 @@ use serde_json::json;
 use super::*;
 use crate::MessageState;
 
-const WAIT: Duration = Duration::from_secs(5);
+pub const WAIT: Duration = Duration::from_secs(5);
 
-fn config(fake: &FakeDiscord, kind: AccountKind) -> SessionConfig {
+pub fn config(fake: &FakeDiscord, kind: AccountKind) -> SessionConfig {
     let mut config = SessionConfig::new(Account {
         kind,
         token: "token".to_owned(),
@@ -19,7 +19,7 @@ fn config(fake: &FakeDiscord, kind: AccountKind) -> SessionConfig {
     config
 }
 
-async fn wait_for(
+pub async fn wait_for(
     events: &mut UnboundedReceiver<ClientEvent>,
     mut done: impl FnMut(&ClientEvent) -> bool,
 ) -> ClientEvent {
@@ -35,7 +35,7 @@ async fn wait_for(
     .unwrap()
 }
 
-async fn connected(
+pub async fn connected(
     fake: &FakeDiscord,
     kind: AccountKind,
 ) -> (Session, UnboundedReceiver<ClientEvent>) {
@@ -345,35 +345,6 @@ async fn reports_failed_actions() {
     .await;
     assert!(
         matches!(event, ClientEvent::RequestFailed { error, .. } if error.contains("Missing Permissions"))
-    );
-}
-
-#[tokio::test]
-async fn uploads_files_as_multipart() {
-    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
-    let (session, mut events) = connected(&fake, AccountKind::User).await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("notes.txt");
-    std::fs::write(&path, "hello file").unwrap();
-    session.send_files(ChannelId::new(2101), "see attached".to_owned(), vec![path]);
-    let event = wait_for(
-        &mut events,
-        |event| matches!(event, ClientEvent::Gateway(event) if event.name() == "MESSAGE_CREATE"),
-    )
-    .await;
-    let ClientEvent::Gateway(event) = event else {
-        unreachable!()
-    };
-    let discidium_model::gateway::Event::MessageCreate(message) = event.as_ref() else {
-        unreachable!()
-    };
-    assert_eq!(message.content, "see attached");
-    assert_eq!(
-        message
-            .attachments
-            .first()
-            .map(|attachment| attachment.filename.as_str()),
-        Some("notes.txt")
     );
 }
 

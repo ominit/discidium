@@ -1,15 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use discidium_gateway::{Config as GatewayConfig, Gateway, GatewayEvent};
+use discidium_gateway::{AttentionFeed, Config as GatewayConfig, Gateway, GatewayEvent};
 use discidium_http::{
-    Auth, Client, Config as HttpConfig, CreateMessage, Endpoint, MessageReference, Response, Upload,
+    Auth, Client, CommandScope, Config as HttpConfig, CreateMessage, Endpoint, Response,
 };
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
-use discidium_model::{ChannelId, GuildId, Message, MessageId, ReactionEmoji, UserId};
+use discidium_model::{ChannelId, ChannelKind, GuildId, Message, MessageId, ReactionEmoji, UserId};
 use discidium_net::Transport;
 use discidium_net::client as wreq;
 use tokio::runtime::Handle;
@@ -19,6 +19,7 @@ use tracing::debug;
 use crate::middleware::{self, Middleware, Outbound};
 use crate::{
     Account, AccountKind, Cache, Capabilities, ClientEvent, ClientProperties, ConnectionState,
+    Liveness,
 };
 
 const HISTORY_PAGE: u8 = 50;
@@ -53,6 +54,7 @@ pub struct SessionConfig {
     pub presence: Option<PresenceUpdate>,
     pub compress: bool,
     pub transport: Option<Transport>,
+    pub liveness: Arc<Liveness>,
 }
 
 impl SessionConfig {
@@ -66,6 +68,7 @@ impl SessionConfig {
             presence: None,
             compress: true,
             transport: None,
+            liveness: Arc::default(),
         }
     }
 }
@@ -78,6 +81,7 @@ pub struct ReplyTo {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchScope {
+    Mentions,
     Guild(GuildId),
     Channel(ChannelId),
 }
@@ -94,6 +98,10 @@ pub enum Error {
     Properties(#[from] serde_json::Error),
     #[error("could not set up networking: {0}")]
     Network(#[from] wreq::Error),
+    #[error("{0} is empty")]
+    EmptyFile(String),
+    #[error("Discord did not say where to upload the file")]
+    NoUploadTarget,
     #[error("start a session from inside a tokio runtime")]
     NoRuntime,
 }
@@ -106,7 +114,11 @@ struct Shared {
     subscribers: Mutex<Vec<UnboundedSender<ClientEvent>>>,
     loading_history: Mutex<BTreeSet<ChannelId>>,
     loading_pins: Mutex<BTreeSet<ChannelId>>,
+    asked_commands: Mutex<BTreeMap<CommandScope, Option<Instant>>>,
     presence: Mutex<PresenceUpdate>,
+    typing: Mutex<Option<outgoing::Typing>>,
+    ack_token: Mutex<Option<serde_json::Value>>,
+    gateway_session: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -123,6 +135,10 @@ impl Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         subscribers.retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+
+    fn network_type(&self) -> Option<String> {
+        (self.kind == AccountKind::User).then(|| "unknown".to_owned())
     }
 
     fn cache_mut(&self) -> RwLockWriteGuard<'_, Cache> {
@@ -160,11 +176,12 @@ impl Session {
             status: discidium_model::Status::Online,
             afk: false,
         });
-        let mut identify = Outbound::Gateway(Command::Identify(Box::new(
-            config
-                .properties
-                .identify(&config.account, config.presence.clone())?,
-        )));
+        let mut identify =
+            Outbound::Gateway(Command::Identify(Box::new(config.properties.identify(
+                &config.account,
+                config.presence.clone(),
+                &config.liveness,
+            )?)));
         middleware::run(&config.middleware, &mut identify).map_err(|by| Error::Blocked { by })?;
         let Outbound::Gateway(Command::Identify(identify)) = identify else {
             return Err(Error::Blocked {
@@ -187,7 +204,11 @@ impl Session {
             base_url: format!("{}/v{version}", config.endpoints.api.trim_end_matches('/')),
             auth,
             transport: transport.clone(),
-            headers: config.properties.headers(kind)?,
+            headers: {
+                let properties = config.properties.clone();
+                let liveness = Arc::clone(&config.liveness);
+                Arc::new(move || properties.headers(kind, &liveness))
+            },
             tap: config.tap.clone(),
             max_retries: 3,
         });
@@ -196,6 +217,12 @@ impl Session {
             GatewayConfig::new(config.endpoints.gateway, version, *identify, transport);
         gateway_config.compress = config.compress;
         gateway_config.tap = config.tap;
+        if kind == AccountKind::User {
+            gateway_config.attention = Some(AttentionFeed {
+                updates: config.liveness.subscribe(),
+                launch_id: config.properties.launch_id.clone(),
+            });
+        }
         let (gateway, events) = {
             let _entered = runtime.enter();
             Gateway::spawn(gateway_config)
@@ -209,7 +236,11 @@ impl Session {
             subscribers: Mutex::new(Vec::new()),
             loading_history: Mutex::new(BTreeSet::new()),
             loading_pins: Mutex::new(BTreeSet::new()),
+            asked_commands: Mutex::new(BTreeMap::new()),
             presence: Mutex::new(presence),
+            typing: Mutex::new(None),
+            ack_token: Mutex::new(None),
+            gateway_session: Mutex::new(None),
         });
         runtime.spawn(pump(events, Arc::clone(&shared)));
         Ok(Self {
@@ -264,25 +295,21 @@ impl Session {
         {
             return None;
         }
+        self.stop_typing(channel);
+        let reply = self.reply(channel, reply_to);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             let endpoint = Endpoint::CreateMessage {
                 channel,
                 message: CreateMessage {
+                    mobile_network_type: shared.network_type(),
                     content,
                     nonce: Some(nonce.to_string()),
                     tts: false,
                     flags: 0,
-                    message_reference: reply_to.map(|reply| MessageReference {
-                        message_id: reply.message,
-                        channel_id: channel,
-                    }),
-                    allowed_mentions: reply_to.filter(|reply| !reply.ping).map(|_| {
-                        serde_json::json!({
-                            "parse": ["users", "roles", "everyone"],
-                            "replied_user": false,
-                        })
-                    }),
+                    message_reference: reply.reference,
+                    allowed_mentions: reply.allowed_mentions,
+                    attachments: Vec::new(),
                 },
             };
             let sent = match shared.request(endpoint).await {
@@ -389,7 +416,7 @@ impl Session {
             self.background_request(
                 Endpoint::UpdateGuildSettings {
                     guild,
-                    settings: serde_json::json!({ "muted": muted }),
+                    settings: muted_settings(muted),
                 },
                 "change the server's notifications",
             );
@@ -403,7 +430,7 @@ impl Session {
                 Endpoint::UpdateGuildSettings {
                     guild,
                     settings: serde_json::json!({
-                        "channel_overrides": { channel.to_string(): { "muted": muted } },
+                        "channel_overrides": { channel.to_string(): muted_settings(muted) },
                     }),
                 },
                 "change the channel's notifications",
@@ -449,12 +476,17 @@ impl Session {
     }
 
     pub fn start_thread(&self, channel: ChannelId, message: MessageId, name: String) {
+        let announcement = self
+            .cache()
+            .channel(channel)
+            .is_some_and(|channel| channel.kind == ChannelKind::Announcement);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             let started = shared
                 .request(Endpoint::StartThread {
                     channel,
                     message,
+                    announcement,
                     name,
                 })
                 .await;
@@ -488,16 +520,52 @@ impl Session {
         });
     }
 
-    pub fn join_invite(&self, code: String) {
-        self.background_request(Endpoint::JoinInvite { code }, "join the server");
-    }
-
     pub fn leave_guild(&self, guild: GuildId) {
         self.background_request(Endpoint::LeaveGuild { guild }, "leave the server");
     }
 
     pub fn accept_friend(&self, user: UserId) {
         self.background_request(Endpoint::AcceptFriend { user }, "accept the friend request");
+    }
+
+    pub fn load_profile(&self, user: UserId, guild: Option<GuildId>) {
+        if self.kind() == AccountKind::Bot {
+            return;
+        }
+        let wanted = self
+            .shared
+            .cache_mut()
+            .start_profile(user, guild, std::time::Instant::now());
+        if !wanted {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let loaded = match shared.request(Endpoint::GetProfile { user, guild }).await {
+                Ok(response) => response
+                    .json::<discidium_model::Profile>()
+                    .map_err(Error::from),
+                Err(error) => Err(error),
+            };
+            match loaded {
+                Ok(profile) => {
+                    shared.cache_mut().set_profile(user, guild, profile);
+                    shared.publish(&ClientEvent::ProfileLoaded { user });
+                }
+                Err(error) => debug!(%error, "profile not loaded"),
+            }
+        });
+    }
+
+    pub fn block(&self, user: UserId) {
+        self.background_request(Endpoint::BlockUser { user }, "block them");
+    }
+
+    pub fn request_friend(&self, username: String) {
+        self.background_request(
+            Endpoint::RequestFriend { username },
+            "send the friend request",
+        );
     }
 
     pub fn remove_relationship(&self, user: UserId) {
@@ -553,9 +621,8 @@ impl Session {
 
     pub fn open_dm(&self, recipient: UserId) {
         let shared = Arc::clone(&self.shared);
-        let as_bot = self.kind() == AccountKind::Bot;
         self.runtime.spawn(async move {
-            let opened = match shared.request(Endpoint::OpenDm { recipient, as_bot }).await {
+            let opened = match shared.request(Endpoint::OpenDm { recipient }).await {
                 Ok(response) => response
                     .json::<discidium_model::Channel>()
                     .map_err(Error::from),
@@ -577,66 +644,8 @@ impl Session {
         });
     }
 
-    pub fn send_files(&self, channel: ChannelId, content: String, paths: Vec<std::path::PathBuf>) {
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            let mut files = Vec::with_capacity(paths.len());
-            for path in paths {
-                let name = path.file_name().map_or_else(
-                    || "file".to_owned(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                match tokio::fs::read(&path).await {
-                    Ok(bytes) => files.push(Upload { name, bytes }),
-                    Err(error) => {
-                        shared.publish(&ClientEvent::RequestFailed {
-                            action: format!("read {name}"),
-                            error: error.to_string(),
-                        });
-                        return;
-                    }
-                }
-            }
-            upload(&shared, channel, content, files).await;
-        });
-    }
-
-    pub fn send_uploads(&self, channel: ChannelId, content: String, files: Vec<Upload>) {
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            upload(&shared, channel, content, files).await;
-        });
-    }
-
     pub fn discard_failed(&self, channel: ChannelId, nonce: MessageId) {
         self.shared.cache_mut().remove_message(channel, nonce);
-    }
-
-    pub fn start_typing(&self, channel: ChannelId) {
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            if let Err(error) = shared.request(Endpoint::TriggerTyping { channel }).await {
-                debug!(%error, "typing indicator not sent");
-            }
-        });
-    }
-
-    pub fn ack(&self, channel: ChannelId) {
-        let Some(message) = self.shared.cache_mut().mark_read(channel) else {
-            return;
-        };
-        if !self.capabilities().server_read_state {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            if let Err(error) = shared
-                .request(Endpoint::AckMessage { channel, message })
-                .await
-            {
-                debug!(%error, "read state not sent");
-            }
-        });
     }
 
     pub fn search(&self, scope: SearchScope, query: String) {
@@ -648,6 +657,7 @@ impl Session {
                 messages: Vec<Vec<serde_json::Value>>,
             }
             let endpoint = match scope {
+                SearchScope::Mentions => Endpoint::GetMentions,
                 SearchScope::Guild(guild) => Endpoint::SearchGuild {
                     guild,
                     content: query.clone(),
@@ -658,6 +668,15 @@ impl Session {
                 },
             };
             let event = match shared.request(endpoint).await {
+                Ok(response) if scope == SearchScope::Mentions => {
+                    let messages = mentions(&response.body);
+                    ClientEvent::SearchResults {
+                        scope,
+                        query,
+                        total: u32::try_from(messages.len()).unwrap_or(u32::MAX),
+                        messages,
+                    }
+                }
                 Ok(response) => match serde_json::from_str::<Found>(&response.body) {
                     Ok(found) => {
                         let messages: Vec<Message> = found
@@ -738,46 +757,6 @@ impl Session {
                 }
             }
             shared.publish(&ClientEvent::ForumLoaded { channel: forum });
-        });
-    }
-
-    pub fn load_pins(&self, channel: ChannelId) {
-        let first_load = self
-            .shared
-            .loading_pins
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(channel);
-        if !first_load {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            let loaded = shared.request(Endpoint::GetPins { channel }).await;
-            match loaded {
-                Ok(response) => {
-                    let pins: Vec<Message> =
-                        serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter_map(|item| serde_json::from_value(item).ok())
-                            .collect();
-                    shared.cache_mut().set_pins(channel, pins);
-                }
-                Err(error) => {
-                    shared.cache_mut().set_pins(channel, Vec::new());
-                    shared.publish(&ClientEvent::RequestFailed {
-                        action: "load the pinned messages".to_owned(),
-                        error: error.to_string(),
-                    });
-                }
-            }
-            shared
-                .loading_pins
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&channel);
-            shared.publish(&ClientEvent::PinsLoaded { channel });
         });
     }
 
@@ -976,7 +955,32 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
                     }));
                     continue;
                 }
+                if let Event::Unknown { name, .. } = &event
+                    && let Some(error) = interaction_problem(name)
+                {
+                    shared.publish(&ClientEvent::RequestFailed {
+                        action: "finish that".to_owned(),
+                        error: error.to_owned(),
+                    });
+                }
+                if let Event::Unknown { name, data } = &event
+                    && name == "INTERACTION_MODAL_CREATE"
+                    && let Ok(form) = serde_json::from_str(data.get())
+                {
+                    shared.publish(&ClientEvent::FormOpened(Arc::new(form)));
+                }
                 let ready = matches!(event, Event::Ready(_) | Event::Resumed);
+                if let Event::Ready(details) = &event {
+                    shared
+                        .asked_commands
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clear();
+                    *shared
+                        .gateway_session
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(details.session_id.clone());
+                }
                 if let Event::Ready(details) = &event
                     && let Some(current) = details
                         .sessions
@@ -1017,7 +1021,30 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
     }
 }
 
-fn now_ms() -> u64 {
+fn interaction_problem(event: &str) -> Option<&'static str> {
+    (event == "INTERACTION_FAILURE").then_some("the app didn't respond")
+}
+
+fn mentions(body: &str) -> Vec<Message> {
+    serde_json::from_str::<Vec<serde_json::Value>>(body)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|message| serde_json::from_value(message).ok())
+        .collect()
+}
+
+fn muted_settings(muted: bool) -> serde_json::Value {
+    if muted {
+        serde_json::json!({
+            "muted": true,
+            "mute_config": { "selected_time_window": -1, "end_time": null },
+        })
+    } else {
+        serde_json::json!({ "muted": false })
+    }
+}
+
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -1025,31 +1052,8 @@ fn now_ms() -> u64 {
         })
 }
 
-async fn upload(shared: &Shared, channel: ChannelId, content: String, files: Vec<Upload>) {
-    let endpoint = Endpoint::UploadMessage {
-        channel,
-        message: CreateMessage {
-            content,
-            nonce: Some(MessageId::from_timestamp_ms(now_ms()).to_string()),
-            tts: false,
-            flags: 0,
-            message_reference: None,
-            allowed_mentions: None,
-        },
-        files,
-    };
-    match shared.request(endpoint).await {
-        Ok(response) => {
-            if let Ok(message) = response.json::<Message>() {
-                shared.cache_mut().confirm_sent(message);
-            }
-        }
-        Err(error) => shared.publish(&ClientEvent::RequestFailed {
-            action: "upload".to_owned(),
-            error: error.to_string(),
-        }),
-    }
-}
+mod interact;
+mod outgoing;
 
 #[cfg(test)]
 mod tests;

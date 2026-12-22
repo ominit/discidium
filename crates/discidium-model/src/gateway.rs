@@ -5,7 +5,7 @@ pub use event::{
     GuildRoleDelete, MessageDelete, PassiveUpdate, ReactionAddMany, ReactionChange, Ready,
     SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate, TypingStart,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use crate::{GuildId, Status};
@@ -23,6 +23,8 @@ pub enum Opcode {
     InvalidSession,
     Hello,
     HeartbeatAck,
+    QosHeartbeat,
+    TimeSpent,
     Unknown(u8),
 }
 
@@ -40,6 +42,8 @@ impl Opcode {
             9 => Self::InvalidSession,
             10 => Self::Hello,
             11 => Self::HeartbeatAck,
+            40 => Self::QosHeartbeat,
+            41 => Self::TimeSpent,
             other => Self::Unknown(other),
         }
     }
@@ -57,6 +61,8 @@ impl Opcode {
             Self::InvalidSession => 9,
             Self::Hello => 10,
             Self::HeartbeatAck => 11,
+            Self::QosHeartbeat => 40,
+            Self::TimeSpent => 41,
             Self::Unknown(other) => other,
         }
     }
@@ -95,18 +101,23 @@ pub struct Hello {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PresenceUpdate {
+    pub status: Status,
+    #[serde(serialize_with = "zero_when_active")]
     pub since: Option<u64>,
     pub activities: Vec<serde_json::Value>,
-    pub status: Status,
     pub afk: bool,
+}
+
+fn zero_when_active<S: Serializer>(since: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u64(since.unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Identify {
     pub token: String,
-    pub properties: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<u64>,
+    pub properties: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intents: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +127,8 @@ pub struct Identify {
     pub large_threshold: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_state: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qos_token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,9 +148,31 @@ pub struct RequestGuildMembers {
     pub presences: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Qos {
+    pub active: bool,
+    pub ver: u8,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QosHeartbeat {
+    pub seq: u64,
+    pub qos: Qos,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeSpent {
+    pub initialization_timestamp: u64,
+    pub session_id: String,
+    pub client_launch_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Heartbeat(Option<u64>),
+    QosHeartbeat(QosHeartbeat),
+    TimeSpent(TimeSpent),
     Identify(Box<Identify>),
     PresenceUpdate(PresenceUpdate),
     Resume(Resume),
@@ -149,6 +184,8 @@ impl Command {
     pub const fn opcode(&self) -> Opcode {
         match self {
             Self::Heartbeat(_) => Opcode::Heartbeat,
+            Self::QosHeartbeat(_) => Opcode::QosHeartbeat,
+            Self::TimeSpent(_) => Opcode::TimeSpent,
             Self::Identify(_) => Opcode::Identify,
             Self::PresenceUpdate(_) => Opcode::PresenceUpdate,
             Self::Resume(_) => Opcode::Resume,
@@ -166,6 +203,8 @@ impl Command {
         let op = self.opcode().as_u8();
         match self {
             Self::Heartbeat(seq) => serde_json::to_string(&Out { op, d: seq }),
+            Self::QosHeartbeat(beat) => serde_json::to_string(&Out { op, d: beat }),
+            Self::TimeSpent(spent) => serde_json::to_string(&Out { op, d: spent }),
             Self::Identify(identify) => serde_json::to_string(&Out { op, d: identify }),
             Self::PresenceUpdate(presence) => serde_json::to_string(&Out { op, d: presence }),
             Self::Resume(resume) => serde_json::to_string(&Out { op, d: resume }),
