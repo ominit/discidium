@@ -3,7 +3,7 @@ mod code;
 use discidium_core::http::MfaMethod;
 use rune::{Color, Cursor, El, TextEdit, col, el, row, text, text_input};
 
-use crate::palette::{BODY, LABEL, NAME, Palette, SMALL, TITLE};
+use crate::palette::{BODY, HEADLINE, LABEL, NAME, Palette, SMALL};
 use crate::state::{LoginForm, SecondStep, SignIn, State};
 
 pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
@@ -21,7 +21,7 @@ pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
             text(error.as_str())
                 .key("login-error")
                 .font(BODY)
-                .color(p.danger)
+                .color(p.danger_text)
                 .wrap(),
         );
     }
@@ -41,7 +41,7 @@ pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
         .padding(32.0)
         .gap(32.0)
         .radius(12.0)
-        .fill(p.sidebar)
+        .fill(p.card)
         .child(card);
     if let Some(code) = &form.code {
         panel = panel.child(code::view(code, p));
@@ -50,7 +50,7 @@ pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
 }
 
 fn password(card: El, form: &LoginForm, p: &Palette) -> El {
-    card.child(text("Welcome to Discidium").font(TITLE).color(p.text))
+    card.child(text("Welcome to Discidium").font(HEADLINE).color(p.heading))
         .child(labeled(
             "Email or phone number",
             field(&form.login, "login-name", "Email or phone number", p)
@@ -86,7 +86,7 @@ fn second_step(card: El, form: &LoginForm, second: &SecondStep, p: &Palette) -> 
         (MfaMethod::Sms, None) => "Get a code by text message, then enter it here.".to_owned(),
     };
     let mut card = card
-        .child(text("Two-factor login").font(TITLE).color(p.text))
+        .child(text("Two-factor login").font(HEADLINE).color(p.heading))
         .child(
             text(hint)
                 .key("second-hint")
@@ -150,7 +150,7 @@ fn token(card: El, form: &LoginForm, can_use_password: bool, p: &Palette) -> El 
         .child(checkbox)
         .child(text("This is a bot token").font(BODY).color(p.text));
     let card = card
-        .child(text("Welcome to Discidium").font(TITLE).color(p.text))
+        .child(text("Welcome to Discidium").font(HEADLINE).color(p.heading))
         .child(
             text("Paste a Discord token to log in. Discidium keeps it in your system keychain.")
                 .font(BODY)
@@ -217,7 +217,8 @@ fn field(edit: &TextEdit, key: &'static str, label: &'static str, p: &Palette) -
         .w_full()
         .padding(10.0)
         .radius(6.0)
-        .fill(p.input)
+        .fill(p.chat)
+        .border(1.0, p.outline)
 }
 
 fn submit(busy: bool, p: &Palette) -> El {

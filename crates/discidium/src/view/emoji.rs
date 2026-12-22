@@ -1,69 +1,312 @@
 use std::borrow::Cow;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text, text_input};
+use discidium_core::GifQuery;
+use rune::{
+    Align, Color, Cursor, El, GrowthSpec, ScrollSpec, Side, Tx, col, el, icon, row, text,
+    text_input,
+};
 
+use super::controls::{at_spot, icon_button, popover, spinner};
 use super::palette;
-use crate::emoji::{COLUMNS, Choice, Panel, Row};
+use crate::emoji::{COLUMNS, Choice, Panel, Purpose, Row, Tab};
+use crate::gifs::{Shown, columns, shape};
+use crate::icons;
 use crate::images::Images;
-use crate::palette::{BODY, LABEL, Palette, SMALL};
+use crate::palette::{BODY, LABEL, NAME, Palette, SMALL, SMALL_STRONG};
 use crate::state::State;
 
-const CELL: f32 = 36.0;
-const PADDING: f32 = 12.0;
+const CELL: f32 = 40.0;
+const PADDING: f32 = 10.0;
+const HEIGHT: f32 = 340.0;
+const GAP: f32 = 8.0;
+const GIF_WIDTH: f32 = 176.0;
+const STICKER: f32 = 84.0;
 
-pub(super) fn view(panel: &Panel, p: &Palette) -> El {
+fn message(label: &str, p: &Palette) -> El {
+    col().w_full().h(HEIGHT).center().padding(24.0).child(
+        text(label.to_owned())
+            .font(SMALL)
+            .color(p.muted)
+            .wrap()
+            .align(Align::Center),
+    )
+}
+
+fn emoji_grid(panel: &Panel, p: &Palette) -> El {
     let count = panel.rows.len();
-    let width = CELL * f32::from(u8::try_from(COLUMNS).unwrap_or(u8::MAX)) + 2.0 * PADDING;
-    let search = text_input(&panel.query, BODY)
-        .single_line()
-        .key("emoji-search")
-        .label("Search emoji")
-        .placeholder("Search emoji", p.faint)
-        .color(p.text)
-        .w_full()
-        .padding(8.0)
-        .radius(4.0)
-        .fill(p.rail)
-        .on_edit(|s: &mut State| s.emoji_field())
-        .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| s.shortcut(event))
-        .on_submit(|s: &mut State, _tx| s.pick_emoji(None));
-    let body = if count == 0 {
-        col()
-            .w_full()
-            .h(260.0)
-            .center()
-            .child(text("No emoji with that name.").font(SMALL).color(p.muted))
-    } else {
-        col()
-            .key("emoji-grid")
-            .w_full()
-            .h(260.0)
-            .scroll(ScrollSpec::default())
-            .child(
-                col()
-                    .key("emoji-rows")
-                    .w_full()
-                    .growth(GrowthSpec::default())
-                    .virtual_rows(
-                        count,
-                        CELL,
-                        |_s: &State, index| Cow::Owned(format!("emoji-row-{index}")),
-                        grid_row,
-                    )
-                    .virtual_rows_version(panel.query.text.clone()),
-            )
-    };
+    if count == 0 {
+        return message("No emoji with that name", p);
+    }
     col()
-        .key("emoji-panel")
+        .key("emoji-grid")
+        .w_full()
+        .h(HEIGHT)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .key("emoji-rows")
+                .w_full()
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    CELL,
+                    |_s: &State, index| Cow::Owned(format!("emoji-row-{index}")),
+                    grid_row,
+                )
+                .virtual_rows_version(panel.query.text.clone()),
+        )
+}
+
+fn picture(
+    key: String,
+    label: &str,
+    url: &str,
+    (width, height): (f32, f32),
+    images: &Images,
+    p: &Palette,
+) -> El {
+    let wanted = url.to_owned();
+    let size = width.max(height);
+    let tile = el()
+        .key(key)
+        .size(width, height)
+        .radius(8.0)
+        .fill(p.selected)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .on_visible(move |s: &mut State, visible, _tx| {
+            if visible {
+                s.images.request(&wanted, size);
+            }
+        });
+    match images.get(url) {
+        Some(image) => tile.child(el().size(width, height).radius(8.0).pixels(image.pixels())),
+        None => tile,
+    }
+}
+
+fn category(index: usize, name: &str, query: GifQuery, p: &Palette) -> El {
+    el().key(format!("gif-category-{index}"))
+        .size(GIF_WIDTH, 72.0)
+        .radius(8.0)
+        .center()
+        .fill(p.selected)
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(name.to_owned())
+        .focusable(true)
+        .on_press(move |s: &mut State| s.browse_gifs(query.clone()))
+        .child(text(name.to_owned()).font(NAME).color(p.heading))
+}
+
+fn gif_grid(panel: &Panel, images: &Images, p: &Palette) -> El {
+    let grid = col()
+        .key("gif-grid")
+        .w_full()
+        .h(HEIGHT)
+        .scroll(ScrollSpec::default());
+    match &panel.gifs.shown {
+        Shown::Loading => col().w_full().h(HEIGHT).center().child(spinner(24.0, p)),
+        Shown::Failed(error) => message(&format!("Couldn't load GIFs: {error}"), p),
+        Shown::Categories => grid.child(
+            row()
+                .w_full()
+                .gap(GAP)
+                .flex_wrap()
+                .child(category(0, "Trending", GifQuery::Trending, p))
+                .children(
+                    panel
+                        .gifs
+                        .categories
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| {
+                            category(index + 1, name, GifQuery::Search(name.clone()), p)
+                        }),
+                ),
+        ),
+        Shown::Gifs(gifs) if gifs.is_empty() => message("No GIFs found", p),
+        Shown::Gifs(gifs) => grid.child(row().w_full().gap(GAP).items_start().children(
+            columns(gifs, 2).into_iter().map(|column| {
+                col().w(GIF_WIDTH).gap(GAP).children(
+                    column
+                        .into_iter()
+                        .filter_map(|index| Some((index, gifs.get(index)?)))
+                        .map(|(index, gif)| {
+                            picture(
+                                format!("gif-{index}"),
+                                if gif.title.is_empty() {
+                                    "GIF"
+                                } else {
+                                    &gif.title
+                                },
+                                &gif.image,
+                                (GIF_WIDTH, GIF_WIDTH * shape(gif)),
+                                images,
+                                p,
+                            )
+                            .on_press(move |s: &mut State| s.pick_gif(index))
+                        }),
+                )
+            }),
+        )),
+    }
+}
+
+fn sticker_grid(panel: &Panel, images: &Images, p: &Palette) -> El {
+    if panel.stickers.is_empty() {
+        return message(
+            if panel.query.text.trim().is_empty() {
+                "No stickers to use here. Without Nitro, a server's stickers only work in that server."
+            } else {
+                "No stickers with that name"
+            },
+            p,
+        );
+    }
+    col()
+        .key("sticker-grid")
+        .w_full()
+        .h(HEIGHT)
+        .scroll(ScrollSpec::default())
+        .child(
+            row().w_full().gap(GAP).flex_wrap().children(
+                panel
+                    .stickers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, sticker)| Some((index, sticker, sticker.image_url()?)))
+                    .map(|(index, sticker, url)| {
+                        picture(
+                            format!("sticker-{index}"),
+                            &sticker.name,
+                            &url,
+                            (STICKER, STICKER),
+                            images,
+                            p,
+                        )
+                        .help(sticker.name.clone())
+                        .on_press(move |s: &mut State| s.pick_sticker(index))
+                    }),
+            ),
+        )
+}
+
+fn tabs(current: Tab, p: &Palette) -> El {
+    let shown = [
+        (Tab::Gifs, "picker-gifs", "GIFs"),
+        (Tab::Stickers, "picker-stickers", "Stickers"),
+        (Tab::Emoji, "picker-emoji", "Emoji"),
+    ];
+    row()
+        .w_full()
+        .gap(4.0)
+        .children(shown.map(|(tab, key, label)| {
+            let selected = tab == current;
+            row()
+                .key(key)
+                .h(30.0)
+                .px(12.0)
+                .center_y()
+                .radius(8.0)
+                .fill(if selected {
+                    p.selected
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover(p.hover)
+                .cursor(Cursor::Pointer)
+                .role("tab")
+                .label(label)
+                .focusable(true)
+                .on_press(move |s: &mut State| s.show_picker_tab(tab))
+                .child(text(label).font(SMALL_STRONG).color(if selected {
+                    p.heading
+                } else {
+                    p.muted
+                }))
+        }))
+}
+
+fn search(panel: &Panel, p: &Palette) -> El {
+    let (key, label) = match panel.tab {
+        Tab::Gifs => ("gif-search", "Search GIFs"),
+        Tab::Stickers => ("sticker-search", "Search stickers"),
+        Tab::Emoji => ("emoji-search", "Search emoji"),
+    };
+    let tab = panel.tab;
+    row()
+        .w_full()
+        .h(36.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .fill(p.input)
+        .child(icon(&icons::SEARCH, 14.0).color(p.faint))
+        .child(
+            text_input(&panel.query, BODY)
+                .single_line()
+                .key(key)
+                .label(label)
+                .placeholder(label, p.faint)
+                .color(p.text)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .on_edit(|s: &mut State| s.emoji_field())
+                .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
+                    s.shortcut(event)
+                })
+                .on_submit(move |s: &mut State, _tx| match tab {
+                    Tab::Emoji => s.pick_emoji(None),
+                    Tab::Stickers => s.pick_sticker(0),
+                    Tab::Gifs => {}
+                }),
+        )
+}
+
+pub(super) fn view(panel: &Panel, user: bool, images: &Images, p: &Palette) -> El {
+    let width = CELL * f32::from(u8::try_from(COLUMNS).unwrap_or(u8::MAX)) + 2.0 * PADDING;
+    let composing = panel.purpose == Purpose::Compose;
+    let mut overlay = popover("emoji-panel", p)
         .w(width)
-        .self_end()
-        .mb(8.0)
         .padding(PADDING)
         .gap(8.0)
-        .radius(8.0)
-        .fill(p.sidebar)
-        .child(search)
-        .child(body)
+        .role("dialog")
+        .label("Emoji")
+        .modal(true, |s: &mut State| s.close_emoji());
+    if composing && user {
+        overlay = overlay.child(tabs(panel.tab, p));
+    }
+    overlay = if panel.tab == Tab::Gifs && panel.gifs.is_trending() {
+        overlay.child(
+            row()
+                .w_full()
+                .h(36.0)
+                .gap(6.0)
+                .center_y()
+                .child(
+                    icon_button("gif-back", "Back", &icons::ARROW_LEFT, 32.0, p)
+                        .on_press(|s: &mut State| s.leave_gifs()),
+                )
+                .child(text("Trending").font(NAME).color(p.heading)),
+        )
+    } else {
+        overlay.child(search(panel, p))
+    };
+    overlay = overlay.child(match panel.tab {
+        Tab::Gifs => gif_grid(panel, images, p),
+        Tab::Stickers => sticker_grid(panel, images, p),
+        Tab::Emoji => emoji_grid(panel, p),
+    });
+    if composing {
+        overlay.anchored("send-button", Side::Top, Align::End, 14.0)
+    } else {
+        at_spot(overlay, Side::Left)
+    }
 }
 
 fn grid_row(s: &State, index: usize) -> El {
@@ -78,6 +321,7 @@ fn grid_row(s: &State, index: usize) -> El {
     match line {
         Row::Heading(title) => row()
             .h(CELL)
+            .px(4.0)
             .center_y()
             .child(text(title.as_str()).font(LABEL).color(p.muted)),
         Row::Choices(choices) => row()
@@ -90,23 +334,25 @@ fn cell(choice: &Choice, images: &Images, p: &Palette) -> El {
     let tag = choice.tag.clone();
     let face = match choice.image.as_deref() {
         None => text(choice.tag.as_str())
-            .font(rune::tok::TextStyle::new(22.0, 400.0))
+            .font(rune::tok::TextStyle::new(24.0, 400.0))
             .color(p.text),
         Some(url) => images.get(url).map_or_else(
-            || el().size(24.0, 24.0).radius(4.0).fill(p.input),
-            |image| el().size(24.0, 24.0).pixels(image.pixels()),
+            || el().size(28.0, 28.0).radius(6.0).fill(p.selected),
+            |image| el().size(28.0, 28.0).pixels(image.pixels()),
         ),
     };
     let wanted = choice.image.clone();
+    let name = format!(":{}:", choice.name);
     let cell = el()
         .key(format!("emoji-{}", choice.tag))
         .size(CELL, CELL)
         .center()
-        .radius(4.0)
-        .hover(p.hover)
+        .radius(8.0)
+        .hover(p.selected)
         .cursor(Cursor::Pointer)
         .role("button")
-        .label(format!(":{}:", choice.name))
+        .label(name.clone())
+        .help(name)
         .on_press(move |s: &mut State| s.pick_emoji(Some(tag.clone())))
         .child(face);
     match wanted {

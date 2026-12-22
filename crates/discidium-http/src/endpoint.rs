@@ -71,6 +71,8 @@ pub struct CreateMessage {
     pub allowed_mentions: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<UploadedFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticker_ids: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -87,6 +89,8 @@ impl std::fmt::Debug for Upload {
             .finish()
     }
 }
+
+const GIF_FORMAT: &str = "webm";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Endpoint {
@@ -136,7 +140,7 @@ pub enum Endpoint {
         message: MessageId,
     },
     OpenDm {
-        recipient: discidium_model::UserId,
+        recipients: Vec<discidium_model::UserId>,
     },
     AddReaction {
         channel: ChannelId,
@@ -195,8 +199,25 @@ pub enum Endpoint {
     LeaveGuild {
         guild: GuildId,
     },
+    CloseDm {
+        channel: ChannelId,
+    },
     GetCommands {
         scope: CommandScope,
+    },
+    GifCategories {
+        locale: &'static str,
+    },
+    TrendingGifs {
+        locale: &'static str,
+    },
+    SearchGifs {
+        query: String,
+        locale: &'static str,
+    },
+    SelectGif {
+        id: String,
+        query: String,
     },
     GetMentions,
     GetProfile {
@@ -253,6 +274,9 @@ impl Endpoint {
             | Self::GetGuildChannels { .. }
             | Self::GetInvite { .. }
             | Self::GetProfile { .. }
+            | Self::GifCategories { .. }
+            | Self::TrendingGifs { .. }
+            | Self::SearchGifs { .. }
             | Self::GetMentions
             | Self::GetCommands { .. }
             | Self::GetPins { .. }
@@ -261,7 +285,8 @@ impl Endpoint {
             | Self::ActiveThreads { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. } => Method::Get,
-            Self::RequestFriend { .. }
+            Self::SelectGif { .. }
+            | Self::RequestFriend { .. }
             | Self::Interact { .. }
             | Self::CreateMessage { .. }
             | Self::CreateAttachment { .. }
@@ -289,6 +314,7 @@ impl Endpoint {
             | Self::UnpinMessage { .. }
             | Self::RemoveReaction { .. }
             | Self::RemoveRelationship { .. }
+            | Self::CloseDm { .. }
             | Self::LeaveGuild { .. } => Method::Delete,
             Self::Raw { method, .. } => *method,
         }
@@ -321,6 +347,7 @@ impl Endpoint {
             | Self::MarkUnread { channel, message } => {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
+            Self::CloseDm { channel } => format!("/channels/{channel}?silent=false"),
             Self::LeaveGuild { guild } => format!("/users/@me/guilds/{guild}"),
             Self::GetCommands { scope } => match scope {
                 CommandScope::Guild(guild) => format!("/guilds/{guild}/application-command-index"),
@@ -329,6 +356,17 @@ impl Endpoint {
                 }
                 CommandScope::User => "/users/@me/application-command-index".to_owned(),
             },
+            Self::GifCategories { locale } => {
+                format!("/gifs/trending?locale={locale}&media_format={GIF_FORMAT}")
+            }
+            Self::TrendingGifs { locale } => {
+                format!("/gifs/trending-gifs?media_format={GIF_FORMAT}&locale={locale}")
+            }
+            Self::SearchGifs { query, locale } => format!(
+                "/gifs/search?q={}&media_format={GIF_FORMAT}&locale={locale}",
+                percent_encode(query)
+            ),
+            Self::SelectGif { .. } => "/gifs/select".to_owned(),
             Self::GetMentions => "/users/@me/mentions?limit=25&roles=true&everyone=true".to_owned(),
             Self::GetProfile { user, guild } => {
                 let mut path = format!(
@@ -464,7 +502,7 @@ impl Endpoint {
             Self::JoinInvite { session, .. } => {
                 serde_json::to_string(&serde_json::json!({ "session_id": session })).map(Some)
             }
-            Self::JoinThread { .. } => Ok(None),
+            Self::JoinThread { .. } | Self::CloseDm { .. } => Ok(None),
             Self::StartThread {
                 name, announcement, ..
             } => {
@@ -479,6 +517,9 @@ impl Endpoint {
                 serde_json::to_string(&body).map(Some)
             }
 
+            Self::SelectGif { id, query } => {
+                serde_json::to_string(&serde_json::json!({ "id": id, "q": query })).map(Some)
+            }
             Self::UpdateSettingsProto { settings } => {
                 serde_json::to_string(&serde_json::json!({ "settings": settings })).map(Some)
             }
@@ -509,10 +550,10 @@ impl Endpoint {
                 serde_json::to_string(&serde_json::json!({ "guilds": guilds })).map(Some)
             }
 
-            Self::OpenDm { recipient } => {
+            Self::OpenDm { recipients } => {
                 let body = match caller {
-                    Caller::Bot => serde_json::json!({ "recipient_id": recipient }),
-                    Caller::User => serde_json::json!({ "recipients": [recipient] }),
+                    Caller::Bot => serde_json::json!({ "recipient_id": recipients.first() }),
+                    Caller::User => serde_json::json!({ "recipients": recipients }),
                 };
                 serde_json::to_string(&body).map(Some)
             }
@@ -535,6 +576,9 @@ impl Endpoint {
             | Self::UnpinMessage { .. }
             | Self::GetInvite { .. }
             | Self::GetProfile { .. }
+            | Self::GifCategories { .. }
+            | Self::TrendingGifs { .. }
+            | Self::SearchGifs { .. }
             | Self::GetMentions
             | Self::GetCommands { .. }
             | Self::GetPins { .. }
@@ -554,6 +598,9 @@ impl Endpoint {
             | Self::BlockUser { .. }
             | Self::RemoveRelationship { .. } => Some(serde_json::json!({ "location": "Friends" })),
             Self::RequestFriend { .. } => Some(serde_json::json!({ "location": "Add Friend" })),
+            Self::OpenDm { recipients } if recipients.len() > 1 => {
+                Some(serde_json::json!({ "location": "New Group DM" }))
+            }
             Self::OpenDm { .. } => Some(serde_json::json!({})),
             Self::CurrentUser
             | Self::GetMessages { .. }
@@ -579,8 +626,13 @@ impl Endpoint {
             | Self::ActiveThreads { .. }
             | Self::MarkUnread { .. }
             | Self::LeaveGuild { .. }
+            | Self::CloseDm { .. }
             | Self::GetInvite { .. }
             | Self::GetProfile { .. }
+            | Self::GifCategories { .. }
+            | Self::TrendingGifs { .. }
+            | Self::SearchGifs { .. }
+            | Self::SelectGif { .. }
             | Self::GetMentions
             | Self::GetCommands { .. }
             | Self::UpdateSettingsProto { .. }

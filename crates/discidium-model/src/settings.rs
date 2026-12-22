@@ -2,7 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 
-use crate::GuildId;
+use crate::{GuildId, Status};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildFolder {
@@ -13,23 +13,31 @@ pub struct GuildFolder {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedStatus(proto::Status);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserSettings {
     pub folders: Option<Vec<GuildFolder>>,
     pub custom_status: Option<String>,
     pub custom_status_expires_ms: Option<u64>,
     pub has_status: bool,
+    pub status: Option<Status>,
+    pub saved_status: SavedStatus,
 }
 
 impl UserSettings {
     pub fn from_proto(encoded: &str) -> Option<Self> {
         let bytes = STANDARD.decode(encoded.trim()).ok()?;
         let settings = <proto::Preloaded as prost::Message>::decode(bytes.as_slice()).ok()?;
-        let custom = settings
-            .status
-            .as_ref()
-            .and_then(|status| status.custom_status.as_ref());
+        let saved_status = settings.status.clone().unwrap_or_default();
+        let custom = saved_status.custom_status.as_ref();
         Some(Self {
             has_status: settings.status.is_some(),
+            status: settings
+                .status
+                .as_ref()
+                .and_then(|status| status.status.as_ref())
+                .and_then(|status| Status::from_name(&status.value)),
             custom_status_expires_ms: custom
                 .map(|custom| custom.expires_at_ms)
                 .filter(|expires| *expires > 0),
@@ -53,18 +61,53 @@ impl UserSettings {
             custom_status: custom
                 .map(|custom| custom.text.clone())
                 .filter(|text| !text.is_empty()),
+            saved_status: SavedStatus(saved_status),
         })
+    }
+
+    pub fn take_status(&mut self, newer: Self) {
+        if newer.has_status {
+            self.has_status = true;
+            self.status = newer.status;
+            self.custom_status = newer.custom_status;
+            self.custom_status_expires_ms = newer.custom_status_expires_ms;
+            self.saved_status = newer.saved_status;
+        }
+    }
+
+    pub fn status_only(&self) -> Self {
+        Self {
+            folders: None,
+            has_status: true,
+            ..self.clone()
+        }
+    }
+
+    fn status_proto(&self) -> proto::Status {
+        let mut status = self.saved_status.0.clone();
+        if let Some(name) = self.status.and_then(Status::name) {
+            status.status = Some(proto::StringValue {
+                value: name.to_owned(),
+            });
+        }
+        let saved = status
+            .custom_status
+            .as_ref()
+            .map(|custom| custom.text.as_str())
+            .filter(|text| !text.is_empty());
+        if saved != self.custom_status.as_deref() {
+            status.custom_status = self.custom_status.as_ref().map(|text| proto::CustomStatus {
+                text: text.clone(),
+                expires_at_ms: self.custom_status_expires_ms.unwrap_or_default(),
+                ..proto::CustomStatus::default()
+            });
+        }
+        status
     }
 
     pub fn to_proto(&self) -> String {
         let settings = proto::Preloaded {
-            status: (self.has_status || self.custom_status.is_some()).then(|| proto::Status {
-                custom_status: Some(proto::CustomStatus {
-                    text: self.custom_status.clone().unwrap_or_default(),
-                    expires_at_ms: self.custom_status_expires_ms.unwrap_or_default(),
-                    ..proto::CustomStatus::default()
-                }),
-            }),
+            status: (self.has_status || self.custom_status.is_some()).then(|| self.status_proto()),
 
             guild_folders: self.folders.as_ref().map(|folders| proto::Folders {
                 folders: folders
@@ -135,12 +178,14 @@ impl From<LegacyUserSettings> for UserSettings {
                 .filter(|text| !text.is_empty()),
             custom_status_expires_ms: None,
             has_status: true,
+            status: None,
+            saved_status: SavedStatus::default(),
         }
     }
 }
 
 mod proto {
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Preloaded {
         #[prost(message, optional, tag = "11")]
         pub status: Option<Status>,
@@ -148,13 +193,21 @@ mod proto {
         pub guild_folders: Option<Folders>,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Status {
+        #[prost(message, optional, tag = "1")]
+        pub status: Option<StringValue>,
         #[prost(message, optional, tag = "2")]
         pub custom_status: Option<CustomStatus>,
+        #[prost(message, optional, tag = "3")]
+        pub show_current_game: Option<BoolValue>,
+        #[prost(fixed64, tag = "4")]
+        pub status_expires_at_ms: u64,
+        #[prost(message, optional, tag = "5")]
+        pub status_created_at_ms: Option<UInt64Value>,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct CustomStatus {
         #[prost(string, tag = "1")]
         pub text: String,
@@ -164,9 +217,11 @@ mod proto {
         pub emoji_name: String,
         #[prost(fixed64, tag = "4")]
         pub expires_at_ms: u64,
+        #[prost(fixed64, tag = "5")]
+        pub created_at_ms: u64,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Folders {
         #[prost(message, repeated, tag = "1")]
         pub folders: Vec<Folder>,
@@ -174,7 +229,7 @@ mod proto {
         pub guild_positions: Vec<u64>,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Folder {
         #[prost(fixed64, repeated, tag = "1")]
         pub guild_ids: Vec<u64>,
@@ -186,19 +241,25 @@ mod proto {
         pub color: Option<UInt64Value>,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Int64Value {
         #[prost(int64, tag = "1")]
         pub value: i64,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct UInt64Value {
         #[prost(uint64, tag = "1")]
         pub value: u64,
     }
 
-    #[derive(Clone, PartialEq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    pub struct BoolValue {
+        #[prost(bool, tag = "1")]
+        pub value: bool,
+    }
+
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct StringValue {
         #[prost(string, tag = "1")]
         pub value: String,

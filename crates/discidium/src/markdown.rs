@@ -12,7 +12,6 @@ pub enum Style {
     Mention,
     Heading(u8),
     Subtext,
-    QuoteBar,
     Syntax(Syntax),
 }
 
@@ -27,12 +26,24 @@ pub enum Syntax {
     Property,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Block {
+    Code,
+    Quote,
+}
+
+pub struct Piece {
+    pub block: Option<Block>,
+    pub body: Rendered,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rendered {
     pub text: String,
     pub styles: Vec<(usize, usize, Style)>,
     pub emojis: Vec<(usize, usize, Emoji)>,
     pub targets: Vec<(usize, String)>,
+    pub blocks: Vec<(usize, usize, Block)>,
 }
 
 impl Rendered {
@@ -46,6 +57,72 @@ impl Rendered {
 }
 
 impl Rendered {
+    pub fn pieces(&self) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        for &(start, end, block) in &self.blocks {
+            self.push_text(at, start, &mut pieces);
+            pieces.push(Piece {
+                block: Some(block),
+                body: self.slice(start, end),
+            });
+            at = end;
+        }
+        self.push_text(at, self.text.len(), &mut pieces);
+        pieces
+    }
+
+    fn push_text(&self, start: usize, end: usize, pieces: &mut Vec<Piece>) {
+        let text = self.text.get(start..end).unwrap_or_default();
+        let after_block = start > 0;
+        let before_block = end < self.text.len();
+        let trimmed = if after_block {
+            text.strip_prefix('\n').unwrap_or(text)
+        } else {
+            text
+        };
+        let start = end - trimmed.len();
+        let trimmed = if before_block {
+            trimmed.strip_suffix('\n').unwrap_or(trimmed)
+        } else {
+            trimmed
+        };
+        if !trimmed.is_empty() {
+            pieces.push(Piece {
+                block: None,
+                body: self.slice(start, start + trimmed.len()),
+            });
+        }
+    }
+
+    fn slice(&self, start: usize, end: usize) -> Self {
+        let inside = |from: usize, to: usize| from >= start && to <= end;
+        Self {
+            text: self.text.get(start..end).unwrap_or_default().to_owned(),
+            styles: self
+                .styles
+                .iter()
+                .filter_map(|&(from, to, style)| {
+                    let (from, to) = (from.max(start), to.min(end));
+                    (from < to).then(|| (from - start, to - start, style))
+                })
+                .collect(),
+            emojis: self
+                .emojis
+                .iter()
+                .filter(|(from, to, _)| inside(*from, *to))
+                .map(|(from, to, emoji)| (from - start, to - start, emoji.clone()))
+                .collect(),
+            targets: self
+                .targets
+                .iter()
+                .filter(|(at, _)| inside(*at, *at))
+                .map(|(at, url)| (at - start, url.clone()))
+                .collect(),
+            blocks: Vec::new(),
+        }
+    }
+
     pub fn only_emoji(&self) -> bool {
         if self.emojis.is_empty() || self.emojis.len() > JUMBO_LIMIT {
             return false;
@@ -118,12 +195,18 @@ struct Lines {
     checked: bool,
     quote_all: bool,
     style: Option<(usize, Style)>,
+    quoted: bool,
 }
 
 impl Lines {
     fn close(&mut self, out: &mut Rendered) {
         if let Some((start, style)) = self.style.take() {
             out.styles.push((start, out.text.len(), style));
+        }
+        if std::mem::take(&mut self.quoted)
+            && let Some((_, end, _)) = out.blocks.last_mut()
+        {
+            *end = out.text.len();
         }
     }
 
@@ -137,8 +220,15 @@ impl Lines {
         let quoted = self.quote_all || rest.starts_with("> ");
         if quoted {
             rest = rest.strip_prefix("> ").unwrap_or(rest);
-            push_styled(out, "▎", Style::QuoteBar);
-            out.text.push(' ');
+            self.quoted = true;
+            let start = out.text.len();
+            let continues = out
+                .blocks
+                .last()
+                .is_some_and(|(_, end, block)| *block == Block::Quote && end + 1 == start);
+            if !continues {
+                out.blocks.push((start, start, Block::Quote));
+            }
         }
         for (marker, style) in [
             ("### ", Style::Heading(3)),
@@ -171,7 +261,12 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
         };
         if let Some((consumed, language, code)) = code_block(rest) {
             let start = out.text.len();
-            push_styled(out, code, Style::Code);
+            if top && !lines.quoted && !code.is_empty() {
+                out.text.push_str(code);
+                out.blocks.push((start, out.text.len(), Block::Code));
+            } else {
+                push_styled(out, code, Style::Code);
+            }
             highlight(out, start, language, code);
             rest = rest.get(consumed..).unwrap_or_default();
             continue;

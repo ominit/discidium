@@ -1,17 +1,22 @@
-use rune::{Color, Cursor, El, Tx, col, el, oklcha, row, text};
+use rune::{Color, El, Tx, col, icon, row, text};
 
+use super::controls::{icon_button, open_url};
 use super::message::preview_size;
+use crate::icons;
 use crate::images::Images;
-use crate::palette::{Palette, SMALL};
+use crate::palette::{Palette, SMALL_STRONG};
 use crate::state::{Lightbox, State};
 
 pub fn view(lightbox: &Lightbox, images: &Images, p: &Palette) -> El {
     let width = preview_size(lightbox.image.width);
     let height = preview_size(lightbox.image.height);
-    let frame = el().size(width, height).radius(4.0);
+    let frame = rune::el().size(width, height).radius(6.0);
     let picture = match images.get(&lightbox.image.url) {
         Some(image) => frame.pixels(image.pixels()),
-        None => frame.fill(p.sidebar),
+        None => frame
+            .fill(p.card)
+            .center()
+            .child(super::controls::spinner(28.0, p)),
     };
     let original = lightbox.original.clone();
     col()
@@ -20,29 +25,39 @@ pub fn view(lightbox: &Lightbox, images: &Images, p: &Palette) -> El {
         .w_full()
         .h_full()
         .center()
-        .gap(12.0)
-        .fill(oklcha(0.1, 0.0, 0.0, 0.85))
+        .fill(rune::oklcha(0.1, 0.0, 0.0, 0.88))
         .role("dialog")
         .label(lightbox.name.clone())
         .modal(true, |s: &mut State| s.close_lightbox())
-        .child(picture)
+        .on_background_press(|s: &mut State| s.close_lightbox())
         .child(
-            row()
-                .gap(16.0)
-                .center_y()
-                .child(text(lightbox.name.as_str()).font(SMALL).color(p.muted))
+            col()
+                .on_background_press(|_s: &mut State| {})
+                .gap(10.0)
+                .child(picture)
                 .child(
                     row()
                         .key("lightbox-original")
-                        .cursor(Cursor::Pointer)
+                        .gap(6.0)
+                        .center_y()
+                        .cursor(rune::Cursor::Pointer)
                         .role("link")
                         .label("Open original")
-                        .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
-                            if let Err(error) = tx.open_url(&original) {
-                                tracing::warn!(%error, "could not open the image");
-                            }
-                        })
-                        .child(text("Open original").font(SMALL).color(Color::WHITE)),
+                        .focusable(true)
+                        .on_press_tx(move |_s: &mut State, tx: &mut Tx| open_url(&original, tx))
+                        .child(
+                            text("Open in browser")
+                                .font(SMALL_STRONG)
+                                .color(Color::WHITE),
+                        )
+                        .child(icon(&icons::EXTERNAL, 14.0).color(Color::WHITE)),
                 ),
+        )
+        .child(
+            icon_button("lightbox-close", "Close", &icons::CLOSE, 40.0, p)
+                .fill(p.popover)
+                .radius(20.0)
+                .pin(None, Some(20.0), Some(20.0), None)
+                .on_press(|s: &mut State| s.close_lightbox()),
         )
 }

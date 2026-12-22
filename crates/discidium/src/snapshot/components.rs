@@ -297,7 +297,43 @@ impl ComponentItem {
 
 impl MessageItem {
     pub const fn editable(&self) -> bool {
-        self.own && !self.forwarded && self.poll.is_none()
+        self.own
+            && !self.forwarded
+            && self.poll.is_none()
+            && self.system.is_none()
+            && matches!(self.delivery, Delivery::Sent)
+    }
+
+    pub fn image_urls(&self) -> impl Iterator<Item = &str> {
+        self.avatar
+            .as_deref()
+            .into_iter()
+            .chain(
+                self.reply
+                    .iter()
+                    .filter_map(|reply| reply.avatar.as_deref()),
+            )
+            .chain(
+                self.reactions
+                    .iter()
+                    .filter_map(|reaction| reaction.image.as_deref()),
+            )
+            .chain(self.stickers.iter().map(|(_, url)| url.as_str()))
+            .chain(
+                self.attachments
+                    .iter()
+                    .filter_map(|attachment| Some(attachment.preview.as_ref()?.url.as_str())),
+            )
+            .chain(
+                self.embeds
+                    .iter()
+                    .flat_map(|embed| embed.image.iter().chain(&embed.thumbnail))
+                    .map(|preview| preview.url.as_str()),
+            )
+            .chain(
+                self.component_previews()
+                    .map(|preview| preview.url.as_str()),
+            )
     }
 
     pub fn component_previews(&self) -> impl Iterator<Item = &Preview> {

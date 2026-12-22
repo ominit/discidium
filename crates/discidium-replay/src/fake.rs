@@ -442,6 +442,21 @@ fn fallback(
         ("POST", ["channels", _, "typing"]) => Some((204, Value::Null)),
 
         ("POST", ["users", "@me", "channels"]) => {
+            let recipients = field("recipients").as_array().cloned().unwrap_or_default();
+            if recipients.len() > 1 {
+                let users: Vec<Value> = recipients
+                    .iter()
+                    .filter_map(|id| Some(shared.user(id.as_str()?)))
+                    .collect();
+                return Some((
+                    200,
+                    json!({
+                        "id": shared.next_snowflake().to_string(),
+                        "type": 3,
+                        "recipients": users,
+                    }),
+                ));
+            }
             let recipient = field("recipient_id")
                 .as_str()
                 .map(str::to_owned)
@@ -475,6 +490,12 @@ fn fallback(
             });
             Some((200, channel))
         }
+        ("GET", ["gifs", "trending"]) => Some((
+            200,
+            json!({"categories": [{"name": "cats"}, {"name": "thank you"}], "gifs": []}),
+        )),
+        ("GET", ["gifs", "trending-gifs" | "search"]) => Some((200, demo_gifs())),
+        ("POST", ["gifs", "select"]) => Some((204, Value::Null)),
         ("POST", ["channels", _, "messages", _, "ack"]) => Some((200, json!({"token": null}))),
         ("GET", ["channels", channel, "messages"]) => {
             let Some(around) = query("around").and_then(|id| id.parse::<u64>().ok()) else {
@@ -580,6 +601,14 @@ fn fallback(
             {
                 object.insert("referenced_message".to_owned(), replied);
                 object.insert("type".to_owned(), json!(19));
+            }
+            if let Some(id) = field("sticker_ids").get(0)
+                && let Some(object) = message.as_object_mut()
+            {
+                object.insert(
+                    "sticker_items".to_owned(),
+                    json!([{"id": id, "name": "sticker", "format_type": 1}]),
+                );
             }
             shared.remember(&message);
             shared.broadcast("MESSAGE_CREATE", message.clone());
@@ -742,6 +771,26 @@ fn fallback(
         }
         _ => None,
     }
+}
+
+fn demo_gifs() -> Value {
+    let gif = |id: &str, title: &str, width: u32, height: u32| {
+        json!({
+            "id": id,
+            "title": title,
+            "url": format!("https://example.com/gifs/{id}"),
+            "src": format!("https://example.com/gifs/{id}.webm"),
+            "gif_src": format!("https://example.com/gifs/{id}.gif"),
+            "width": width,
+            "height": height,
+        })
+    };
+    json!([
+        gif("1", "Cat typing", 320, 240),
+        gif("2", "Slow clap", 240, 320),
+        gif("3", "Crab dance", 320, 180),
+        gif("4", "High five", 300, 300),
+    ])
 }
 
 fn demo_commands() -> Value {

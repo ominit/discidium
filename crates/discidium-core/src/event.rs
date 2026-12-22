@@ -52,7 +52,14 @@ pub enum ClientEvent {
     ForumLoaded {
         channel: ChannelId,
     },
+    UploadFinished {
+        channel: ChannelId,
+    },
 
+    GifsLoaded {
+        query: crate::GifQuery,
+        results: Result<crate::GifResults, String>,
+    },
     SearchResults {
         scope: crate::SearchScope,
         query: String,

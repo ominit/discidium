@@ -1,0 +1,128 @@
+use discidium_core::model::UserId;
+
+use super::*;
+
+const MESSAGES: &str = "/channels/2101/messages";
+
+fn sent(h: &mut Harness) -> serde_json::Value {
+    h.frames_until(|rt| !posted(rt, "POST", MESSAGES).is_empty());
+    posted(&h.rt, "POST", MESSAGES).remove(0)
+}
+
+#[test]
+fn picking_a_gif_sends_its_link_and_tells_discord() {
+    let mut h = in_general();
+    h.rt.state.composer_field().insert("half a thought");
+    h.click("gif-button");
+    h.frames_until(|rt| rt.find("gif-category-1").is_some());
+    h.click("gif-category-1");
+    h.frames_until(|rt| rt.find("gif-0").is_some());
+    let requests = h.rt.state.backend.replay.as_ref().unwrap().requests();
+    assert!(requests.iter().any(|request| {
+        request
+            .path
+            .starts_with("/gifs/search?q=cats&media_format=webm")
+    }));
+    h.click("gif-0");
+    assert_eq!(sent(&mut h)["content"], "https://example.com/gifs/1");
+    h.frames_until(|rt| !posted(rt, "POST", "/gifs/select").is_empty());
+    let picked = posted(&h.rt, "POST", "/gifs/select").remove(0);
+    assert_eq!(picked, json!({"id": "1", "q": "cats"}));
+    assert_eq!(h.rt.state.composer_field().text, "half a thought");
+    assert!(h.rt.find("emoji-panel").is_none());
+}
+
+#[test]
+fn typing_searches_for_gifs() {
+    let mut h = in_general();
+    h.click("gif-button");
+    h.frames_until(|rt| rt.find("gif-category-1").is_some());
+    h.rt.state.emoji_field().insert("crab");
+    h.frames_until(|rt| rt.find("gif-0").is_some());
+    let searches =
+        h.rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .filter(|request| request.path.starts_with("/gifs/search"))
+            .count();
+    assert_eq!(searches, 1);
+}
+
+#[test]
+fn stickers_send_right_away() {
+    let mut h = in_general();
+    h.click("sticker-button");
+    h.click("sticker-0");
+    let message = sent(&mut h);
+    assert_eq!(message["sticker_ids"], json!(["7101"]));
+    assert_eq!(message["content"], "");
+}
+
+#[test]
+fn the_picker_switches_between_tabs() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    assert!(h.rt.find("emoji-grid").is_some());
+    h.click("picker-stickers");
+    assert!(h.rt.find("sticker-0").is_some());
+    h.click("picker-emoji");
+    assert!(h.rt.find("emoji-grid").is_some());
+}
+
+#[test]
+fn two_friends_make_a_group_and_one_opens_the_old_conversation() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let channels = "/users/@me/channels";
+    h.click("new-conversation");
+    h.click("invite-1001");
+    h.click("group-create");
+    h.frames_until(|rt| rt.state.client().unwrap().channel == Some(ChannelId::new(5000)));
+    assert!(posted(&h.rt, "POST", channels).is_empty());
+
+    h.click("friends-entry");
+    h.click("new-conversation");
+    h.click("invite-1001");
+    h.click("invite-1002");
+    h.click("group-create");
+    h.frames_until(|rt| !posted(rt, "POST", channels).is_empty());
+    assert_eq!(
+        posted(&h.rt, "POST", channels).remove(0),
+        json!({"recipients": ["1001", "1002"]})
+    );
+}
+
+#[test]
+fn friends_can_be_searched_and_removed_from_the_menu() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.frames_until(|rt| rt.find("friend-1002").is_some());
+    h.rt.state.friend_search().insert("gra");
+    h.click("friend-search");
+    assert!(h.rt.find("friend-1001").is_none());
+    h.click("friend-more-1002");
+    h.click("friend-remove");
+    assert_eq!(
+        h.rt.state.client().unwrap().confirm,
+        Some(Confirm::Unfriend(UserId::new(1002)))
+    );
+}
+
+#[test]
+fn contact_details_stay_hidden_until_asked_for() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("open-settings");
+    let shown = |h: &Harness, wanted: &str| h.texts().iter().any(|text| text == wanted);
+    assert!(shown(&h, "***@example.com"));
+    assert!(!shown(&h, "you@example.com"));
+    h.click("settings-reveal");
+    assert!(shown(&h, "you@example.com"));
+    h.click("close-settings");
+    h.click("open-settings");
+    assert!(!shown(&h, "you@example.com"));
+}

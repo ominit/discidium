@@ -99,6 +99,31 @@ pub fn time_label(unix_ms: u64, now: &ZonedDateTime) -> String {
     }
 }
 
+pub fn elapsed(since_ms: u64, now_ms: u64) -> String {
+    let minutes = now_ms.saturating_sub(since_ms) / 60_000;
+    match (minutes / 60, minutes) {
+        (0, 0) => "less than a minute".to_owned(),
+        (0, minutes) => format!("{minutes}m"),
+        (hours, _) if hours < 24 => format!("{hours}h"),
+        (hours, _) => format!("{}d", hours / 24),
+    }
+}
+
+pub fn masked(value: &str) -> String {
+    let (hidden, shown) = value.find('@').map_or_else(
+        || {
+            let kept = value.chars().count().saturating_sub(4);
+            let shown: String = value.chars().skip(kept).collect();
+            (kept, shown)
+        },
+        |at| {
+            let (name, domain) = value.split_at(at);
+            (name.chars().count(), domain.to_owned())
+        },
+    );
+    format!("{}{shown}", "*".repeat(hidden))
+}
+
 pub fn clock(unix_ms: u64, now: &ZonedDateTime) -> String {
     i64::try_from(unix_ms)
         .ok()

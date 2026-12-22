@@ -87,3 +87,20 @@ fn reads_invite_codes() {
     assert_eq!(invite_code("not a code"), None);
     assert_eq!(invite_code(""), None);
 }
+
+#[test]
+fn hides_all_but_the_end_of_contact_details() {
+    assert_eq!(masked("ada@example.com"), "***@example.com");
+    assert_eq!(masked("+15550100"), "*****0100");
+    assert_eq!(masked("12"), "12");
+}
+
+#[test]
+fn says_how_long_ago_something_started() {
+    let minutes = |count: u64| elapsed(1000, 1000 + count * 60_000);
+    assert_eq!(minutes(0), "less than a minute");
+    assert_eq!(minutes(15), "15m");
+    assert_eq!(minutes(125), "2h");
+    assert_eq!(minutes(60 * 49), "2d");
+    assert_eq!(elapsed(5000, 1000), "less than a minute");
+}

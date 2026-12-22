@@ -560,6 +560,7 @@ impl Connection<'_> {
             | Event::ThreadMembersUpdate(_)
             | Event::UserSettingsProtoUpdate(_)
             | Event::GuildEmojisUpdate(_)
+            | Event::GuildStickersUpdate(_)
             | Event::RelationshipAdd(_)
             | Event::RelationshipUpdate(_)
             | Event::RelationshipRemove(_)
@@ -579,6 +580,8 @@ impl Connection<'_> {
             | Event::TypingStart(_)
             | Event::PresenceUpdate(_)
             | Event::PassiveUpdate(_)
+            | Event::UserUpdate(_)
+            | Event::RequiredAction(_)
             | Event::Unknown { .. } => {}
         }
         if events.send(GatewayEvent::Dispatch { seq, event }).is_err() {

@@ -1,36 +1,18 @@
 use discidium_core::model::RelationshipKind;
-use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, Side, col, el, row, text};
 
-use super::{avatar, discord_color};
+use super::controls::{
+    Tone, at_spot, button, divider, icon_button, popover, section, server_tag, status_dot, tag,
+};
+use super::{avatar, avatar_color, discord_color};
+use crate::icons;
 use crate::images::Images;
-use crate::palette::{BADGE, LABEL, NAME, Palette, SMALL};
+use crate::palette::{HEADLINE, Palette, SMALL, SMALL_STRONG};
 use crate::snapshot::ProfileView;
 use crate::state::State;
 
-fn button(key: String, label: &str, p: &Palette) -> El {
-    row()
-        .key(key)
-        .h(32.0)
-        .px(12.0)
-        .center()
-        .radius(4.0)
-        .fill(p.accent)
-        .hover(p.hover)
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .child(text(label.to_owned()).font(SMALL).color(Color::WHITE))
-}
-
-fn section(title: &str, p: &Palette) -> El {
-    text(title.to_uppercase())
-        .font(LABEL)
-        .color(p.faint)
-        .mt(12.0)
-}
-
 const LISTED: usize = 6;
+const PICTURE: f32 = 80.0;
 
 fn shortened(names: &[String]) -> String {
     let shown = names
@@ -45,179 +27,176 @@ fn shortened(names: &[String]) -> String {
     }
 }
 
-pub fn view(
-    profile: &ProfileView,
-    confirming: bool,
-    platforms: bool,
-    images: &Images,
-    p: &Palette,
-) -> El {
+fn block(title: &str, body: El, p: &Palette) -> El {
+    col().w_full().gap(4.0).child(section(title, p)).child(body)
+}
+
+fn words(value: String, p: &Palette) -> El {
+    text(value).font(SMALL).color(p.text).wrap()
+}
+
+fn actions(profile: &ProfileView, p: &Palette) -> El {
     let id = profile.id;
-    let image = profile.avatar.as_deref().and_then(|url| images.get(url));
-    let mut name = row()
-        .gap(6.0)
-        .center_y()
-        .child(text(profile.name.as_str()).font(NAME).color(p.text));
-    if profile.bot {
-        name = name.child(
-            row()
-                .h(16.0)
-                .px(4.0)
-                .radius(4.0)
-                .center()
-                .fill(p.accent)
-                .child(text("BOT").font(BADGE).color(Color::WHITE)),
+    let mut actions = row().w_full().gap(8.0).flex_wrap().child(
+        button("profile-message", "Message", Tone::Primary, p)
+            .on_press(move |s: &mut State| s.open_dm(id)),
+    );
+    if profile.relationship == Some(RelationshipKind::Incoming) {
+        actions = actions.child(
+            button("profile-accept", "Accept request", Tone::Secondary, p)
+                .on_press(move |s: &mut State| s.accept_friend(id)),
         );
     }
-    let mut card = col()
-        .key("profile")
-        .w(240.0)
-        .h_full()
-        .min_h(0.0)
-        .padding(16.0)
-        .gap(4.0)
-        .fill(p.sidebar)
-        .scroll(ScrollSpec::default())
+    if profile.relationship == Some(RelationshipKind::Friend) {
+        actions = actions.child(
+            button("profile-unfriend", "Remove friend", Tone::Secondary, p)
+                .on_press(move |s: &mut State| s.unfriend(id)),
+        );
+    }
+    if !profile.can_block {
+        return actions;
+    }
+    actions.child(if profile.relationship == Some(RelationshipKind::Blocked) {
+        button("profile-unblock", "Unblock", Tone::Secondary, p)
+            .on_press(move |s: &mut State| s.remove_friend(id))
+    } else {
+        button("profile-block", "Block", Tone::Secondary, p)
+            .on_press(move |s: &mut State| s.block(id))
+    })
+}
+
+fn picture(profile: &ProfileView, images: &Images, p: &Palette) -> El {
+    let image = profile.avatar.as_deref().and_then(|url| images.get(url));
+    el().size(PICTURE + 10.0, PICTURE + 10.0)
+        .radius(PICTURE / 2.0 + 5.0)
+        .fill(p.popover)
+        .center()
+        .child(avatar(&profile.initials, profile.id.get(), PICTURE, image))
         .child(
+            status_dot(profile.status, 16.0, p.popover, p).absolute(PICTURE - 16.0, PICTURE - 16.0),
+        )
+}
+
+fn details(profile: &ProfileView, p: &Palette) -> El {
+    let mut list = col().w_full().gap(14.0);
+    if let Some(bio) = &profile.bio {
+        list = list.child(block("About me", super::message::small_rendered(bio, p), p));
+    }
+    list = list.child(block(
+        "On Discord since",
+        words(profile.created.clone(), p),
+        p,
+    ));
+    if !profile.roles.is_empty() {
+        list = list.child(block(
+            "Roles",
             row()
                 .w_full()
-                .justify_between()
-                .child(
-                    el().size(80.0, 80.0)
-                        .child(avatar(&profile.initials, id.get(), 80.0, image))
+                .gap(4.0)
+                .flex_wrap()
+                .children(profile.roles.iter().map(|(name, color)| {
+                    row()
+                        .h(24.0)
+                        .px(8.0)
+                        .gap(6.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(p.selected)
                         .child(
-                            el().size(22.0, 22.0)
-                                .radius(11.0)
-                                .border(4.0, p.sidebar)
-                                .fill(p.status(profile.status))
-                                .absolute(58.0, 58.0),
-                        ),
-                )
-                .child(
-                    el().key("profile-close")
-                        .size(24.0, 24.0)
-                        .radius(12.0)
-                        .center()
-                        .hover(p.hover)
-                        .cursor(Cursor::Pointer)
-                        .role("button")
-                        .label("Close profile")
-                        .on_press(move |s: &mut State| s.open_profile(id))
-                        .child(text("✕").font(SMALL).color(p.muted)),
-                ),
-        )
-        .child(name.mt(8.0))
-        .child(
-            text(match &profile.pronouns {
-                Some(pronouns) => format!("{}, {pronouns}", profile.username),
-                None => profile.username.clone(),
-            })
-            .font(SMALL)
-            .color(p.muted)
-            .wrap(),
-        );
-    if platforms && !profile.platforms.is_empty() {
-        card = card.child(super::sidebar::platform_badges(&profile.platforms, p));
-    }
-    if !profile.badges.is_empty() {
-        card = card.child(
-            text(profile.badges.join(", "))
-                .font(SMALL)
-                .color(p.faint)
-                .wrap(),
-        );
-    }
-    if let Some(bio) = &profile.bio {
-        card = card
-            .child(section("About me", p))
-            .child(super::message::small_rendered(bio, p));
-    }
-    card = card
-        .child(section("Status", p))
-        .child(
-            text(crate::format::status_label(profile.status))
-                .font(SMALL)
-                .color(p.text),
-        )
-        .child(section("Discord member since", p))
-        .child(text(profile.created.as_str()).font(SMALL).color(p.text));
-    if !profile.roles.is_empty() {
-        card = card
-            .child(section("Roles", p))
-            .child(
-                row()
-                    .w_full()
-                    .gap(4.0)
-                    .flex_wrap()
-                    .children(profile.roles.iter().map(|(name, color)| {
-                        let dot = color.and_then(discord_color).unwrap_or(p.muted);
-                        row()
-                            .h(22.0)
-                            .px(6.0)
-                            .gap(4.0)
-                            .center_y()
-                            .radius(4.0)
-                            .fill(p.input)
-                            .child(el().size(10.0, 10.0).radius(5.0).fill(dot))
-                            .child(text(name.as_str()).font(SMALL).color(p.text))
-                    })),
-            );
+                            el().size(10.0, 10.0)
+                                .radius(5.0)
+                                .fill(color.and_then(discord_color).unwrap_or(p.muted)),
+                        )
+                        .child(text(name.as_str()).font(SMALL).color(p.text))
+                })),
+            p,
+        ));
     }
     for (title, names) in [
         ("Mutual servers", &profile.mutual_guilds),
         ("Mutual friends", &profile.mutual_friends),
+        ("Badges", &profile.badges),
     ] {
         if !names.is_empty() {
-            card = card
-                .child(section(title, p))
-                .child(text(shortened(names)).font(SMALL).color(p.text).wrap());
+            list = list.child(block(title, words(shortened(names), p), p));
         }
     }
     if !profile.connections.is_empty() {
-        card = card
-            .child(section("Connections", p))
-            .children(profile.connections.iter().map(|(service, name)| {
-                text(format!("{name} ({service})"))
-                    .font(SMALL)
-                    .color(p.text)
-                    .wrap()
-            }));
+        let names: Vec<String> = profile
+            .connections
+            .iter()
+            .map(|(service, name)| format!("{name} ({service})"))
+            .collect();
+        list = list.child(block("Connections", words(shortened(&names), p), p));
     }
+    list
+}
+
+pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette) -> El {
+    let mut name = row().w_full().gap(8.0).center_y().child(
+        text(profile.name.as_str())
+            .font(HEADLINE)
+            .color(p.heading)
+            .truncate()
+            .shrink()
+            .min_w(0.0),
+    );
+    if profile.bot {
+        name = name.child(tag("APP", p.accent));
+    }
+    if let Some(tag) = &profile.tag {
+        name = name.child(server_tag(tag, images, p));
+    }
+    if platforms && !profile.platforms.is_empty() {
+        name = name.child(super::sidebar::platform_badges(&profile.platforms, p));
+    }
+    let subtitle = match &profile.pronouns {
+        Some(pronouns) => format!("{} ({pronouns})", profile.username),
+        None => profile.username.clone(),
+    };
+    let mut body = col().w_full().px(16.0).pb(16.0).gap(14.0).child(
+        col()
+            .w_full()
+            .child(name)
+            .child(text(subtitle).font(SMALL_STRONG).color(p.muted).wrap())
+            .children(
+                profile
+                    .activity
+                    .clone()
+                    .map(|activity| words(activity, p).pt(6.0)),
+            ),
+    );
     if !profile.own {
-        let mut actions = row().w_full().gap(8.0).mt(16.0).child(
-            button("profile-message".to_owned(), "Message", p)
-                .on_press(move |s: &mut State| s.open_dm(id)),
-        );
-        if profile.relationship == Some(RelationshipKind::Incoming) {
-            actions = actions.child(
-                button("profile-accept".to_owned(), "Accept request", p)
-                    .on_press(move |s: &mut State| s.accept_friend(id)),
-            );
-        }
-        actions = if !profile.can_block {
-            actions
-        } else if profile.relationship == Some(RelationshipKind::Blocked) {
-            actions.child(
-                button("profile-unblock".to_owned(), "Unblock", p)
-                    .fill(p.input)
-                    .on_press(move |s: &mut State| s.remove_friend(id)),
-            )
-        } else {
-            actions.child(
-                button(
-                    "profile-block".to_owned(),
-                    if confirming {
-                        "Click again to block"
-                    } else {
-                        "Block"
-                    },
-                    p,
-                )
-                .fill(p.danger)
-                .on_press(move |s: &mut State| s.block(id)),
-            )
-        };
-        card = card.child(actions.flex_wrap());
+        body = body.child(actions(profile, p));
     }
-    card
+    let card = popover("profile", p)
+        .w(320.0)
+        .clip_rounded(10.0)
+        .role("dialog")
+        .label(format!("{}'s profile", profile.name))
+        .modal(true, |s: &mut State| s.close_profile())
+        .modal_secondary_repost(true)
+        .child(
+            col()
+                .key("profile-scroll")
+                .w_full()
+                .max_h(560.0)
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    el().w_full()
+                        .h(68.0)
+                        .fill(avatar_color(profile.id.get()).mix(p.popover, 0.45)),
+                )
+                .child(el().px(11.0).mt(-45.0).child(picture(profile, images, p)))
+                .child(body.child(divider(p)).child(details(profile, p))),
+        )
+        .child(
+            icon_button("profile-close", "Close", &icons::CLOSE, 28.0, p)
+                .fill(p.scrim.alpha(0.4))
+                .pin(None, Some(8.0), Some(8.0), None)
+                .on_press(|s: &mut State| s.close_profile()),
+        );
+    at_spot(card, Side::Right)
 }

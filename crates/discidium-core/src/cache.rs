@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 use discidium_http::CommandScope;
 use discidium_model::gateway::{Event, ReactionChange, Ready};
 use discidium_model::{
-    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildEmoji, GuildId, Member, Message,
-    MessageId, Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId,
-    UserSettings, Viewer,
+    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildEmoji, GuildId, GuildSticker,
+    Member, Message, MessageId, Permissions, Presence, PresenceUser, Reaction, Role, RoleId,
+    Status, StickerItem, User, UserId, UserSettings, Viewer,
 };
 use serde_json::value::RawValue;
 
@@ -22,6 +22,7 @@ pub struct GuildInfo {
     pub owner_id: Option<UserId>,
     pub roles: Vec<Role>,
     pub emojis: Vec<GuildEmoji>,
+    pub stickers: Vec<GuildSticker>,
     my_roles: Option<Vec<RoleId>>,
     channels: Vec<ChannelId>,
 }
@@ -144,6 +145,8 @@ pub struct Cache {
     member_lists: BTreeMap<GuildId, members::MemberList>,
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
+    collapsed: BTreeSet<ChannelId>,
+    required_action: Option<String>,
     joined_threads: BTreeSet<ChannelId>,
     guild_alerts: BTreeMap<GuildId, (u8, bool)>,
     channel_alerts: BTreeMap<ChannelId, u8>,
@@ -171,6 +174,36 @@ impl Cache {
         self.version = self.version.wrapping_add(1);
         self.settings.custom_status = text;
         self.settings.custom_status_expires_ms = None;
+    }
+
+    pub const fn saved_status(&self) -> Option<Status> {
+        self.settings.status
+    }
+
+    pub fn set_saved_status(&mut self, status: Status) {
+        self.version = self.version.wrapping_add(1);
+        self.settings.status = Some(status);
+    }
+
+    pub const fn settings(&self) -> &UserSettings {
+        &self.settings
+    }
+
+    pub fn required_action(&self) -> Option<&str> {
+        self.required_action.as_deref()
+    }
+
+    pub fn is_collapsed(&self, category: ChannelId) -> bool {
+        self.collapsed.contains(&category)
+    }
+
+    pub fn set_collapsed(&mut self, category: ChannelId, collapsed: bool) {
+        self.version = self.version.wrapping_add(1);
+        if collapsed {
+            self.collapsed.insert(category);
+        } else {
+            self.collapsed.remove(&category);
+        }
     }
 
     pub fn custom_status(&self) -> Option<&str> {
@@ -211,6 +244,16 @@ impl Cache {
 
     pub fn messages(&self, channel: ChannelId) -> Option<&Messages> {
         self.messages.get(&channel)
+    }
+
+    pub fn direct_channel(&self, user: UserId) -> Option<ChannelId> {
+        self.channels
+            .values()
+            .find(|channel| {
+                channel.kind == ChannelKind::Dm
+                    && matches!(self.recipients(channel).as_slice(), [only] if only.id == user)
+            })
+            .map(|channel| channel.id)
     }
 
     pub fn recipients<'a>(&'a self, channel: &'a Channel) -> Vec<&'a User> {
@@ -271,6 +314,9 @@ impl Cache {
                     }
                     if !guild.emojis.is_empty() {
                         info.emojis.clone_from(&guild.emojis);
+                    }
+                    if !guild.stickers.is_empty() {
+                        info.stickers.clone_from(&guild.stickers);
                     }
                 } else {
                     self.insert_guild(guild);
@@ -347,19 +393,20 @@ impl Cache {
                     info.emojis.clone_from(&update.emojis);
                 }
             }
+            Event::GuildStickersUpdate(update) => {
+                if let Some(info) = self.guilds.get_mut(&update.guild_id) {
+                    info.stickers.clone_from(&update.stickers);
+                }
+            }
             Event::UserSettingsProtoUpdate(update) => {
                 if update.settings.kind == 1
                     && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
                 {
                     if update.partial {
                         if settings.folders.is_some() {
-                            self.settings.folders = settings.folders;
+                            self.settings.folders.clone_from(&settings.folders);
                         }
-                        if settings.has_status {
-                            self.settings.custom_status = settings.custom_status;
-                            self.settings.custom_status_expires_ms =
-                                settings.custom_status_expires_ms;
-                        }
+                        self.settings.take_status(settings);
                     } else {
                         self.settings = settings;
                     }
@@ -438,6 +485,15 @@ impl Cache {
                     .insert(presence.user.id, presence.as_ref().clone());
             }
             Event::PassiveUpdate(update) => self.apply_passive_update(update),
+            Event::UserUpdate(user) => {
+                let mut user = user.as_ref().clone();
+                user.bot |= self.me.as_ref().is_some_and(|me| me.bot);
+                self.users.insert(user.id, user.clone());
+                self.me = Some(user);
+            }
+            Event::RequiredAction(update) => {
+                self.required_action.clone_from(&update.required_action);
+            }
             Event::Unknown { name, data } => {
                 if name == "READY_SUPPLEMENTAL" {
                     self.ready_supplemental(data);
@@ -491,7 +547,13 @@ impl Cache {
         self.messages.remove(&channel);
     }
 
-    pub fn add_pending(&mut self, channel: ChannelId, nonce: MessageId, content: String) -> bool {
+    pub fn add_pending(
+        &mut self,
+        channel: ChannelId,
+        nonce: MessageId,
+        content: String,
+        sticker_items: Vec<StickerItem>,
+    ) -> bool {
         let Some(me) = self.me.clone() else {
             return false;
         };
@@ -514,7 +576,7 @@ impl Cache {
             referenced_message: None,
             flags: 0,
             reactions: Vec::new(),
-            sticker_items: Vec::new(),
+            sticker_items,
             mention_roles: Vec::new(),
             member: None,
             pinned: false,
@@ -669,6 +731,7 @@ impl Cache {
             }
         }
         self.settings = ready.settings().unwrap_or_default();
+        self.required_action.clone_from(&ready.required_action);
         for relationship in &ready.relationships {
             self.set_relationship(relationship);
         }
@@ -759,6 +822,7 @@ impl Cache {
                 owner_id: guild.owner_id,
                 roles: guild.roles.clone(),
                 emojis: guild.emojis.clone(),
+                stickers: guild.stickers.clone(),
                 my_roles,
                 channels,
             },

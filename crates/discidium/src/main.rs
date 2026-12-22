@@ -7,6 +7,8 @@ mod emoji;
 mod form;
 mod format;
 mod games;
+mod gifs;
+mod icons;
 mod images;
 mod keychain;
 mod markdown;

@@ -2,8 +2,9 @@ mod event;
 
 pub use event::{
     ChannelUnread, DebouncedReaction, Event, GuildEmojisUpdate, GuildMemberUpdate, GuildRole,
-    GuildRoleDelete, MessageDelete, PassiveUpdate, ReactionAddMany, ReactionChange, Ready,
-    SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate, TypingStart,
+    GuildRoleDelete, GuildStickersUpdate, MessageDelete, PassiveUpdate, ReactionAddMany,
+    ReactionChange, Ready, SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate,
+    TypingStart,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;

@@ -1,0 +1,67 @@
+use rune::Icon;
+
+macro_rules! icons {
+    ($($name:ident = $file:literal),+ $(,)?) => {
+        $(pub static $name: Icon = Icon::svg($file, include_str!(concat!("icons/", $file, ".svg")));)+
+    };
+}
+
+icons! {
+    ADD_PERSON = "user-plus",
+    ALERT = "triangle-alert",
+    ANNOUNCEMENT = "megaphone",
+    ARROW_DOWN = "arrow-down",
+    ARROW_LEFT = "arrow-left",
+    ARROW_RIGHT = "arrow-right",
+    BELL = "bell",
+    BELL_OFF = "bell-off",
+    CHAT = "message-circle",
+    CHECK = "check",
+    CHECK_ALL = "check-check",
+    CHEVRON_DOWN = "chevron-down",
+    CHEVRON_RIGHT = "chevron-right",
+    CLOSE = "x",
+    COPY = "copy",
+    CONSOLE = "gamepad-2",
+    CROWN = "crown",
+    DEAFENED = "headphone-off",
+    DESKTOP = "monitor",
+    EMOJI = "smile",
+    EXTERNAL = "external-link",
+    FILE = "file",
+    FOLDER = "folder",
+    FORUM = "messages-square",
+    FORWARD = "forward",
+    FRIENDS = "users",
+    HASH = "hash",
+    INBOX = "inbox",
+    LINK = "link",
+    LOCK = "lock",
+    LOG_OUT = "log-out",
+    MARK_UNREAD = "mail-open",
+    MOBILE = "smartphone",
+    MORE = "ellipsis",
+    MUTED = "mic-off",
+    MUSIC = "music",
+    PALETTE = "palette",
+    PENCIL = "pencil",
+    PERSON = "circle-user",
+    PHONE = "phone",
+    PIN = "pin",
+    PLUS = "plus",
+    PUZZLE = "puzzle",
+
+    REPLY = "reply",
+    SEARCH = "search",
+    SEND = "send",
+    SETTINGS = "settings",
+    SHIELD = "shield-alert",
+    SPINNER = "loader-circle",
+    STAR = "star",
+    STICKER = "sticker",
+    THREAD = "spool",
+    TRASH = "trash-2",
+
+    VOICE = "volume-2",
+    WEB = "globe",
+}

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use discidium_core::net::Transport;
-use rune::image::{Image, ImageCache};
+use rune::image::{Image, ImageCache, ImageLimits};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 use tracing::debug;
@@ -13,6 +13,7 @@ use crate::state::{Inbox, Wake};
 const PARALLEL_FETCHES: usize = 6;
 pub const AVATAR_PT: f32 = 48.0;
 const SCALE: f32 = 2.0;
+const STREAM_OVER: u64 = 1 << 20;
 
 pub struct Images {
     fetch: Option<Fetch>,
@@ -97,11 +98,17 @@ impl Images {
         });
     }
 
+    pub fn expect(&mut self, key: &str, size_pt: f32) {
+        self.requested.insert(key.to_owned(), size_pt);
+    }
+
     pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
         let size_pt = self.requested.get(&url).copied().unwrap_or(AVATAR_PT);
         let path = url.split('?').next().unwrap_or_default();
         let image = if path.ends_with(".gif") || path.contains("/stickers/") {
-            self.cache.load(bytes)
+            let limits = ImageLimits::new().with_stream_animations_over(STREAM_OVER);
+            self.cache
+                .load_scaled_with_limits(bytes, size_pt, SCALE, limits)
         } else {
             self.cache.load_scaled(bytes, size_pt, SCALE)
         };

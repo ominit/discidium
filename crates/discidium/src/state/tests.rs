@@ -4,6 +4,9 @@ use serde_json::json;
 
 use super::*;
 
+mod pickers;
+mod screens;
+
 struct Harness {
     rt: Runtime<State>,
     _tokio: tokio::runtime::Runtime,
@@ -182,7 +185,7 @@ fn opens_a_guild_and_reads_its_history() {
         texts.iter().any(|text| text.contains("borrow checker")),
         "{texts:?}"
     );
-    assert!(texts.iter().any(|text| text == "#general"));
+    assert!(texts.iter().any(|text| text == "general"));
 }
 
 #[test]
@@ -249,15 +252,17 @@ fn opens_direct_messages_from_home() {
 fn the_plugins_panel_toggles_plugins() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    h.click("open-plugins");
+    h.click("open-settings");
+    h.click("settings-plugins");
     assert!(!h.rt.state.silent_typing.is_enabled());
     assert!(!h.rt.state.platform_indicators);
     h.click("silent-typing");
     assert!(h.rt.state.silent_typing.is_enabled());
 
-    assert!(h.rt.find("idle-timeout").is_none());
     h.click("dnd-idle");
     assert!(h.rt.state.dnd_idle.settings().enabled);
+    assert!(h.rt.find("idle-timeout").is_none());
+    h.click("dnd-idle-options");
     h.click("idle-timeout");
     assert_eq!(
         h.rt.state.dnd_idle.settings().idle_after,
@@ -407,7 +412,7 @@ fn right_click_opens_message_actions() {
     h.right_click("msg-3002");
     h.click("delete-3002");
     assert!(h.rt.find("msg-3002").is_some());
-    h.click("delete-3002");
+    h.click("confirm-yes");
     h.frames_until(|rt| rt.find("msg-3002").is_none());
 }
 
@@ -728,7 +733,7 @@ fn message_opens_a_direct_conversation() {
 }
 
 #[test]
-fn dropping_a_file_uploads_it() {
+fn a_dropped_file_goes_out_with_the_message() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("guild-2000");
@@ -739,6 +744,8 @@ fn dropping_a_file_uploads_it() {
     let at = h.rt.find("messages");
     h.rt.drop_files(vec![path], at);
     h.rt.frame(0.0);
+    assert_eq!(h.rt.state.client().unwrap().files.len(), 1);
+    h.rt.state.send();
     h.frames_until(|rt| {
         rt.state.client().is_some_and(|client| {
             client.snapshot.channel.as_ref().is_some_and(|channel| {
@@ -807,7 +814,7 @@ fn opens_a_thread_from_under_its_channel() {
     h.frames_until(|rt| rt.find("msg-3102").is_some());
     let texts = h.texts();
     assert!(
-        texts.iter().any(|text| text == "#general › parser rewrite"),
+        texts.iter().any(|text| text == "parser rewrite"),
         "{texts:?}"
     );
 }
@@ -893,16 +900,14 @@ fn accepting_a_friend_request_moves_it_to_friends() {
 }
 
 #[test]
-fn reacting_from_the_picker_adds_a_reaction() {
+fn reacting_from_the_menu_adds_a_reaction() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3004").is_some());
     h.right_click("msg-3004");
-    h.click("react-3004");
-    h.frames_until(|rt| rt.find("pick-3004-11").is_some());
     h.click("pick-3004-0");
-    assert!(h.rt.find("picker-3004").is_none());
+    assert!(h.rt.find("message-actions").is_none());
     h.frames_until(|rt| rt.find("reaction-3004-0").is_some());
     let reactions = &h
         .rt
@@ -928,8 +933,6 @@ fn clicking_an_author_opens_and_escape_closes_the_profile() {
     h.frames_until(|rt| rt.find("author-3004").is_some());
     h.click("author-3004");
     h.frames_until(|rt| rt.find("profile").is_some());
-    assert!(h.rt.find("member-1001").is_none());
-    h.click("composer");
     h.rt.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
@@ -1062,8 +1065,12 @@ fn fake_reply_to_missing(h: &mut Harness) {
             },
         }),
     );
-    h.frames_until(|rt| rt.find("reply-to-3101").is_some());
-    h.click("reply-to-3101");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.message(MessageId::new(3101)).is_some())
+    });
+    h.rt.state.jump_to(MessageId::new(2999));
     h.frames_until(|rt| {
         rt.state
             .client()
@@ -1102,7 +1109,7 @@ fn pinned_messages_open_in_a_panel_and_jump() {
 }
 
 #[test]
-fn pasting_an_image_uploads_it() {
+fn a_pasted_image_goes_out_with_the_message() {
     const PIXEL: [u8; 67] = [
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
         0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
@@ -1122,6 +1129,11 @@ fn pasting_an_image_uploads_it() {
     let image = rune::ClipboardImage::from_png(PIXEL.to_vec()).unwrap();
     h.rt.paste_content(rune::ClipboardContent::new("").with_image(image));
     h.rt.frame(0.0);
+    assert_eq!(h.rt.state.client().unwrap().files.len(), 1);
+    h.rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
     h.frames_until(|rt| {
         rt.state.client().is_some_and(|client| {
             client.snapshot.channel.as_ref().is_some_and(|channel| {
@@ -1300,14 +1312,14 @@ fn marking_a_message_unread_holds_the_channel_unread() {
 }
 
 #[test]
-fn leaving_a_server_needs_a_second_click() {
+fn leaving_a_server_asks_first() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.rt.frame(0.5);
     h.right_click("guild-2000");
     h.click("context-leave");
     assert!(h.rt.find("guild-2000").is_some());
-    h.click("context-leave");
+    h.click("confirm-yes");
     h.frames_until(|rt| rt.find("guild-2000").is_none());
 }
 
@@ -1459,7 +1471,8 @@ fn compact_mode_shows_a_name_on_every_message() {
     );
     h.frames_until(|rt| rt.find("msg-3006").is_some());
     assert!(h.rt.find("author-3006").is_none());
-    h.click("open-plugins");
+    h.click("open-settings");
+    h.click("settings-appearance");
     h.click("compact");
     h.click("close-settings");
     h.frames_until(|rt| rt.find("author-3006").is_some());
@@ -1566,7 +1579,7 @@ fn a_second_account_can_be_added_and_switched_to() {
     );
     assert_eq!(h.rt.state.other_accounts().count(), 1);
 
-    h.click("open-plugins");
+    h.click("open-settings");
     h.click("logout");
     assert_eq!(
         h.rt.state.client().map(|client| client.session.id()),
@@ -1592,7 +1605,7 @@ fn starting_a_thread_opens_it_under_the_channel() {
                     .snapshot
                     .channel
                     .as_ref()
-                    .is_some_and(|view| view.title.starts_with("#general › Talk is cheap"))
+                    .is_some_and(|view| view.title.starts_with("Talk is cheap"))
         })
     });
 }
@@ -1689,7 +1702,7 @@ fn a_login_code_that_stops_can_be_replaced() {
 fn login_works_without_a_code_when_replaying() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    h.click("open-plugins");
+    h.click("open-settings");
     h.click("logout");
     h.frames_until(|rt| rt.find("login").is_some());
     assert!(code_stage(&mut h.rt).is_none());
@@ -1799,13 +1812,12 @@ fn messages_from_blocked_people_are_folded_away() {
 fn blocking_and_unblocking_from_a_profile() {
     let mut h = in_general();
     h.rt.state
-        .open_profile(discidium_core::model::UserId::new(1003));
-    h.click("channel-2101");
+        .open_profile(discidium_core::model::UserId::new(1003), Spot::default());
     h.frames_until(|rt| rt.find("profile-block").is_some());
     h.click("profile-block");
     let path = "/users/@me/relationships/1003";
     assert!(posted(&h.rt, "PUT", path).is_empty());
-    h.click("profile-block");
+    h.click("confirm-yes");
     h.frames_until(|rt| !posted(rt, "PUT", path).is_empty());
     assert_eq!(posted(&h.rt, "PUT", path), [json!({"type": 2})]);
 }
@@ -1979,13 +1991,10 @@ fn pasting_a_file_while_editing_leaves_the_edit_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "x").unwrap();
-    h.rt.state.upload(vec![path]);
-    h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/messages").is_empty());
-    assert_eq!(
-        posted(&h.rt, "POST", "/channels/2101/messages")[0]["content"],
-        ""
-    );
+    h.rt.state.stage(vec![path]);
     assert_eq!(h.rt.state.composer_field().text, "my words");
+    assert_eq!(h.rt.state.client().unwrap().files.len(), 1);
+    assert!(posted(&h.rt, "POST", "/channels/2101/messages").is_empty());
 }
 
 #[test]
@@ -2076,7 +2085,13 @@ fn a_slash_command_asks_for_its_options_and_runs() {
     let messages = &client.snapshot.channel.as_ref().unwrap().messages;
     let answer = messages.last().unwrap();
     assert!(answer.private);
-    assert_eq!(answer.reply.as_deref(), Some("You used /roll"));
+    assert_eq!(
+        answer
+            .reply
+            .as_ref()
+            .map(|reply| (reply.author.as_deref(), reply.text.as_str())),
+        Some((Some("You"), "used /roll"))
+    );
 }
 
 #[test]
@@ -2211,9 +2226,11 @@ fn a_long_caption_is_kept_when_a_file_is_pasted() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "x").unwrap();
-    h.rt.state.upload(vec![path]);
+    h.rt.state.stage(vec![path]);
+    h.rt.state.send();
     let client = h.rt.state.client().unwrap();
     assert_eq!(client.composer.text.len(), 2100);
+    assert_eq!(client.files.len(), 1);
     assert!(client.notice.is_some());
 }
 

@@ -1,21 +1,23 @@
 use rune::image::Image;
-use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 
-use super::{avatar_color, badge};
+use super::{avatar, avatar_color, badge};
+use crate::icons;
 use crate::images::Images;
-use crate::palette::{BADGE, LABEL, Palette, TITLE};
-use crate::snapshot::{FolderItem, GuildItem, RailItem};
-use crate::state::{ClientScreen, ContextTarget, State};
+use crate::palette::{BADGE, LABEL, Palette};
+use crate::snapshot::{DirectItem, FolderItem, GuildItem, RailItem};
+use crate::state::{ClientScreen, ContextTarget, Spot, State};
 
-const SLOT: f32 = 48.0;
+const WIDTH: f32 = 72.0;
+const SLOT: f32 = 44.0;
 const GAP: f32 = 8.0;
+const RADIUS: f32 = 13.0;
 
 struct Item<'a> {
     key: String,
     label: &'a str,
     face: El,
     fill: Color,
-    square: bool,
     context: Option<ContextTarget>,
     selected: bool,
     unread: bool,
@@ -24,46 +26,55 @@ struct Item<'a> {
 
 fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let marker = if item.selected {
-        Some(40.0)
+        Some(36.0)
     } else if item.unread {
         Some(8.0)
     } else {
         None
     };
-    let button = el()
+    let mut button = el()
         .key(item.key)
         .size(SLOT, SLOT)
-        .radius(if item.selected || item.square {
-            16.0
-        } else {
-            24.0
-        })
+        .radius(RADIUS)
         .fill(item.fill)
         .hover(p.hover)
         .center()
         .cursor(Cursor::Pointer)
         .role("button")
         .label(item.label.to_owned())
+        .help(item.label.to_owned())
+        .help_side(Side::Right)
+        .help_delay(0.1)
         .focusable(true)
         .on_press_tx(press)
         .child(item.face);
-    let button = match item.context {
-        Some(target) => button.on_secondary_press(move |s: &mut State, _press, _tx: &mut Tx| {
-            s.open_context(target);
-        }),
-        None => button,
-    };
-    let mut slot = row().w(72.0).h(SLOT).center().child(button);
-    if let Some(height) = marker {
-        slot = slot.child(
-            el().size(4.0, height)
-                .radius(2.0)
-                .fill(p.text)
-                .absolute(0.0, (SLOT - height) / 2.0),
-        );
+    if let Some(target) = item.context {
+        button = button.on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
+            s.open_context(target, Spot::from(press));
+        });
     }
+    let mut slot = row().w(WIDTH).h(SLOT).center().hover_group().child(button);
+    slot = slot.child(match marker {
+        Some(height) => el()
+            .size(4.0, height)
+            .radius(2.0)
+            .fill(p.heading)
+            .absolute(-1.0, (SLOT - height) / 2.0),
+        None => el()
+            .size(4.0, 18.0)
+            .radius(2.0)
+            .fill(p.heading)
+            .group_opacity(0.0, 1.0)
+            .absolute(-1.0, (SLOT - 18.0) / 2.0),
+    });
     if item.mentions > 0 {
-        slot = slot.child(badge(item.mentions, p).absolute(44.0, 32.0));
+        slot = slot.child(
+            el().radius(11.0)
+                .padding(3.0)
+                .fill(p.rail)
+                .child(badge(item.mentions, p))
+                .pin(None, None, Some(8.0), Some(-6.0)),
+        );
     }
     slot
 }
@@ -90,13 +101,12 @@ fn guild_face(
         .child(
             text(initials)
                 .font(if size < SLOT { BADGE } else { LABEL })
-                .color(p.text),
+                .color(p.heading),
         )
 }
 
 fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
     let id = guild.id;
-    let radius = if guild.selected { 16.0 } else { 24.0 };
     let image = guild.icon.as_deref().and_then(|url| images.get(url));
     item(
         Item {
@@ -105,19 +115,14 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
             face: guild_face(
                 guild,
                 image,
-                (SLOT, radius),
-                if guild.selected {
-                    p.accent
-                } else {
-                    avatar_color(id.get()).mix(p.sidebar, 0.6)
-                },
+                (SLOT, RADIUS),
+                if guild.selected { p.accent } else { p.card },
                 p,
             ),
             fill: Color::TRANSPARENT,
-            square: false,
             context: Some(ContextTarget::Guild(id)),
             selected: guild.selected,
-            unread: guild.unread,
+            unread: guild.unread && !guild.muted,
             mentions: guild.mentions,
         },
         p,
@@ -125,57 +130,39 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
     )
 }
 
-fn folder_color(folder: &FolderItem, p: &Palette) -> Color {
-    folder
-        .color
-        .and_then(super::discord_color)
-        .unwrap_or(p.accent)
-}
-
 fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
     let id = folder.id;
-    let color = folder_color(folder, p);
+    let color = folder
+        .color
+        .and_then(super::discord_color)
+        .unwrap_or(p.accent);
     let face = if open {
-        text("📁").font(LABEL).color(color)
+        icon(&icons::FOLDER, 22.0).color(color)
     } else {
-        let minis: Vec<El> = folder
-            .guilds
-            .iter()
-            .take(4)
-            .map(|guild| {
-                let image = guild.icon.as_deref().and_then(|url| images.get(url));
-                guild_face(
-                    guild,
-                    image,
-                    (18.0, 9.0),
-                    avatar_color(guild.id.get()).mix(p.sidebar, 0.6),
-                    p,
-                )
-            })
-            .collect();
-        let mut minis = minis.into_iter();
-        col()
-            .gap(4.0)
-            .child(
-                row()
-                    .gap(4.0)
-                    .children(minis.by_ref().take(2).collect::<Vec<_>>()),
+        let mut minis = folder.guilds.iter().take(4).map(|guild| {
+            let image = guild.icon.as_deref().and_then(|url| images.get(url));
+            guild_face(
+                guild,
+                image,
+                (16.0, 5.0),
+                avatar_color(guild.id.get()).mix(p.rail, 0.4),
+                p,
             )
-            .child(row().gap(4.0).children(minis))
+        });
+        let top: Vec<El> = minis.by_ref().take(2).collect();
+        let bottom: Vec<El> = minis.collect();
+        col()
+            .gap(3.0)
+            .child(row().gap(3.0).children(top))
+            .children((!bottom.is_empty()).then(|| row().gap(3.0).children(bottom)))
     };
     let header = item(
         Item {
             key: format!("folder-{id}"),
             label: &folder.name,
             face,
-            fill: if open {
-                Color::TRANSPARENT
-            } else {
-                color.mix(p.rail, 0.6)
-            },
-            square: true,
+            fill: color.mix(p.rail, 0.78),
             context: None,
-
             selected: !open && folder.selected,
             unread: !open && folder.unread,
             mentions: if open { 0 } else { folder.mentions },
@@ -189,16 +176,35 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
     let count = f32::from(u16::try_from(folder.guilds.len()).unwrap_or(u16::MAX));
     col()
         .key(format!("folder-open-{id}"))
-        .w(72.0)
+        .w(WIDTH)
         .gap(GAP)
         .child(
-            el().size(SLOT, SLOT + count * (SLOT + GAP))
-                .radius(24.0)
-                .fill(color.mix(p.rail, 0.85))
-                .absolute(12.0, 0.0),
+            el().size(SLOT + 8.0, SLOT + count * (SLOT + GAP) + 8.0)
+                .radius(RADIUS + 4.0)
+                .fill(p.sidebar)
+                .absolute((WIDTH - SLOT - 8.0) / 2.0, -4.0),
         )
         .child(header)
         .children(folder.guilds.iter().map(|item| guild(item, images, p)))
+}
+
+fn direct(item_: &DirectItem, images: &Images, p: &Palette) -> El {
+    let id = item_.id;
+    let image = item_.avatar.as_deref().and_then(|url| images.get(url));
+    item(
+        Item {
+            key: format!("direct-{id}"),
+            label: &item_.name,
+            face: avatar(&item_.initials, item_.seed, SLOT, image),
+            fill: Color::TRANSPARENT,
+            context: None,
+            selected: false,
+            unread: true,
+            mentions: item_.mentions,
+        },
+        p,
+        move |s: &mut State, _tx: &mut Tx| s.open_direct(id),
+    )
 }
 
 pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
@@ -207,17 +213,20 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         Item {
             key: "home".to_owned(),
             label: "Direct messages",
-            face: text("DM").font(LABEL).color(p.text),
+            face: icon(&icons::CHAT, 22.0).color(if snapshot.home_selected {
+                Color::WHITE
+            } else {
+                p.text
+            }),
             fill: if snapshot.home_selected {
                 p.accent
             } else {
-                p.sidebar
+                p.card
             },
-            square: false,
             context: None,
             selected: snapshot.home_selected,
             unread: false,
-            mentions: snapshot.home_mentions,
+            mentions: 0,
         },
         p,
         |s: &mut State, _tx: &mut Tx| s.select_home(),
@@ -228,7 +237,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
     });
     col()
         .key("rail")
-        .w(72.0)
+        .w(WIDTH)
         .h_full()
         .min_h(0.0)
         .fill(p.rail)
@@ -239,21 +248,21 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_h(0.0)
-                .py(12.0)
+                .py(10.0)
                 .gap(GAP)
                 .items_center()
                 .scroll(ScrollSpec::default())
                 .child(home)
-                .child(el().size(32.0, 2.0).radius(1.0).fill(p.sidebar))
+                .children(snapshot.direct.iter().map(|item| direct(item, images, p)))
+                .child(el().size(32.0, 1.0).fill(p.outline))
                 .children(entries)
                 .children(client.session.capabilities().join_by_invite.then(|| {
                     item(
                         Item {
                             key: "add-server".to_owned(),
                             label: "Join a server",
-                            face: text("+").font(TITLE).color(p.online),
-                            fill: p.sidebar,
-                            square: false,
+                            face: icon(&icons::PLUS, 20.0).color(p.online),
+                            fill: p.card,
                             context: None,
                             selected: false,
                             unread: false,

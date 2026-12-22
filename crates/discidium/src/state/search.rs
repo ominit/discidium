@@ -122,6 +122,8 @@ impl ClientScreen {
             | ClientEvent::FormOpened(_)
             | ClientEvent::ProfileLoaded { .. }
             | ClientEvent::ForumLoaded { .. }
+            | ClientEvent::GifsLoaded { .. }
+            | ClientEvent::UploadFinished { .. }
             | ClientEvent::SearchResults { .. }
             | ClientEvent::SearchFailed { .. } => {}
         }
@@ -168,7 +170,7 @@ impl State {
         {
             return;
         }
-        client.settings_open = false;
+        client.settings = None;
         client.profile = None;
         client.search = Some(Search {
             scope: SearchScope::Mentions,

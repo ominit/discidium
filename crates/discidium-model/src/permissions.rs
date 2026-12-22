@@ -11,6 +11,7 @@ pub struct Permissions(pub u64);
 impl Permissions {
     pub const ADMINISTRATOR: Self = Self(1 << 3);
     pub const VIEW_CHANNEL: Self = Self(1 << 10);
+    pub const ATTACH_FILES: Self = Self(1 << 15);
     pub const SEND_MESSAGES: Self = Self(1 << 11);
     pub const MANAGE_MESSAGES: Self = Self(1 << 13);
     pub const READ_MESSAGE_HISTORY: Self = Self(1 << 16);

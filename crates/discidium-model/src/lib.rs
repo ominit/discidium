@@ -18,7 +18,7 @@ mod user;
 mod voice;
 
 pub use channel::{Channel, ChannelKind, ThreadMember, ThreadMetadata};
-pub use guild::{Guild, GuildEmoji};
+pub use guild::{Guild, GuildEmoji, GuildSticker};
 pub use id::{ChannelId, GuildId, Id, MessageId, RoleId, UserId};
 pub use member_list::{ListGroup, ListItem, ListMember, ListOp, ListPresence, MemberListUpdate};
 pub use message::{
@@ -34,5 +34,5 @@ pub use relationship::{Relationship, RelationshipKind};
 pub use role::{Member, Role};
 
 pub use settings::{GuildFolder, LegacyUserSettings, UserSettings};
-pub use user::User;
+pub use user::{PrimaryGuild, ServerTag, User};
 pub use voice::VoiceState;

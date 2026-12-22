@@ -9,7 +9,9 @@ use discidium_http::{
 };
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
-use discidium_model::{ChannelId, ChannelKind, GuildId, Message, MessageId, ReactionEmoji, UserId};
+use discidium_model::{
+    ChannelId, ChannelKind, GuildId, Message, MessageId, ReactionEmoji, StickerItem, UserId,
+};
 use discidium_net::Transport;
 use discidium_net::client as wreq;
 use tokio::runtime::Handle;
@@ -116,9 +118,11 @@ struct Shared {
     loading_pins: Mutex<BTreeSet<ChannelId>>,
     asked_commands: Mutex<BTreeMap<CommandScope, Option<Instant>>>,
     presence: Mutex<PresenceUpdate>,
+    sent_presence: Mutex<Option<PresenceUpdate>>,
     typing: Mutex<Option<outgoing::Typing>>,
     ack_token: Mutex<Option<serde_json::Value>>,
     gateway_session: Mutex<Option<String>>,
+    locale: &'static str,
 }
 
 impl Shared {
@@ -238,9 +242,11 @@ impl Session {
             loading_pins: Mutex::new(BTreeSet::new()),
             asked_commands: Mutex::new(BTreeMap::new()),
             presence: Mutex::new(presence),
+            sent_presence: Mutex::new(None),
             typing: Mutex::new(None),
             ack_token: Mutex::new(None),
             gateway_session: Mutex::new(None),
+            locale: config.properties.discord_locale(),
         });
         runtime.spawn(pump(events, Arc::clone(&shared)));
         Ok(Self {
@@ -287,11 +293,34 @@ impl Session {
         content: String,
         reply_to: Option<ReplyTo>,
     ) -> Option<MessageId> {
+        self.post(channel, content, Vec::new(), reply_to)
+    }
+
+    pub fn send_sticker(
+        &self,
+        channel: ChannelId,
+        sticker: StickerItem,
+        reply_to: Option<ReplyTo>,
+    ) -> Option<MessageId> {
+        self.post(channel, String::new(), vec![sticker], reply_to)
+    }
+
+    fn post(
+        &self,
+        channel: ChannelId,
+        content: String,
+        stickers: Vec<StickerItem>,
+        reply_to: Option<ReplyTo>,
+    ) -> Option<MessageId> {
         let nonce = MessageId::from_timestamp_ms(now_ms());
+        let sticker_ids = stickers
+            .iter()
+            .filter_map(|sticker| Some(sticker.id?.to_string()))
+            .collect();
         if !self
             .shared
             .cache_mut()
-            .add_pending(channel, nonce, content.clone())
+            .add_pending(channel, nonce, content.clone(), stickers)
         {
             return None;
         }
@@ -310,6 +339,7 @@ impl Session {
                     message_reference: reply.reference,
                     allowed_mentions: reply.allowed_mentions,
                     attachments: Vec::new(),
+                    sticker_ids,
                 },
             };
             let sent = match shared.request(endpoint).await {
@@ -454,21 +484,43 @@ impl Session {
 
     pub fn set_custom_status(&self, text: Option<String>) {
         let text = text.filter(|text| !text.trim().is_empty());
-        self.shared.cache_mut().set_custom_status(text.clone());
+        self.shared.cache_mut().set_custom_status(text);
         if !self.capabilities().search {
             return;
         }
-        let settings = discidium_model::UserSettings {
-            custom_status: text,
-            has_status: true,
-            ..discidium_model::UserSettings::default()
-        };
-        self.background_request(
-            Endpoint::UpdateSettingsProto {
-                settings: settings.to_proto(),
-            },
-            "change the custom status",
-        );
+        self.save_status("change the custom status");
+    }
+
+    pub fn set_status(&self, status: discidium_model::Status) -> Result<(), Error> {
+        if self.capabilities().search {
+            self.shared.cache_mut().set_saved_status(status);
+            self.save_status("change your status");
+        }
+        self.update_presence(|presence| presence.status = status)
+    }
+
+    fn save_status(&self, action: &'static str) {
+        let settings = self.cache().settings().status_only().to_proto();
+        self.background_request(Endpoint::UpdateSettingsProto { settings }, action);
+    }
+
+    pub fn set_collapsed(&self, guild: GuildId, category: ChannelId, collapsed: bool) {
+        self.shared.cache_mut().set_collapsed(category, collapsed);
+        if self.capabilities().server_read_state {
+            self.background_request(
+                Endpoint::UpdateGuildSettings {
+                    guild,
+                    settings: serde_json::json!({
+                        "channel_overrides": { category.to_string(): { "collapsed": collapsed } },
+                    }),
+                },
+                "save the collapsed category",
+            );
+        }
+    }
+
+    pub fn close_dm(&self, channel: ChannelId) {
+        self.background_request(Endpoint::CloseDm { channel }, "close the conversation");
     }
 
     pub fn join_thread(&self, thread: ChannelId) {
@@ -620,9 +672,17 @@ impl Session {
     }
 
     pub fn open_dm(&self, recipient: UserId) {
+        let existing = self.cache().direct_channel(recipient);
+        match existing {
+            Some(channel) => self.shared.publish(&ClientEvent::ChannelOpened { channel }),
+            None => self.open_conversation(vec![recipient]),
+        }
+    }
+
+    pub fn open_conversation(&self, recipients: Vec<UserId>) {
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
-            let opened = match shared.request(Endpoint::OpenDm { recipient }).await {
+            let opened = match shared.request(Endpoint::OpenDm { recipients }).await {
                 Ok(response) => response
                     .json::<discidium_model::Channel>()
                     .map_err(Error::from),
@@ -902,7 +962,20 @@ impl Session {
         middleware::run(&self.shared.middleware, &mut outbound)
             .map_err(|by| Error::Blocked { by })?;
         match outbound {
-            Outbound::Gateway(command) => Ok(self.gateway.send(command)?),
+            Outbound::Gateway(command) => {
+                if let Command::PresenceUpdate(presence) = &command {
+                    let mut sent = self
+                        .shared
+                        .sent_presence
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if sent.as_ref() == Some(presence) {
+                        return Ok(());
+                    }
+                    *sent = Some(presence.clone());
+                }
+                Ok(self.gateway.send(command)?)
+            }
             Outbound::Rest(endpoint) => {
                 let shared = Arc::clone(&self.shared);
                 self.runtime.spawn(async move {
@@ -971,6 +1044,10 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
                 }
                 let ready = matches!(event, Event::Ready(_) | Event::Resumed);
                 if let Event::Ready(details) = &event {
+                    *shared
+                        .sent_presence
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = None;
                     shared
                         .asked_commands
                         .lock()
@@ -1052,8 +1129,11 @@ pub fn now_ms() -> u64 {
         })
 }
 
+mod gifs;
 mod interact;
 mod outgoing;
+pub use gifs::{Gif, GifQuery, GifResults};
+pub use outgoing::OutgoingFile;
 
 #[cfg(test)]
 mod tests;

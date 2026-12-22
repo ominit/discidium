@@ -25,4 +25,7 @@ pub use liveness::Liveness;
 pub use login::{CaptchaSolver, Fingerprint, Login, LoginError};
 pub use middleware::{Decision, Middleware, Outbound};
 pub use remote_auth::RemoteAuthStep;
-pub use session::{Endpoints, Error, ReplyTo, SearchScope, Session, SessionConfig, SessionId};
+pub use session::{
+    Endpoints, Error, Gif, GifQuery, GifResults, OutgoingFile, ReplyTo, SearchScope, Session,
+    SessionConfig, SessionId,
+};

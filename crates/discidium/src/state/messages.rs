@@ -2,12 +2,6 @@ use super::*;
 
 const THREAD_NAME_LIMIT: usize = 80;
 
-#[derive(Default)]
-struct UploadDraft {
-    content: String,
-    reply_to: Option<discidium_core::ReplyTo>,
-}
-
 impl State {
     pub fn send(&mut self) {
         let Some(client) = self.client_mut() else {
@@ -26,11 +20,12 @@ impl State {
             return;
         }
         client.completion = None;
-        client.composer.clear();
-        client.last_draft.clear();
-        if content.is_empty() {
+        let editing = matches!(client.draft, Draft::Edit { .. });
+        if content.is_empty() && (editing || client.files.is_empty()) {
             return;
         }
+        client.composer.clear();
+        client.last_draft.clear();
         if client
             .snapshot
             .channel
@@ -49,6 +44,13 @@ impl State {
             Draft::Reply { id, ping, .. } => Some(discidium_core::ReplyTo { message: id, ping }),
             Draft::Message => None,
         };
+        if !client.files.is_empty() {
+            let files = super::files::outgoing(std::mem::take(&mut client.files));
+            client.uploading += 1;
+            client.session.send_files(channel, content, files, reply_to);
+            client.refresh();
+            return;
+        }
         if client
             .session
             .send_message(channel, content, reply_to)
@@ -92,10 +94,16 @@ impl State {
         }
     }
 
-    pub fn toggle_message_menu(&mut self, message: MessageId) {
+    pub fn open_message_menu(&mut self, message: MessageId, spot: Spot) {
         if let Some(client) = self.client_mut() {
-            client.menu = (client.menu != Some(message)).then_some(message);
-            client.confirm_delete = None;
+            client.menu = Some(message);
+            client.spot = spot;
+        }
+    }
+
+    pub fn close_message_menu(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.menu = None;
         }
     }
 
@@ -152,16 +160,8 @@ impl State {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let Some(channel) = client.channel else {
-            return;
-        };
-        if client.confirm_delete == Some(message) {
-            client.menu = None;
-            client.confirm_delete = None;
-            client.session.delete_message(channel, message);
-        } else {
-            client.confirm_delete = Some(message);
-        }
+        client.menu = None;
+        client.confirm = Some(Confirm::Delete(message));
     }
 
     pub fn cancel_draft(&mut self) {
@@ -175,17 +175,10 @@ impl State {
         client.draft = Draft::Message;
     }
 
-    pub fn open_react_picker(&mut self, message: MessageId) {
-        if let Some(client) = self.client_mut() {
-            client.react_picker = (client.react_picker != Some(message)).then_some(message);
-        }
-    }
-
     pub fn react(&mut self, message: MessageId, choice: usize) {
         let Some(client) = self.client_mut() else {
             return;
         };
-        client.react_picker = None;
         client.menu = None;
         let Some(channel) = client.channel else {
             return;
@@ -269,10 +262,17 @@ impl State {
         ) else {
             return;
         };
+        let reply_to = client
+            .message(message)
+            .and_then(|item| item.reply_to)
+            .map(|message| discidium_core::ReplyTo {
+                message,
+                ping: true,
+            });
         client.session.discard_failed(channel, message);
         if client
             .session
-            .send_message(channel, content, None)
+            .send_message(channel, content, reply_to)
             .is_none()
         {
             warn!("tried to resend before the session was ready");
@@ -293,70 +293,27 @@ impl State {
     pub fn open_dm(&mut self, user: discidium_core::model::UserId) {
         if let Some(client) = self.client_mut() {
             client.menu = None;
+            client.context = None;
             client.session.open_dm(user);
-        }
-    }
-
-    pub fn upload(&mut self, paths: Vec<std::path::PathBuf>) {
-        if paths.is_empty() {
-            return;
-        }
-        if let Some((client, channel, draft)) = self.take_upload_draft() {
-            client
-                .session
-                .send_files(channel, draft.content, paths, draft.reply_to);
         }
     }
 
     pub fn paste(&mut self, content: &rune::ClipboardContent) -> bool {
         if let Some(image) = content.image() {
-            let bytes = image.png().to_vec();
-            if let Some((client, channel, draft)) = self.take_upload_draft() {
-                client.session.send_uploads(
-                    channel,
-                    draft.content,
-                    vec![discidium_core::http::Upload {
-                        name: "image.png".to_owned(),
-                        bytes,
-                    }],
-                    draft.reply_to,
-                );
-            }
+            self.stage_image(image.png().to_vec());
             return true;
         }
         if !content.files().is_empty() {
-            self.upload(content.files().to_vec());
+            self.stage(content.files().to_vec());
             return true;
         }
         false
     }
 
-    fn take_upload_draft(&mut self) -> Option<(&mut ClientScreen, ChannelId, UploadDraft)> {
-        let client = self.client_mut()?;
-        let channel = client.channel?;
-        if !client
-            .snapshot
-            .channel
-            .as_ref()
-            .is_some_and(|view| view.can_send)
-        {
-            return None;
+    pub(super) fn notify_problem(&mut self, problem: String) {
+        if let Some(client) = self.client_mut() {
+            client.notice = Some(problem);
         }
-        if matches!(client.draft, Draft::Edit { .. }) {
-            return Some((client, channel, UploadDraft::default()));
-        }
-        if client.too_long() {
-            return None;
-        }
-        let reply_to = match std::mem::replace(&mut client.draft, Draft::Message) {
-            Draft::Reply { id, ping, .. } => Some(discidium_core::ReplyTo { message: id, ping }),
-            Draft::Message | Draft::Edit { .. } => None,
-        };
-        let content = completion::expand_pills(&client.composer).trim().to_owned();
-        client.completion = None;
-        client.composer.clear();
-        client.last_draft.clear();
-        Some((client, channel, UploadDraft { content, reply_to }))
     }
 
     pub fn dismiss_notice(&mut self) {

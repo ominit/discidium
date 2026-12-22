@@ -1,10 +1,12 @@
-use discidium_core::model::{Attachment, Message, Permissions, SnapshotMessage, StickerItem};
+use discidium_core::model::{Attachment, Message, SnapshotMessage, StickerItem};
 
 use super::*;
 
 const QUICK_REACTIONS: [&str; 10] = ["👍", "👎", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀", "✅"];
 
 const PICKER_CUSTOM: usize = 30;
+
+const REPLY: u8 = 19;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReactionChoice {
@@ -85,15 +87,12 @@ pub(super) fn channel_view(
         .is_thread()
         .then(|| channel.parent_id.and_then(|parent| cache.channel(parent)))
         .flatten();
-    let (title, placeholder) = if channel.kind.is_private() {
-        (label.clone(), format!("Message @{label}"))
-    } else if let Some(parent) = parent {
-        (
-            format!("#{} › {label}", cache.channel_label(parent)),
-            format!("Message {label}"),
-        )
+    let placeholder = if channel.kind.is_private() {
+        format!("Message @{label}")
+    } else if parent.is_some() || channel_look(channel) == ChannelLook::Voice {
+        format!("Message {label}")
     } else {
-        (format!("#{label}"), format!("Message #{label}"))
+        format!("Message #{label}")
     };
     let guild = channel.guild_id;
     let lookup = CacheNames::new(cache, guild);
@@ -128,10 +127,13 @@ pub(super) fn channel_view(
         let day = (previous_day.as_ref() != Some(&day_label)).then(|| day_label.clone());
         previous_day = Some(day_label);
         let header = day.is_some()
+            || message.referenced_message.is_some()
+            || message.interaction.is_some()
+            || is_system(message.kind)
             || previous.is_none_or(|(author, at)| {
                 author != message.author.id || sent_at.saturating_sub(at) > GROUP_GAP_MS
             });
-        previous = (!blocked).then_some((message.author.id, sent_at));
+        previous = (!blocked && !is_system(message.kind)).then_some((message.author.id, sent_at));
         let delivery = match &entry.state {
             MessageState::Sent => Delivery::Sent,
             MessageState::Pending => Delivery::Pending,
@@ -148,10 +150,12 @@ pub(super) fn channel_view(
             && unread_from.is_some_and(|read| message.id > read);
         divider_placed |= new_divider;
         let mentioned = !own && cache.mentions_me(message);
-        let (content, formatted) = match system_line(message.kind, &author, shown.content) {
-            Some(line) => {
+        let system = system_line(message.kind, &author, message, cache);
+        let system_kind = system.as_ref().map(|(kind, _)| *kind);
+        let (content, formatted) = match system {
+            Some((_, line)) => {
                 let formatted = crate::markdown::Rendered {
-                    styles: vec![(0, line.len(), crate::markdown::Style::Italic)],
+                    styles: vec![(0, author.len(), crate::markdown::Style::Bold)],
                     text: line.clone(),
                     ..crate::markdown::Rendered::default()
                 };
@@ -199,16 +203,32 @@ pub(super) fn channel_view(
             .referenced_message
             .as_ref()
             .map(|replied| {
-                format!(
-                    "{}: {}",
-                    author_name(cache, &replied.author),
-                    render_content(&replied.content, &names)
+                let text = render_content(&replied.content, &names).replace('\n', " ");
+                reply_item(
+                    cache,
+                    guild,
+                    &replied.author,
+                    if text.is_empty() {
+                        "Click to see the attachment".to_owned()
+                    } else {
+                        text
+                    },
                 )
             })
             .or_else(|| {
                 let used = message.interaction.as_ref()?;
                 (!used.name.is_empty())
-                    .then(|| format!("{} used /{}", author_name(cache, &used.user), used.name))
+                    .then(|| reply_item(cache, guild, &used.user, format!("used /{}", used.name)))
+            })
+            .or_else(|| {
+                (message.kind == REPLY).then(|| ReplyItem {
+                    author: None,
+                    color: None,
+                    initials: String::new(),
+                    seed: 0,
+                    avatar: None,
+                    text: "The original message was deleted".to_owned(),
+                })
             });
         let mut components = component_items(shown.components, &names);
         if forwarded.is_some() {
@@ -221,6 +241,14 @@ pub(super) fn channel_view(
         } else {
             Vec::new()
         };
+        let author_tag = header
+            .then(|| {
+                cache
+                    .user(message.author.id)
+                    .unwrap_or(&message.author)
+                    .server_tag()
+            })
+            .flatten();
         let mut hasher = DefaultHasher::new();
         (
             &content,
@@ -237,7 +265,8 @@ pub(super) fn channel_view(
             &author_platforms,
         )
             .hash(&mut hasher);
-        (author_color, mentioned, new_divider).hash(&mut hasher);
+        author_tag.hash(&mut hasher);
+        (author_color, mentioned, new_divider, system_kind).hash(&mut hasher);
         (
             &components,
             &poll,
@@ -259,6 +288,8 @@ pub(super) fn channel_view(
                 .flatten(),
             raw: shown.content.to_owned(),
             own,
+            bot: message.author.bot,
+            author_tag,
             author_color,
             mentioned,
             new_divider,
@@ -282,6 +313,7 @@ pub(super) fn channel_view(
                 .as_ref()
                 .map(|replied| replied.id),
             reply,
+            system: system_kind,
             forwarded: forwarded.is_some(),
             private: message.is_ephemeral(),
             blocked: u32::from(blocked),
@@ -307,12 +339,31 @@ pub(super) fn channel_view(
     let state = cache.messages(channel.id);
     ChannelView {
         id: channel.id,
-        title,
+        title: label,
+        look: channel_look(channel),
+        private: is_private(channel),
+        parent: parent.map(|parent| (parent.id, cache.channel_label(parent))),
+        person: match (channel.kind, cache.recipients(channel).as_slice()) {
+            (ChannelKind::Dm, [only]) => Some(ChannelPerson {
+                id: only.id,
+                username: only.username.clone(),
+                initials: initials(only.display_name()),
+                avatar: only.avatar_url(AVATAR_SIZE),
+                status: cache
+                    .presence(only.id)
+                    .map_or(Status::Offline, |presence| presence.status),
+            }),
+            _ => None,
+        },
         topic: channel.topic.clone().filter(|topic| !topic.is_empty()),
         placeholder,
         can_send: cache
             .permissions(channel)
             .contains(Permissions::SEND_MESSAGES),
+        can_attach: channel.kind.is_private()
+            || cache
+                .permissions(channel)
+                .contains(Permissions::ATTACH_FILES),
         reaction_choices: reaction_choices(cache, channel.guild_id),
         forum: channel.kind.has_posts().then(|| Forum {
             loaded: cache.forum_loaded(channel.id),
@@ -364,21 +415,78 @@ fn slowmode(cache: &Cache, channel: &Channel) -> Option<String> {
     })
 }
 
-fn system_line(kind: u8, author: &str, content: &str) -> Option<String> {
+const fn is_system(kind: u8) -> bool {
+    matches!(kind, 1..=12 | 18)
+}
+
+fn system_line(
+    kind: u8,
+    author: &str,
+    message: &Message,
+    cache: &Cache,
+) -> Option<(SystemKind, String)> {
+    let content = message.content.as_str();
+    let other = message
+        .mentions
+        .first()
+        .map_or_else(|| "someone".to_owned(), |user| author_name(cache, user));
+    let left = message
+        .mentions
+        .first()
+        .is_none_or(|user| user.id == message.author.id);
     Some(match kind {
-        1 => format!("{author} added someone to the group."),
-        2 => format!("{author} removed someone from the group."),
-        3 => format!("{author} started a call."),
-        4 => format!("{author} changed the channel name: {content}"),
-        5 => format!("{author} changed the channel icon."),
-        6 => format!("{author} pinned a message to this channel."),
-        7 => format!("{author} joined the server."),
-        8 => format!("{author} boosted the server."),
-        9..=11 => format!("{author} boosted the server, and it reached a new level."),
-        12 => format!("{author} followed this channel."),
-        18 => format!("{author} started a thread: {content}"),
+        1 => (
+            SystemKind::Arrive,
+            format!("{author} added {other} to the group."),
+        ),
+        2 if left => (SystemKind::Leave, format!("{author} left the group.")),
+        2 => (
+            SystemKind::Leave,
+            format!("{author} removed {other} from the group."),
+        ),
+        3 => (SystemKind::Call, format!("{author} started a call.")),
+        4 => (
+            SystemKind::Edit,
+            format!("{author} changed the channel name: {content}"),
+        ),
+        5 => (
+            SystemKind::Edit,
+            format!("{author} changed the channel icon."),
+        ),
+        6 => (
+            SystemKind::Pin,
+            format!("{author} pinned a message to this channel."),
+        ),
+        7 => (SystemKind::Arrive, format!("{author} joined the server.")),
+        8 => (SystemKind::Boost, format!("{author} boosted the server.")),
+        9..=11 => (
+            SystemKind::Boost,
+            format!("{author} boosted the server, and it reached a new level."),
+        ),
+        12 => (
+            SystemKind::Follow,
+            format!("{author} added {content} to this channel. Its updates will show up here."),
+        ),
+        18 => (
+            SystemKind::Thread,
+            format!("{author} started a thread: {content}"),
+        ),
         _ => return None,
     })
+}
+
+fn reply_item(cache: &Cache, guild: Option<GuildId>, user: &User, text: String) -> ReplyItem {
+    let name = guild
+        .and_then(|guild| cache.nickname(guild, user.id))
+        .map_or_else(|| author_name(cache, user), str::to_owned);
+    ReplyItem {
+        color: guild.and_then(|guild| cache.role_color(guild, user.id)),
+        initials: initials(&name),
+        seed: user.id.get(),
+        avatar: cache.user(user.id).unwrap_or(user).avatar_url(AVATAR_SIZE),
+        author: Some(name),
+        text,
+    }
 }
 
 pub(super) fn author_name(cache: &Cache, author: &User) -> String {

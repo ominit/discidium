@@ -1,0 +1,164 @@
+use discidium_core::model::Status;
+use rune::{Cursor, El, Tx, el, icon, row, text, text_input};
+
+use super::controls::{Face, face, icon_button};
+use super::sidebar::channel_icon;
+use crate::icons;
+use crate::palette::{Palette, SMALL, TITLE};
+use crate::snapshot::{ChannelLook, ChannelView};
+use crate::state::{ClientScreen, Spot, State};
+
+pub(super) fn inbox(client: &ClientScreen, p: &Palette) -> Option<El> {
+    client.session.capabilities().search.then(|| {
+        icon_button("open-mentions", "Recent mentions", &icons::INBOX, 32.0, p)
+            .on_press(|s: &mut State| s.open_mentions())
+    })
+}
+
+fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
+    let name = text(channel.title.as_str())
+        .key("channel-title")
+        .font(TITLE)
+        .color(p.heading)
+        .truncate();
+    if let Some(person) = &channel.person {
+        let id = person.id;
+        let image = person.avatar.as_deref().and_then(|url| s.images.get(url));
+        return row()
+            .key("header-person")
+            .h(36.0)
+            .px(6.0)
+            .gap(10.0)
+            .center_y()
+            .radius(8.0)
+            .hover(p.hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(channel.title.clone())
+            .focusable(true)
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+            .child(face(
+                &Face {
+                    initials: &person.initials,
+                    seed: id.get(),
+                    image,
+                    status: Some(person.status),
+                },
+                24.0,
+                p.chat,
+                p,
+            ))
+            .child(name);
+    }
+    let mut line = row().gap(8.0).pl(8.0).center_y().shrink().min_w(0.0);
+    if let Some((parent, label)) = &channel.parent {
+        let parent = *parent;
+        line = line
+            .child(icon(&icons::HASH, 20.0).color(p.faint))
+            .child(
+                row()
+                    .key("header-parent")
+                    .cursor(Cursor::Pointer)
+                    .role("link")
+                    .label(label.clone())
+                    .focusable(true)
+                    .hover_group()
+                    .on_press(move |s: &mut State| s.select_channel(parent))
+                    .child(
+                        text(label.as_str())
+                            .font(TITLE)
+                            .color(p.muted)
+                            .group_color(p.heading),
+                    ),
+            )
+            .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(p.faint));
+    }
+    line.child(icon(channel_icon(channel.look), 20.0).color(p.faint))
+        .child(name)
+}
+
+pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+    let mut header = row()
+        .key("chat-header")
+        .w_full()
+        .h(48.0)
+        .pl(8.0)
+        .pr(12.0)
+        .gap(8.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .child(title(s, channel, p));
+    let detail = channel.topic.clone().or_else(|| {
+        channel
+            .person
+            .as_ref()
+            .filter(|person| person.status != Status::Unknown)
+            .map(|person| person.username.clone())
+    });
+    header = match detail {
+        Some(detail) => header.child(el().size(1.0, 20.0).fill(p.outline)).child(
+            text(detail.replace('\n', " "))
+                .font(SMALL)
+                .color(p.muted)
+                .truncate()
+                .help_when_truncated(detail)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        ),
+        None => header.child(el().grow(1.0)),
+    };
+    header = header.child(
+        icon_button("pins-button", "Pinned messages", &icons::PIN, 32.0, p)
+            .on_press(|s: &mut State| s.toggle_pins()),
+    );
+    if !client.snapshot.members.is_empty() {
+        let shown = s.show_members && client.search.is_none() && client.snapshot.pins.is_none();
+        header = header.child(
+            icon_button(
+                "toggle-members",
+                if s.show_members {
+                    "Hide members"
+                } else {
+                    "Show members"
+                },
+                &icons::FRIENDS,
+                32.0,
+                p,
+            )
+            .fill(if shown {
+                p.selected
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .on_press(|s: &mut State| s.toggle_members()),
+        );
+    }
+    if client.session.capabilities().search && channel.look != ChannelLook::Forum {
+        header = header.child(
+            row()
+                .h(30.0)
+                .w(190.0)
+                .px(10.0)
+                .gap(6.0)
+                .center_y()
+                .radius(8.0)
+                .fill(p.input)
+                .child(
+                    text_input(&client.search_field, SMALL)
+                        .single_line()
+                        .key("search")
+                        .label("Search")
+                        .placeholder("Search", p.faint)
+                        .color(p.text)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .on_edit(|s: &mut State| s.search_field())
+                        .on_submit(|s: &mut State, _tx| s.submit_search()),
+                )
+                .child(icon(&icons::SEARCH, 14.0).color(p.faint)),
+        );
+    }
+    header.children(inbox(client, p))
+}

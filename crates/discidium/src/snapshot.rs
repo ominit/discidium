@@ -2,8 +2,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use discidium_core::model::{
-    Channel, ChannelId, ChannelKind, GuildId, MessageId, RelationshipKind, RoleId, Status, User,
-    UserId,
+    Channel, ChannelId, ChannelKind, GuildId, MessageId, Permissions, RelationshipKind, RoleId,
+    ServerTag, Status, User, UserId,
 };
 use discidium_core::{Cache, GuildInfo, MessageState, RailEntry};
 use jiff::ZonedDateTime;
@@ -69,12 +69,12 @@ pub enum Platform {
 }
 
 impl Platform {
-    pub const fn glyph(self) -> &'static str {
+    pub const fn glyph(self) -> &'static rune::Icon {
         match self {
-            Self::Desktop => "🖥",
-            Self::Mobile => "📱",
-            Self::Web => "🌐",
-            Self::Console => "🎮",
+            Self::Desktop => &crate::icons::DESKTOP,
+            Self::Mobile => &crate::icons::MOBILE,
+            Self::Web => &crate::icons::WEB,
+            Self::Console => &crate::icons::CONSOLE,
         }
     }
 
@@ -111,6 +111,8 @@ pub fn platforms(cache: &Cache, user: UserId) -> Vec<Platform> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelLook {
     Text,
+    Announcement,
+    Forum,
     Voice,
     Category,
     Thread,
@@ -122,6 +124,7 @@ pub enum ChannelLook {
 pub struct ChannelItem {
     pub id: ChannelId,
     pub avatar: Option<String>,
+    pub seed: u64,
     pub label: String,
     pub look: ChannelLook,
     pub depth: u8,
@@ -134,6 +137,42 @@ pub struct ChannelItem {
     pub muted: bool,
     pub typing: bool,
     pub voice: Vec<VoiceUser>,
+    pub collapsed: bool,
+    pub private: bool,
+    pub tag: Option<ServerTag>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectItem {
+    pub id: ChannelId,
+    pub name: String,
+    pub initials: String,
+    pub seed: u64,
+    pub avatar: Option<String>,
+    pub mentions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ReplyItem {
+    pub author: Option<String>,
+    pub color: Option<u32>,
+    pub initials: String,
+    pub seed: u64,
+    pub avatar: Option<String>,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SystemKind {
+    Arrive,
+    Leave,
+    Call,
+    Edit,
+    Pin,
+    Boost,
+    Follow,
+    Thread,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,9 +209,11 @@ pub struct MessageItem {
     pub avatar: Option<String>,
     pub raw: String,
     pub own: bool,
+    pub bot: bool,
     pub key: String,
     pub author: String,
     pub author_id: UserId,
+    pub author_tag: Option<ServerTag>,
     pub author_color: Option<u32>,
     pub mentioned: bool,
     pub new_divider: bool,
@@ -187,7 +228,8 @@ pub struct MessageItem {
     pub edited: bool,
     pub delivery: Delivery,
     pub attachments: Vec<AttachmentItem>,
-    pub reply: Option<String>,
+    pub reply: Option<ReplyItem>,
+    pub system: Option<SystemKind>,
     pub reply_to: Option<MessageId>,
     pub clock: String,
     pub stickers: Vec<(String, String)>,
@@ -206,6 +248,10 @@ pub struct MessageItem {
 pub struct ChannelView {
     pub id: ChannelId,
     pub title: String,
+    pub look: ChannelLook,
+    pub private: bool,
+    pub parent: Option<(ChannelId, String)>,
+    pub person: Option<ChannelPerson>,
     pub topic: Option<String>,
     pub placeholder: String,
     pub messages: Vec<MessageItem>,
@@ -213,6 +259,7 @@ pub struct ChannelView {
     pub reached_start: bool,
     pub typing: Option<String>,
     pub can_send: bool,
+    pub can_attach: bool,
     pub forum: Option<Forum>,
     pub detached: bool,
     pub threadable: bool,
@@ -221,6 +268,15 @@ pub struct ChannelView {
     pub slowmode: Option<String>,
     pub joinable: bool,
     pub reaction_choices: Vec<ReactionChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelPerson {
+    pub id: UserId,
+    pub username: String,
+    pub initials: String,
+    pub avatar: Option<String>,
+    pub status: Status,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,6 +292,10 @@ pub enum MemberRow {
         status: Status,
         avatar: Option<String>,
         color: Option<u32>,
+        tag: Option<ServerTag>,
+        activity: Option<String>,
+        owner: bool,
+        bot: bool,
     },
 }
 
@@ -246,10 +306,12 @@ pub struct Snapshot {
     pub home_selected: bool,
     pub home_mentions: u32,
     pub rail: Vec<RailItem>,
+    pub direct: Vec<DirectItem>,
     pub profile: Option<ProfileView>,
     pub pins: Option<Option<Vec<PinItem>>>,
     pub friends: Vec<FriendItem>,
     pub custom_status: Option<String>,
+    pub required_action: Option<String>,
     pub sidebar_title: String,
     pub channels: Vec<ChannelItem>,
     pub channel: Option<ChannelView>,
@@ -371,7 +433,16 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
             cache
                 .channel_entries(guild)
                 .into_iter()
-                .map(|entry| guild_item(cache, entry.channel, entry.depth, selected))
+                .map(|entry| {
+                    (
+                        guild_item(cache, entry.channel, entry.depth, selected),
+                        entry.channel,
+                    )
+                })
+                .filter(|(item, channel)| {
+                    item.selected || item.unread || item.mentions > 0 || !is_folded(cache, channel)
+                })
+                .map(|(item, _)| item)
                 .collect(),
         ),
     };
@@ -382,17 +453,20 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         Place::Guild(guild) => member_rows(cache, guild),
         Place::Home => Vec::new(),
     };
-    let home_mentions = cache
+    let direct: Vec<DirectItem> = cache
         .private_channels()
         .into_iter()
-        .map(|channel| cache.mentions(channel.id))
-        .sum();
+        .filter(|channel| cache.mentions(channel.id) > 0)
+        .map(|channel| direct_item(cache, channel))
+        .collect();
+    let home_mentions = direct.iter().map(|item| item.mentions).sum();
     Snapshot {
         me,
         home_selected: place == Place::Home,
         home_mentions,
         members,
         rail,
+        direct,
         profile,
         pins: pins
             .then(|| selected.map(|channel| pin_items(cache, channel, today)))
@@ -403,10 +477,49 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
             Vec::new()
         },
         custom_status: cache.custom_status().map(str::to_owned),
+        required_action: cache.required_action().map(str::to_owned),
         sidebar_title,
         channels,
         channel,
     }
+}
+
+fn is_folded(cache: &Cache, channel: &Channel) -> bool {
+    let Some(parent) = channel.parent_id else {
+        return false;
+    };
+    if !channel.kind.is_thread() {
+        return cache.is_collapsed(parent);
+    }
+    cache
+        .channel(parent)
+        .and_then(|channel| channel.parent_id)
+        .is_some_and(|category| cache.is_collapsed(category))
+}
+
+fn direct_item(cache: &Cache, channel: &Channel) -> DirectItem {
+    let name = cache.channel_label(channel);
+    let recipients = cache.recipients(channel);
+    let only = match recipients.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    };
+    DirectItem {
+        id: channel.id,
+        initials: initials(&name),
+        seed: only.map_or(channel.id.get(), |user| user.id.get()),
+        avatar: only.and_then(|user| user.avatar_url(AVATAR_SIZE)),
+        mentions: cache.mentions(channel.id),
+        name,
+    }
+}
+
+fn is_private(channel: &Channel) -> bool {
+    channel.guild_id.is_some_and(|guild| {
+        channel.permission_overwrites.iter().any(|overwrite| {
+            overwrite.id.get() == guild.get() && overwrite.deny.contains(Permissions::VIEW_CHANNEL)
+        })
+    })
 }
 
 type Lookup<'a, T> = Box<dyn Fn(T) -> Option<String> + 'a>;
@@ -468,6 +581,10 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
             [only] => only.avatar_url(AVATAR_SIZE),
             _ => None,
         },
+        seed: match recipients.as_slice() {
+            [only] => only.id.get(),
+            _ => channel.id.get(),
+        },
         label: cache.channel_label(channel),
         look: if channel.kind == ChannelKind::GroupDm {
             ChannelLook::Group
@@ -484,6 +601,19 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         muted: cache.is_channel_muted(channel.id),
         typing: !cache.typing(channel.id, Instant::now()).is_empty(),
         voice: Vec::new(),
+        collapsed: false,
+        tag: match recipients.as_slice() {
+            [only] => only.server_tag(),
+            _ => None,
+        },
+        private: false,
+        detail: match recipients.as_slice() {
+            [only] => activity_line(cache, only.id),
+            _ => Some(match recipients.len() + 1 {
+                1 => "1 member".to_owned(),
+                count => format!("{count} members"),
+            }),
+        },
     }
 }
 
@@ -493,26 +623,12 @@ fn guild_item(
     depth: u8,
     selected: Option<ChannelId>,
 ) -> ChannelItem {
-    let look = match channel.kind {
-        ChannelKind::Category => ChannelLook::Category,
-        ChannelKind::Voice | ChannelKind::Stage => ChannelLook::Voice,
-        ChannelKind::AnnouncementThread
-        | ChannelKind::PublicThread
-        | ChannelKind::PrivateThread => ChannelLook::Thread,
-        ChannelKind::Text
-        | ChannelKind::Dm
-        | ChannelKind::GroupDm
-        | ChannelKind::Announcement
-        | ChannelKind::Directory
-        | ChannelKind::Forum
-        | ChannelKind::Media
-        | ChannelKind::Unknown(_) => ChannelLook::Text,
-    };
     ChannelItem {
         id: channel.id,
         avatar: None,
+        seed: channel.id.get(),
         label: channel.name.clone().unwrap_or_default(),
-        look,
+        look: channel_look(channel),
         depth,
         selected: selected == Some(channel.id),
         openable: channel.kind.has_text() || channel.kind.has_posts(),
@@ -522,6 +638,10 @@ fn guild_item(
         mentions: cache.mentions(channel.id),
         muted: cache.is_channel_muted(channel.id),
         typing: !cache.typing(channel.id, Instant::now()).is_empty(),
+        collapsed: cache.is_collapsed(channel.id),
+        private: is_private(channel),
+        tag: None,
+        detail: None,
         voice: cache
             .voice_members(channel)
             .into_iter()
@@ -547,11 +667,27 @@ fn guild_item(
     }
 }
 
+pub const fn channel_look(channel: &Channel) -> ChannelLook {
+    match channel.kind {
+        ChannelKind::Category => ChannelLook::Category,
+        ChannelKind::Voice | ChannelKind::Stage => ChannelLook::Voice,
+        ChannelKind::AnnouncementThread
+        | ChannelKind::PublicThread
+        | ChannelKind::PrivateThread => ChannelLook::Thread,
+        ChannelKind::Announcement => ChannelLook::Announcement,
+        ChannelKind::Forum | ChannelKind::Media => ChannelLook::Forum,
+        ChannelKind::Dm => ChannelLook::Person,
+        ChannelKind::GroupDm => ChannelLook::Group,
+        ChannelKind::Text | ChannelKind::Directory | ChannelKind::Unknown(_) => ChannelLook::Text,
+    }
+}
+
 fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
     let roles = cache
         .guild(guild)
         .map(|info| info.roles.as_slice())
         .unwrap_or_default();
+    let owner = cache.guild(guild).and_then(|info| info.owner_id);
     cache
         .member_list(guild)
         .into_iter()
@@ -568,7 +704,7 @@ fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
                 };
                 MemberRow::Group {
                     key: format!("group-{}", group.id),
-                    label: format!("{} — {}", name.to_uppercase(), group.count),
+                    label: format!("{name} ({})", group.count),
                 }
             }
             discidium_core::model::ListItem::Member(member) => {
@@ -586,12 +722,17 @@ fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
                         .presence(member.user.id)
                         .map_or(Status::Offline, |presence| presence.status),
                     avatar: member.user.avatar_url(AVATAR_SIZE),
+                    tag: member.user.server_tag(),
+                    activity: activity_line(cache, member.user.id),
+                    owner: owner == Some(member.user.id),
+                    bot: member.user.bot,
                 }
             }
         })
         .collect()
 }
 
+mod activity;
 mod components;
 mod media;
 mod messages;
@@ -599,6 +740,7 @@ mod panels;
 #[cfg(test)]
 mod tests;
 
+pub use activity::{Playing, activity_line, playing};
 pub use components::{ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollItem};
 use components::{component_items, deactivate, poll_item};
 #[cfg(test)]

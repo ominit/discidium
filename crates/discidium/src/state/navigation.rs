@@ -5,6 +5,7 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.place = Place::Home;
             client.leave_channel();
+            client.settings = None;
             client.search = None;
             client.refresh();
         }
@@ -16,16 +17,34 @@ impl State {
         };
         client.place = Place::Guild(guild);
         client.leave_channel();
+        client.settings = None;
         client.search = None;
         client.refresh();
-        let first = client
-            .snapshot
-            .channels
-            .iter()
-            .find(|item| item.openable)
-            .map(|item| item.id);
-        if let Some(first) = first {
-            client.open(first);
+        let openable = |item: &&crate::snapshot::ChannelItem| item.openable;
+        let channels = &client.snapshot.channels;
+        let last = client
+            .last_channels
+            .get(&guild)
+            .copied()
+            .filter(|last| client.session.cache().channel(*last).is_some());
+        let next = last.or_else(|| {
+            channels
+                .iter()
+                .filter(openable)
+                .find(|item| item.look != crate::snapshot::ChannelLook::Voice)
+                .or_else(|| channels.iter().find(openable))
+                .map(|item| item.id)
+        });
+        if let Some(next) = next {
+            client.open(next);
+        }
+    }
+
+    pub fn open_direct(&mut self, channel: ChannelId) {
+        if let Some(client) = self.client_mut() {
+            client.leave_channel();
+            client.place = Place::Home;
+            client.open(channel);
         }
     }
 
@@ -33,11 +52,34 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.place = Place::Home;
             client.leave_channel();
-            client.settings_open = false;
+            client.settings = None;
+            client.search = None;
             if let Some(tab) = tab {
                 client.friends_tab = tab;
             }
             client.refresh();
+        }
+    }
+
+    pub fn friend_search(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => &mut client.friend_search,
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn reveal_account(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.revealed_account = !client.revealed_account;
+        }
+    }
+
+    pub fn toggle_plugin_options(&mut self, plugin: &'static str) {
+        if let Some(client) = self.client_mut() {
+            client.open_plugin = match client.open_plugin {
+                Some(open) if open == plugin => None,
+                Some(_) | None => Some(plugin),
+            };
         }
     }
 
@@ -74,10 +116,15 @@ impl State {
 
     pub fn block(&mut self, user: discidium_core::model::UserId) {
         if let Some(client) = self.client_mut() {
-            if client.confirm_block {
-                client.session.block(user);
-            }
-            client.confirm_block = !client.confirm_block;
+            client.context = None;
+            client.confirm = Some(Confirm::Block(user));
+        }
+    }
+
+    pub fn unfriend(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client_mut() {
+            client.context = None;
+            client.confirm = Some(Confirm::Unfriend(user));
         }
     }
 
@@ -87,25 +134,91 @@ impl State {
         }
     }
 
-    pub fn open_profile(&mut self, user: discidium_core::model::UserId) {
+    pub fn open_profile(&mut self, user: discidium_core::model::UserId, spot: Spot) {
         if let Some(client) = self.client_mut() {
-            client.profile = (client.profile != Some(user)).then_some(user);
-            client.confirm_block = false;
-            if client.profile.is_some() {
-                let guild = match client.place {
-                    Place::Guild(guild) => Some(guild),
-                    Place::Home => None,
-                };
-                client.session.load_profile(user, guild);
-            }
+            client.profile = Some(user);
+            client.context = None;
+            client.spot = spot;
+            client.menu = None;
+            let guild = match client.place {
+                Place::Guild(guild) => Some(guild),
+                Place::Home => None,
+            };
+            client.session.load_profile(user, guild);
             client.refresh();
         }
     }
 
-    pub fn open_context(&mut self, target: ContextTarget) {
+    pub fn close_profile(&mut self) {
         if let Some(client) = self.client_mut() {
-            client.context = (client.context != Some(target)).then_some(target);
-            client.confirm_leave = None;
+            client.profile = None;
+            client.refresh();
+        }
+    }
+
+    pub fn open_context(&mut self, target: ContextTarget, spot: Spot) {
+        if let Some(client) = self.client_mut() {
+            client.context = Some(target);
+            client.spot = spot;
+        }
+    }
+
+    pub fn close_confirm(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.confirm = None;
+        }
+    }
+
+    pub fn confirm(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        match client.confirm.take() {
+            Some(Confirm::Delete(message)) => {
+                if let Some(channel) = client.channel {
+                    client.session.delete_message(channel, message);
+                }
+            }
+            Some(Confirm::Leave(guild)) => client.session.leave_guild(guild),
+            Some(Confirm::Block(user)) => client.session.block(user),
+            Some(Confirm::Unfriend(user)) => client.session.remove_relationship(user),
+            None => {}
+        }
+    }
+
+    pub fn toggle_category(&mut self, category: ChannelId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Place::Guild(guild) = client.place else {
+            return;
+        };
+        let collapsed = client.session.cache().is_collapsed(category);
+        client.session.set_collapsed(guild, category, !collapsed);
+        client.refresh();
+    }
+
+    pub fn close_dm(&mut self, channel: ChannelId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        client.session.close_dm(channel);
+        if client.channel == Some(channel) {
+            client.leave_channel();
+        }
+        client.refresh();
+    }
+
+    pub fn scrolled_to_bottom(&mut self, at_bottom: bool) {
+        if let Some(client) = self.client_mut() {
+            client.at_bottom = at_bottom;
+        }
+    }
+
+    pub fn reload_history(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.load_open_channel();
         }
     }
 
@@ -140,13 +253,8 @@ impl State {
         let Some(client) = self.client_mut() else {
             return;
         };
-        if client.confirm_leave == Some(guild) {
-            client.confirm_leave = None;
-            client.context = None;
-            client.session.leave_guild(guild);
-        } else {
-            client.confirm_leave = Some(guild);
-        }
+        client.context = None;
+        client.confirm = Some(Confirm::Leave(guild));
     }
 
     pub fn open_join(&mut self) {
@@ -211,6 +319,7 @@ impl State {
         match target {
             ContextTarget::Guild(guild) => client.session.mark_guild_read(guild),
             ContextTarget::Channel(channel) => client.session.ack(channel),
+            ContextTarget::Friend(_) => {}
         }
         client.refresh();
     }
@@ -234,6 +343,7 @@ impl State {
                     client.session.set_channel_muted(guild, channel, !muted);
                 }
             }
+            ContextTarget::Friend(_) => {}
         }
         client.refresh();
     }
@@ -274,6 +384,18 @@ impl State {
             client.composer.focused = true;
             return true;
         }
+        if client.group.take().is_some() {
+            return true;
+        }
+        if client.confirm.take().is_some() || client.lightbox.take().is_some() {
+            return true;
+        }
+        if std::mem::take(&mut client.status_menu) {
+            return true;
+        }
+        if client.settings.take().is_some() {
+            return true;
+        }
         client.forwarding = None;
         if client.emoji.take().is_some() {
             client.composer.focused = true;
@@ -284,8 +406,6 @@ impl State {
         }
 
         if client.menu.take().is_some() {
-            client.confirm_delete = None;
-            client.react_picker = None;
             return true;
         }
         if client.profile.take().is_some() {
@@ -435,9 +555,12 @@ impl State {
         }
     }
 
-    pub fn toggle_settings(&mut self) {
+    pub fn show_settings(&mut self, page: Option<SettingsPage>) {
         if let Some(client) = self.client_mut() {
-            client.settings_open = !client.settings_open;
+            client.settings = page;
+            client.revealed_account = false;
+            client.open_plugin = None;
+            client.status_menu = false;
         }
     }
 

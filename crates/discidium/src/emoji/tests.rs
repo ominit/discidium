@@ -4,7 +4,12 @@ use super::*;
 
 fn panel(query: &str) -> Panel {
     let cache = crate::demo::cache(&Recording::demo());
-    let mut panel = Panel::new(Purpose::Compose, Some(GuildId::new(2000)), &cache);
+    let mut panel = Panel::new(
+        Purpose::Compose,
+        Tab::Emoji,
+        Some(GuildId::new(2000)),
+        &cache,
+    );
     panel.query = TextEdit::new(query);
     panel.refresh(&cache);
     panel

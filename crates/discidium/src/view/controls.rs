@@ -1,0 +1,353 @@
+use discidium_core::model::{ServerTag, Status};
+use rune::{Align, Color, Cursor, El, Icon, Side, Tx, col, el, icon, row, text};
+
+use super::avatar;
+use crate::icons;
+use crate::images::Images;
+use crate::palette::{BODY, BODY_STRONG, LABEL, NAME, Palette, SMALL, SMALL_STRONG};
+use crate::state::{Spot, State};
+
+const SPOT: &str = "popover-spot";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Primary,
+    Secondary,
+    Danger,
+}
+
+pub(super) fn button(key: impl Into<String>, label: &str, tone: Tone, p: &Palette) -> El {
+    let (fill, ink) = match tone {
+        Tone::Primary => (p.accent, Color::WHITE),
+        Tone::Secondary => (p.selected, p.text),
+        Tone::Danger => (p.danger, Color::WHITE),
+    };
+    row()
+        .key(key.into())
+        .h(34.0)
+        .px(14.0)
+        .center()
+        .radius(8.0)
+        .fill(fill)
+        .hover(p.hover)
+        .press(p.selected)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .child(text(label.to_owned()).font(SMALL_STRONG).color(ink))
+}
+
+pub(super) fn text_button(key: impl Into<String>, label: &str, p: &Palette) -> El {
+    row()
+        .key(key.into())
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .hover_group()
+        .child(
+            text(label.to_owned())
+                .font(SMALL_STRONG)
+                .color(p.link)
+                .group_color(p.heading),
+        )
+}
+
+pub(super) fn icon_button(
+    key: impl Into<String>,
+    label: &str,
+    glyph: &'static Icon,
+    size: f32,
+    p: &Palette,
+) -> El {
+    el().key(key.into())
+        .size(size, size)
+        .radius(8.0)
+        .center()
+        .hover(p.hover)
+        .press(p.selected)
+        .hover_group()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .help(label.to_owned())
+        .focusable(true)
+        .child(
+            icon(glyph, (size * 0.62).round())
+                .color(p.muted)
+                .group_color(p.heading),
+        )
+}
+
+pub(super) fn section(label: &str, p: &Palette) -> El {
+    text(label.to_owned()).font(LABEL).color(p.muted)
+}
+
+pub(super) fn divider(p: &Palette) -> El {
+    el().w_full().h(1.0).fill(p.separator)
+}
+
+pub(super) fn status_dot(status: Status, size: f32, ring: Color, p: &Palette) -> El {
+    let inner = el()
+        .size(size, size)
+        .radius(size / 2.0)
+        .fill(p.status(status))
+        .role("img")
+        .label(crate::format::status_label(status));
+    let inner = match status {
+        Status::Online => inner,
+        Status::Idle => inner.child(
+            el().size(size * 0.7, size * 0.7)
+                .radius(size * 0.35)
+                .fill(ring)
+                .absolute(-size * 0.08, -size * 0.08),
+        ),
+        Status::Dnd => inner.center().child(
+            el().size(size * 0.58, size * 0.2)
+                .radius(size * 0.1)
+                .fill(ring),
+        ),
+        Status::Invisible | Status::Offline | Status::Unknown => inner.center().child(
+            el().size(size * 0.46, size * 0.46)
+                .radius(size * 0.23)
+                .fill(ring),
+        ),
+    };
+    el().size(size + 6.0, size + 6.0)
+        .radius(size / 2.0 + 3.0)
+        .center()
+        .fill(ring)
+        .child(inner.clip_rounded(size / 2.0))
+}
+
+pub(super) struct Face<'a> {
+    pub initials: &'a str,
+    pub seed: u64,
+    pub image: Option<&'a rune::image::Image>,
+    pub status: Option<Status>,
+}
+
+pub(super) fn face(face: &Face<'_>, size: f32, ring: Color, p: &Palette) -> El {
+    let picture = avatar(face.initials, face.seed, size, face.image);
+    let Some(status) = face.status else {
+        return picture;
+    };
+    let dot = (size * 0.31).round().max(8.0);
+    el().size(size, size)
+        .child(picture)
+        .child(status_dot(status, dot, ring, p).absolute(size - dot - 3.0, size - dot - 3.0))
+}
+
+pub(super) fn switch(
+    key: &str,
+    label: &str,
+    on: bool,
+    p: &Palette,
+    toggle: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key.to_owned())
+        .size(40.0, 24.0)
+        .radius(12.0)
+        .fill(if on { p.accent } else { p.selected })
+        .cursor(Cursor::Pointer)
+        .role("switch")
+        .label(label.to_owned())
+        .checked(on)
+        .focusable(true)
+        .on_press(toggle)
+        .child(
+            el().size(18.0, 18.0)
+                .radius(9.0)
+                .fill(Color::WHITE)
+                .absolute(if on { 19.0 } else { 3.0 }, 3.0),
+        )
+}
+
+pub(super) fn spot(at: Spot) -> El {
+    el().key(SPOT).size(1.0, 1.0).absolute(at.x, at.y)
+}
+
+pub(super) fn popover(key: &str, p: &Palette) -> El {
+    col()
+        .key(key.to_owned())
+        .radius(10.0)
+        .fill(p.popover)
+        .border(1.0, p.outline)
+        .shadow(8.0, 24.0, p.shadow)
+}
+
+pub(super) fn at_spot(overlay: El, side: Side) -> El {
+    overlay.anchored_fit(SPOT, side, Align::Start, 8.0)
+}
+
+pub(super) fn menu(key: &str, p: &Palette) -> El {
+    popover(key, p).w(228.0).padding(6.0).gap(2.0).role("menu")
+}
+
+pub(super) fn menu_item(
+    key: impl Into<String>,
+    label: &str,
+    glyph: Option<&'static Icon>,
+    danger: bool,
+    p: &Palette,
+) -> El {
+    let ink = if danger { p.danger_text } else { p.text };
+    let mut item = row()
+        .key(key.into())
+        .w_full()
+        .h(34.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .hover(p.selected)
+        .cursor(Cursor::Pointer)
+        .role("menuitem")
+        .label(label.to_owned())
+        .focusable(true)
+        .child(
+            text(label.to_owned())
+                .font(SMALL_STRONG)
+                .color(ink)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        );
+    if let Some(glyph) = glyph {
+        item = item.child(icon(glyph, 16.0).color(if danger { p.danger_text } else { p.muted }));
+    }
+    item
+}
+
+pub(super) fn menu_divider(p: &Palette) -> El {
+    el().w_full()
+        .h(9.0)
+        .px(4.0)
+        .center()
+        .child(el().w_full().h(1.0).fill(p.separator))
+}
+
+pub(super) fn dialog(
+    key: &str,
+    label: &str,
+    p: &Palette,
+    close: impl Fn(&mut State) + Copy + 'static,
+    card: El,
+) -> El {
+    col()
+        .key(format!("{key}-overlay"))
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .padding(24.0)
+        .fill(p.scrim)
+        .role("dialog")
+        .label(label.to_owned())
+        .modal(true, close)
+        .on_background_press(close)
+        .child(
+            card.key(key.to_owned())
+                .on_background_press(|_s: &mut State| {})
+                .radius(12.0)
+                .fill(p.card)
+                .border(1.0, p.outline)
+                .shadow(12.0, 40.0, p.shadow),
+        )
+}
+
+pub(super) fn panel_header(
+    title: &str,
+    close_key: &str,
+    close_label: &str,
+    p: &Palette,
+    close: impl Fn(&mut State) + 'static,
+) -> El {
+    row()
+        .w_full()
+        .h(48.0)
+        .pl(16.0)
+        .pr(8.0)
+        .center_y()
+        .justify_between()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .child(text(title.to_owned()).font(NAME).color(p.heading))
+        .child(icon_button(close_key, close_label, &icons::CLOSE, 32.0, p).on_press(close))
+}
+
+pub(super) fn empty(glyph: &'static Icon, title: &str, detail: &str, p: &Palette) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .center()
+        .padding(32.0)
+        .gap(8.0)
+        .child(
+            el().size(64.0, 64.0)
+                .radius(32.0)
+                .center()
+                .fill(p.card)
+                .mb(8.0)
+                .child(icon(glyph, 28.0).color(p.muted)),
+        )
+        .child(text(title.to_owned()).font(NAME).color(p.heading))
+        .child(
+            text(detail.to_owned())
+                .font(BODY)
+                .color(p.muted)
+                .wrap()
+                .max_w(380.0)
+                .align(Align::Center),
+        )
+}
+
+pub(super) fn spinner(size: f32, p: &Palette) -> El {
+    icon(&icons::SPINNER, size)
+        .color(p.muted)
+        .role("progressbar")
+        .label("Loading")
+        .looping(rune::LoopSpec::rotation(1.0))
+}
+
+pub(super) fn tag(label: &str, fill: Color) -> El {
+    row().h(16.0).px(5.0).radius(4.0).center().fill(fill).child(
+        text(label.to_owned())
+            .font(crate::palette::BADGE)
+            .color(Color::WHITE),
+    )
+}
+
+pub(super) fn server_tag(tag: &ServerTag, images: &Images, p: &Palette) -> El {
+    let badge = tag.badge.as_deref().and_then(|url| images.get(url));
+    row()
+        .h(16.0)
+        .px(4.0)
+        .gap(3.0)
+        .radius(4.0)
+        .center_y()
+        .fill(p.selected)
+        .role("img")
+        .label(format!("Server tag {}", tag.text))
+        .children(badge.map(|image| el().size(12.0, 12.0).pixels(image.pixels())))
+        .child(
+            text(tag.text.as_str())
+                .font(crate::palette::BADGE)
+                .color(p.text),
+        )
+}
+
+pub(super) fn strong(value: &str, p: &Palette) -> El {
+    text(value.to_owned()).font(BODY_STRONG).color(p.heading)
+}
+
+pub(super) fn note(value: &str, p: &Palette) -> El {
+    text(value.to_owned()).font(SMALL).color(p.muted).wrap()
+}
+
+pub(super) fn open_url(url: &str, tx: &mut Tx) {
+    if let Err(error) = tx.open_url(url) {
+        tracing::warn!(%error, "could not open the link");
+    }
+}

@@ -2,6 +2,8 @@ use discidium_core::Cache;
 use discidium_core::model::{Channel, ChannelId};
 use rune::TextEdit;
 
+use crate::snapshot::{ChannelLook, channel_look};
+
 const LIMIT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -9,6 +11,9 @@ pub struct Hit {
     pub channel: ChannelId,
     pub label: String,
     pub place: String,
+    pub look: ChannelLook,
+    pub seed: u64,
+    pub avatar: Option<String>,
 }
 
 pub struct Switcher {
@@ -72,10 +77,18 @@ pub fn search(cache: &Cache, query: &str) -> Vec<Hit> {
         .enumerate()
         .filter_map(|(order, channel)| {
             let label = cache.channel_label(channel);
+            let recipients = cache.recipients(channel);
+            let only = match recipients.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            };
             let hit = Hit {
                 channel: channel.id,
-                place: "Direct message".to_owned(),
+                place: "Direct messages".to_owned(),
                 label,
+                look: channel_look(channel),
+                seed: only.map_or(channel.id.get(), |user| user.id.get()),
+                avatar: only.and_then(|user| user.avatar_url(96)),
             };
             Some((
                 rank(&hit.label)?,
@@ -98,6 +111,9 @@ pub fn search(cache: &Cache, query: &str) -> Vec<Hit> {
                 channel: channel.id,
                 place: guild.name.clone().unwrap_or_default(),
                 label,
+                look: channel_look(channel),
+                seed: channel.id.get(),
+                avatar: None,
             };
             let position = u32::try_from(channel.position.unwrap_or_default()).unwrap_or_default();
             Some((rank(&hit.label)?, order + 1, position, hit))

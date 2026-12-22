@@ -52,6 +52,12 @@ pub(super) struct Reply {
     pub allowed_mentions: Option<Value>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum OutgoingFile {
+    Path(std::path::PathBuf),
+    Ready(Upload),
+}
+
 impl Session {
     pub(super) fn reply(&self, channel: ChannelId, reply_to: Option<ReplyTo>) -> Reply {
         let Some(reply) = reply_to else {
@@ -80,15 +86,22 @@ impl Session {
         &self,
         channel: ChannelId,
         content: String,
-        paths: Vec<std::path::PathBuf>,
+        outgoing: Vec<OutgoingFile>,
         reply_to: Option<ReplyTo>,
     ) {
         self.stop_typing(channel);
         let reply = self.reply(channel, reply_to);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
-            let mut files = Vec::with_capacity(paths.len());
-            for path in paths {
+            let mut files = Vec::with_capacity(outgoing.len());
+            for file in outgoing {
+                let path = match file {
+                    OutgoingFile::Path(path) => path,
+                    OutgoingFile::Ready(upload) => {
+                        files.push(upload);
+                        continue;
+                    }
+                };
                 let name = path.file_name().map_or_else(
                     || "file".to_owned(),
                     |name| name.to_string_lossy().into_owned(),
@@ -100,6 +113,7 @@ impl Session {
                             action: format!("read {name}"),
                             error: error.to_string(),
                         });
+                        shared.publish(&ClientEvent::UploadFinished { channel });
                         return;
                     }
                 }
@@ -253,6 +267,7 @@ impl Session {
             }),
             allowed_mentions: None,
             attachments: Vec::new(),
+            sticker_ids: Vec::new(),
         };
         self.background_request(
             Endpoint::CreateMessage {
@@ -379,6 +394,7 @@ async fn upload(
         message_reference: reply.reference,
         allowed_mentions: reply.allowed_mentions,
         attachments: Vec::new(),
+        sticker_ids: Vec::new(),
     };
     let sent = match shared.kind {
         AccountKind::Bot => {
@@ -414,6 +430,7 @@ async fn upload(
             error: error.to_string(),
         }),
     }
+    shared.publish(&ClientEvent::UploadFinished { channel });
 }
 
 async fn store(

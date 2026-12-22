@@ -22,7 +22,7 @@ fn reads_folders_from_the_settings_proto() {
     let loose = field(1, &fixed64s(&[13]));
     let mut folders = field(1, &folder);
     folders.extend(field(1, &loose));
-    let mut status = field(1, b"online");
+    let mut status = field(1, &field(1, b"online"));
     status.extend(field(2, &field(1, b"building things")));
     let mut message = field(11, &status);
     message.extend(field(14, &folders));
@@ -86,4 +86,32 @@ fn reads_legacy_json_folders() {
     assert_eq!(folders.len(), 2);
     assert_eq!(folders.first().unwrap().id, Some(42));
     assert_eq!(folders.get(1).unwrap().guilds, vec![GuildId::new(13)]);
+}
+
+#[test]
+fn changing_one_status_field_keeps_the_others() {
+    let mut status = field(1, &field(1, b"dnd"));
+    status.extend(field(2, &field(1, b"busy")));
+    status.extend(field(3, &[0x08, 0x01]));
+    let saved = STANDARD.encode(field(11, &status));
+
+    let mut settings = UserSettings::from_proto(&saved).unwrap();
+    assert_eq!(settings.status, Some(Status::Dnd));
+    settings.custom_status = Some("free".to_owned());
+    let mut expected = field(1, &field(1, b"dnd"));
+    expected.extend(field(2, &field(1, b"free")));
+    expected.extend(field(3, &[0x08, 0x01]));
+    assert_eq!(
+        settings.status_only().to_proto(),
+        STANDARD.encode(field(11, &expected))
+    );
+
+    settings.custom_status = None;
+    settings.status = Some(Status::Idle);
+    let mut expected = field(1, &field(1, b"idle"));
+    expected.extend(field(3, &[0x08, 0x01]));
+    assert_eq!(
+        settings.status_only().to_proto(),
+        STANDARD.encode(field(11, &expected))
+    );
 }

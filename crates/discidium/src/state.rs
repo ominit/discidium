@@ -116,6 +116,52 @@ pub enum Draft {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Default for Spot {
+    fn default() -> Self {
+        Self { x: 360.0, y: 160.0 }
+    }
+}
+
+impl Spot {
+    pub fn of(tx: &Tx) -> Self {
+        tx.press_point().map_or_else(Self::default, |point| Self {
+            x: point.window_x,
+            y: point.window_y,
+        })
+    }
+}
+
+impl From<rune::PointerPress> for Spot {
+    fn from(press: rune::PointerPress) -> Self {
+        Self {
+            x: press.x,
+            y: press.y,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirm {
+    Delete(MessageId),
+    Leave(GuildId),
+    Block(discidium_core::model::UserId),
+    Unfriend(discidium_core::model::UserId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsPage {
+    Account,
+    Appearance,
+    Notifications,
+    Plugins,
+}
+
 pub struct ClientScreen {
     pub session: Session,
     pub connection: ConnectionState,
@@ -123,7 +169,14 @@ pub struct ClientScreen {
     pub channel: Option<ChannelId>,
     pub composer: TextEdit,
     pub snapshot: Snapshot,
-    pub settings_open: bool,
+    pub settings: Option<SettingsPage>,
+    pub spot: Spot,
+    pub confirm: Option<Confirm>,
+    pub files: Vec<files::StagedFile>,
+    pub uploading: usize,
+    pub history_error: Option<(ChannelId, String)>,
+    pub at_bottom: bool,
+    last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
     pub draft: Draft,
     pub menu: Option<MessageId>,
     pub status_menu: bool,
@@ -133,7 +186,6 @@ pub struct ClientScreen {
     pub open_folders: std::collections::BTreeSet<i64>,
     drafts: std::collections::BTreeMap<ChannelId, TextEdit>,
     pub join: Option<JoinDialog>,
-    pub confirm_leave: Option<GuildId>,
     hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
     pub search_field: TextEdit,
@@ -143,19 +195,21 @@ pub struct ClientScreen {
     jump: Option<Jump>,
     pub context: Option<ContextTarget>,
     pub profile: Option<discidium_core::model::UserId>,
-    pub confirm_block: bool,
-    pub react_picker: Option<MessageId>,
     pub emoji: Option<crate::emoji::Panel>,
     pub form: Option<crate::form::Form>,
     pub forwarding: Option<(ChannelId, MessageId)>,
     pub show_blocked: bool,
     pub friends_tab: crate::snapshot::FriendsTab,
     pub friend_field: TextEdit,
+    pub friend_search: TextEdit,
+    pub group: Option<GroupDialog>,
+    shown_minute: u64,
+    pub revealed_account: bool,
+    pub open_plugin: Option<&'static str>,
     pub completion: Option<completion::Completion>,
     completion_key: Option<(String, (usize, usize))>,
     completion_dismissed: Option<usize>,
     unread_from: Option<MessageId>,
-    pub confirm_delete: Option<MessageId>,
     pub notice: Option<String>,
     seen_version: Option<u64>,
     last_draft: String,
@@ -168,6 +222,12 @@ pub struct ClientScreen {
 pub enum ContextTarget {
     Guild(GuildId),
     Channel(ChannelId),
+    Friend(discidium_core::model::UserId),
+}
+
+pub struct GroupDialog {
+    pub query: TextEdit,
+    pub chosen: Vec<discidium_core::model::UserId>,
 }
 
 const UNREAD_JUMP_AFTER: usize = 8;
@@ -235,6 +295,8 @@ pub struct State {
     pub platform_indicators: bool,
     pub compact: bool,
     pub desktop_notifications: bool,
+    pub show_members: bool,
+    staged_files: u64,
     pub images: Images,
     pub games: Games,
     started: Instant,
@@ -285,6 +347,8 @@ impl State {
             platform_indicators: saved.platform_indicators,
             compact: saved.compact,
             desktop_notifications: saved.desktop_notifications,
+            show_members: saved.show_members,
+            staged_files: 0,
             images,
             games: Games::new(saved.share_games),
             started: Instant::now(),
@@ -395,6 +459,7 @@ impl State {
         }
         if let Screen::Client(client) = &self.screen
             && client.connection == ConnectionState::Connected
+            && self.games.sharing
         {
             self.games.fetch_detectable(
                 &client.session,
@@ -422,9 +487,19 @@ impl State {
         }
         if let Some(panel) = client.emoji.as_mut() {
             changed |= panel.refresh(&client.session.cache());
+            if panel.tab == crate::emoji::Tab::Gifs {
+                let now = Instant::now();
+                if let Some(query) = panel.gifs.typing(&panel.query.text, now) {
+                    client.session.load_gifs(query);
+                }
+                if let Some(due) = panel.gifs.due() {
+                    tx.wake_after(due.saturating_duration_since(now));
+                }
+            }
         }
         if let Some(channel) = client.channel
             && client.hold_ack != Some(channel)
+            && !client.is_locked()
             && client.is_watching(channel)
         {
             client.session.ack(channel);
@@ -459,6 +534,18 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         changed |= client.follow_jump(tx);
+        if client.channel.is_none()
+            && client
+                .snapshot
+                .friends
+                .iter()
+                .any(|item| item.playing.is_some())
+        {
+            tx.wake_after(Duration::from_mins(1));
+            let minute = unix_ms() / 60_000;
+            changed |= client.shown_minute != minute;
+            client.shown_minute = minute;
+        }
         if client.pins_open
             && let Some(channel) = client.channel
             && client.session.cache().pins(channel).is_none()
@@ -529,6 +616,31 @@ impl State {
                         .flat_map(|completion| &completion.items)
                         .filter_map(|item| item.avatar.clone()),
                 )
+                .chain(
+                    snapshot
+                        .friends
+                        .iter()
+                        .filter_map(|item| item.playing.as_ref()?.image.clone()),
+                )
+                .chain(
+                    snapshot
+                        .friends
+                        .iter()
+                        .filter_map(|item| item.tag.as_ref())
+                        .chain(
+                            snapshot
+                                .channels
+                                .iter()
+                                .filter_map(|item| item.tag.as_ref()),
+                        )
+                        .chain(snapshot.profile.iter().filter_map(|item| item.tag.as_ref()))
+                        .chain(messages.clone().filter_map(|item| item.author_tag.as_ref()))
+                        .chain(snapshot.members.iter().filter_map(|row| match row {
+                            crate::snapshot::MemberRow::Member { tag, .. } => tag.as_ref(),
+                            crate::snapshot::MemberRow::Group { .. } => None,
+                        }))
+                        .filter_map(|tag| tag.badge.clone()),
+                )
                 .chain(client.composer.pills().filter_map(|(_, tag)| {
                     let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
                     crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
@@ -543,6 +655,23 @@ impl State {
                         .channels
                         .iter()
                         .filter_map(|item| item.avatar.clone()),
+                )
+                .chain(
+                    snapshot
+                        .friends
+                        .iter()
+                        .filter_map(|item| item.avatar.clone()),
+                )
+                .chain(
+                    snapshot
+                        .direct
+                        .iter()
+                        .filter_map(|item| item.avatar.clone()),
+                )
+                .chain(
+                    messages
+                        .clone()
+                        .filter_map(|message| message.reply.as_ref()?.avatar.clone()),
                 )
                 .chain(
                     snapshot
@@ -679,7 +808,24 @@ impl State {
         if let ClientEvent::RequestFailed { action, error } = &event {
             client.notice = Some(format!("Couldn't {action}: {error}"));
         }
+        if let ClientEvent::HistoryFailed { channel, error } = &event {
+            client.history_error = Some((*channel, error.clone()));
+        }
+        if matches!(event, ClientEvent::UploadFinished { .. }) {
+            client.uploading = client.uploading.saturating_sub(1);
+        }
+        if let ClientEvent::Gateway(gateway) = &event
+            && matches!(gateway.as_ref(), Event::RequiredAction(_))
+            && !client.is_locked()
+        {
+            client.load_open_channel();
+        }
         client.receive_search(&event);
+        if let ClientEvent::GifsLoaded { query, results } = &event
+            && let Some(panel) = &mut client.emoji
+        {
+            panel.gifs.receive(query, results);
+        }
         if let ClientEvent::FormOpened(form) = &event {
             client.open_modal(Arc::clone(form));
         }
@@ -832,7 +978,14 @@ impl State {
             channel: None,
             composer: TextEdit::new(""),
             snapshot: Snapshot::default(),
-            settings_open: false,
+            settings: None,
+            spot: Spot::default(),
+            confirm: None,
+            files: Vec::new(),
+            uploading: 0,
+            history_error: None,
+            at_bottom: true,
+            last_channels: std::collections::BTreeMap::new(),
             draft: Draft::Message,
             menu: None,
             status_menu: false,
@@ -844,7 +997,6 @@ impl State {
             drafts: std::collections::BTreeMap::new(),
 
             join: None,
-            confirm_leave: None,
             hold_ack: None,
             lightbox: None,
             search_field: TextEdit::new(""),
@@ -854,9 +1006,6 @@ impl State {
             jump: None,
             context: None,
             profile: None,
-            confirm_block: false,
-
-            react_picker: None,
             emoji: None,
             form: None,
             forwarding: None,
@@ -864,6 +1013,11 @@ impl State {
 
             friends_tab: crate::snapshot::FriendsTab::default(),
             friend_field: TextEdit::new(""),
+            friend_search: TextEdit::new(""),
+            group: None,
+            shown_minute: 0,
+            revealed_account: false,
+            open_plugin: None,
 
             completion: None,
             completion_key: None,
@@ -871,7 +1025,6 @@ impl State {
 
             unread_from: None,
 
-            confirm_delete: None,
             notice: None,
             seen_version: None,
             last_draft: String::new(),
@@ -998,18 +1151,6 @@ impl ClientScreen {
         if nitro { 4000 } else { 2000 }
     }
 
-    fn too_long(&mut self) -> bool {
-        let used = completion::expand_pills(&self.composer)
-            .trim()
-            .chars()
-            .count();
-        let excess = used.saturating_sub(self.message_limit());
-        if excess > 0 {
-            self.notice = Some(format!("That message is {excess} characters too long."));
-        }
-        excess > 0
-    }
-
     pub fn characters_left(&self) -> Option<i64> {
         let limit = self.message_limit();
         let used = completion::expand_pills(&self.composer).chars().count();
@@ -1019,6 +1160,10 @@ impl ClientScreen {
         i64::try_from(limit)
             .ok()?
             .checked_sub(i64::try_from(used).ok()?)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.session.cache().required_action().is_some()
     }
 
     pub fn message(&self, id: MessageId) -> Option<&crate::snapshot::MessageItem> {
@@ -1076,20 +1221,32 @@ impl ClientScreen {
             self.drafts.remove(&previous);
         }
         self.composer = TextEdit::new("");
+        self.files.clear();
         self.draft = Draft::Message;
     }
 
     fn open(&mut self, channel: ChannelId) {
-        if self.channel != Some(channel) {
-            self.leave_channel();
-            self.show_blocked = false;
-            self.emoji = None;
+        if self.channel == Some(channel) {
+            self.settings = None;
+            self.composer.focused = true;
+            self.load_open_channel();
+            return;
         }
-        self.settings_open = false;
+        self.leave_channel();
+        self.show_blocked = false;
+        self.emoji = None;
+        self.settings = None;
         self.draft = Draft::Message;
         self.menu = None;
-        self.confirm_delete = None;
+        self.confirm = None;
+        self.search = None;
+        self.profile = None;
+        self.history_error = None;
+        self.at_bottom = true;
         self.channel = Some(channel);
+        if let Place::Guild(guild) = self.place {
+            self.last_channels.insert(guild, channel);
+        }
         self.unread_from = self.session.cache().unread_since(channel);
         self.highlight = None;
         self.pins_open = false;
@@ -1106,10 +1263,14 @@ impl ClientScreen {
         self.load_open_channel();
     }
 
-    fn load_open_channel(&self) {
+    fn load_open_channel(&mut self) {
         let Some(channel) = self.channel else {
             return;
         };
+        if self.is_locked() {
+            return;
+        }
+        self.history_error = None;
         if let Place::Guild(guild) = self.place {
             self.session.subscribe_members(guild, channel);
         }
@@ -1211,13 +1372,13 @@ impl ClientScreen {
         }
     }
 
-    fn open_emoji(&mut self, purpose: crate::emoji::Purpose) {
+    fn open_emoji(&mut self, purpose: crate::emoji::Purpose, tab: crate::emoji::Tab) {
         let cache = self.session.cache();
         let guild = self
             .channel
             .and_then(|channel| cache.channel(channel))
             .and_then(|channel| channel.guild_id);
-        let panel = crate::emoji::Panel::new(purpose, guild, &cache);
+        let panel = crate::emoji::Panel::new(purpose, tab, guild, &cache);
         drop(cache);
         self.composer.focused = false;
         self.emoji = Some(panel);
@@ -1293,7 +1454,7 @@ impl ClientScreen {
     }
 }
 
-fn unix_ms() -> u64 {
+pub fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -1304,7 +1465,9 @@ fn unix_ms() -> u64 {
 mod code_login;
 pub mod completion;
 mod emoji;
+pub mod files;
 mod forms;
+pub mod groups;
 mod messages;
 mod navigation;
 mod password_login;

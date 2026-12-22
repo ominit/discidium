@@ -128,7 +128,7 @@ fn replaces_a_pending_message_by_nonce() {
     let mut cache = ready_cache();
     let channel = ChannelId::new(111);
     let nonce = MessageId::new(77);
-    assert!(cache.add_pending(channel, nonce, "hello".to_owned()));
+    assert!(cache.add_pending(channel, nonce, "hello".to_owned(), Vec::new()));
     assert_eq!(
         cache
             .messages(channel)
@@ -156,7 +156,7 @@ fn marks_failed_sends() {
     let mut cache = ready_cache();
     let channel = ChannelId::new(111);
     let nonce = MessageId::new(77);
-    cache.add_pending(channel, nonce, "hello".to_owned());
+    cache.add_pending(channel, nonce, "hello".to_owned(), Vec::new());
     cache.fail_pending(channel, nonce, "blocked".to_owned());
     assert_eq!(
         cache

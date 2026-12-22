@@ -1,27 +1,90 @@
-use rune::{Color, Cursor, El, Tx, col, row, text, text_input};
+use rune::{Color, Cursor, El, Tx, col, icon, row, text, text_input};
 
-use crate::palette::{BODY, Palette, SMALL, TITLE};
+use super::controls::dialog;
+use super::sidebar::channel_icon;
+use crate::images::Images;
+use crate::palette::{BODY_STRONG, Palette, SMALL, TIME, TITLE};
+use crate::snapshot::ChannelLook;
 use crate::state::State;
-use crate::switcher::Switcher;
+use crate::switcher::{Hit, Switcher};
 
-pub(super) fn switcher_panel(switcher: &Switcher, forwarding: bool, p: &Palette) -> El {
+fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
+    let channel = hit.channel;
+    let picture = match hit.look {
+        ChannelLook::Person | ChannelLook::Group => super::avatar(
+            &crate::format::initials(&hit.label),
+            hit.seed,
+            24.0,
+            hit.avatar.as_deref().and_then(|url| images.get(url)),
+        ),
+        look @ (ChannelLook::Text
+        | ChannelLook::Announcement
+        | ChannelLook::Forum
+        | ChannelLook::Voice
+        | ChannelLook::Category
+        | ChannelLook::Thread) => row()
+            .w(24.0)
+            .center()
+            .child(icon(channel_icon(look), 18.0).color(p.muted)),
+    };
+    row()
+        .key(format!("switch-{channel}"))
+        .w_full()
+        .h(42.0)
+        .px(10.0)
+        .gap(12.0)
+        .center_y()
+        .radius(8.0)
+        .fill(if selected {
+            p.selected
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("option")
+        .label(hit.label.clone())
+        .on_press(move |s: &mut State| s.pick(Some(channel)))
+        .child(picture)
+        .child(
+            text(hit.label.as_str())
+                .font(BODY_STRONG)
+                .color(p.heading)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(
+            text(hit.place.as_str())
+                .font(SMALL)
+                .color(p.faint)
+                .truncate(),
+        )
+}
+
+pub(super) fn switcher_panel(
+    switcher: &Switcher,
+    forwarding: bool,
+    images: &Images,
+    p: &Palette,
+) -> El {
+    let (label, prompt) = if forwarding {
+        ("Forward message", "Where should this message go?")
+    } else {
+        ("Find a conversation", "Where would you like to go?")
+    };
     let input = text_input(&switcher.query, TITLE)
         .single_line()
         .key("switcher-input")
         .label("Channel or person")
-        .placeholder(
-            if forwarding {
-                "Where should this message go?"
-            } else {
-                "Where would you like to go?"
-            },
-            p.faint,
-        )
-        .color(p.text)
+        .placeholder(prompt, p.faint)
+        .color(p.heading)
         .w_full()
-        .padding(12.0)
-        .radius(8.0)
-        .fill(p.input)
+        .padding(14.0)
+        .radius(10.0)
+        .fill(p.chat)
+        .border(1.0, p.outline)
         .on_edit(|s: &mut State| s.switcher_field())
         .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
             if event.key == rune::Key::Up {
@@ -35,50 +98,41 @@ pub(super) fn switcher_panel(switcher: &Switcher, forwarding: bool, p: &Palette)
             }
         })
         .on_submit(|s: &mut State, _tx| s.pick(None));
-    let hits = switcher.hits.iter().enumerate().map(|(index, hit)| {
-        let channel = hit.channel;
-        row()
-            .key(format!("switch-{channel}"))
-            .w_full()
-            .h(40.0)
-            .px(12.0)
-            .gap(12.0)
-            .center_y()
-            .radius(4.0)
-            .fill(if index == switcher.selected {
-                p.selected
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(p.hover)
-            .cursor(Cursor::Pointer)
-            .role("button")
-            .label(hit.label.clone())
-            .on_press(move |s: &mut State| s.pick(Some(channel)))
-            .child(text(hit.label.as_str()).font(BODY).color(p.text).truncate())
-            .child(
-                text(hit.place.as_str())
-                    .font(SMALL)
-                    .color(p.faint)
-                    .truncate(),
-            )
-    });
-    col()
-        .key("switcher")
-        .w_full()
-        .max_w(640.0)
-        .self_center()
-        .padding(24.0)
-        .gap(8.0)
-        .child(input)
-        .children(hits)
-        .child(
-            text(if forwarding {
-                "Pick a channel or person to forward to, or press Escape to cancel."
-            } else {
-                "Ctrl+K or Cmd+K opens this. Use the arrow keys and Enter, or Escape to close."
-            })
-            .font(SMALL)
-            .color(p.faint),
-        )
+    let mut card = col()
+        .w(580.0)
+        .padding(16.0)
+        .gap(2.0)
+        .child(input.mb(8.0))
+        .children(
+            switcher
+                .hits
+                .iter()
+                .enumerate()
+                .map(|(index, hit)| hit_row(hit, index == switcher.selected, images, p)),
+        );
+    if switcher.hits.is_empty() {
+        card = card.child(
+            text("Nothing by that name")
+                .font(SMALL)
+                .color(p.muted)
+                .px(10.0)
+                .py(12.0),
+        );
+    }
+    card = card.child(
+        text("Use the arrow keys and Enter to choose. Ctrl+K opens this from anywhere.")
+            .font(TIME)
+            .color(p.faint)
+            .px(10.0)
+            .pt(10.0),
+    );
+    dialog(
+        "switcher",
+        label,
+        p,
+        |s: &mut State| {
+            s.escape();
+        },
+        card,
+    )
 }

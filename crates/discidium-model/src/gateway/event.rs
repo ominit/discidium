@@ -2,10 +2,10 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, LegacyUserSettings,
-    Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate, PollVote, Presence,
-    ReactionEmoji, ReadState, Relationship, Role, RoleId, Status, ThreadMember, User, UserId,
-    UserSettings, VoiceState,
+    Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, GuildSticker,
+    LegacyUserSettings, Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate,
+    PollVote, Presence, ReactionEmoji, ReadState, Relationship, Role, RoleId, Status, ThreadMember,
+    User, UserId, UserSettings, VoiceState,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -38,6 +38,8 @@ pub struct Ready {
     pub user_settings: Option<LegacyUserSettings>,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub qos_token: Option<String>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub required_action: Option<String>,
 }
 
 impl Ready {
@@ -47,6 +49,12 @@ impl Ready {
             .and_then(UserSettings::from_proto)
             .or_else(|| self.user_settings.clone().map(UserSettings::from))
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RequiredActionUpdate {
+    #[serde(default)]
+    pub required_action: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -186,6 +194,13 @@ pub struct GuildEmojisUpdate {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildStickersUpdate {
+    pub guild_id: GuildId,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub stickers: Vec<GuildSticker>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ThreadMembersUpdate {
     pub id: ChannelId,
     #[serde(default)]
@@ -218,6 +233,7 @@ pub enum Event {
     ThreadMembersUpdate(Box<ThreadMembersUpdate>),
     UserSettingsProtoUpdate(Box<SettingsProtoUpdate>),
     GuildEmojisUpdate(Box<GuildEmojisUpdate>),
+    GuildStickersUpdate(Box<GuildStickersUpdate>),
     RelationshipAdd(Box<Relationship>),
     RelationshipUpdate(Box<Relationship>),
     RelationshipRemove(Box<Relationship>),
@@ -237,6 +253,8 @@ pub enum Event {
     TypingStart(TypingStart),
     PresenceUpdate(Box<Presence>),
     PassiveUpdate(Box<PassiveUpdate>),
+    UserUpdate(Box<User>),
+    RequiredAction(RequiredActionUpdate),
     Unknown { name: String, data: Box<RawValue> },
 }
 
@@ -269,6 +287,7 @@ impl Event {
             "THREAD_MEMBER_UPDATE" => Self::ThreadMemberUpdate(serde_json::from_str(json)?),
             "THREAD_MEMBERS_UPDATE" => Self::ThreadMembersUpdate(serde_json::from_str(json)?),
             "GUILD_EMOJIS_UPDATE" => Self::GuildEmojisUpdate(serde_json::from_str(json)?),
+            "GUILD_STICKERS_UPDATE" => Self::GuildStickersUpdate(serde_json::from_str(json)?),
             "RELATIONSHIP_ADD" => Self::RelationshipAdd(serde_json::from_str(json)?),
             "RELATIONSHIP_UPDATE" => Self::RelationshipUpdate(serde_json::from_str(json)?),
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(serde_json::from_str(json)?),
@@ -299,6 +318,8 @@ impl Event {
             "MESSAGE_ACK" => Self::MessageAck(serde_json::from_str(json)?),
             "TYPING_START" => Self::TypingStart(serde_json::from_str(json)?),
             "PRESENCE_UPDATE" => Self::PresenceUpdate(serde_json::from_str(json)?),
+            "USER_UPDATE" => Self::UserUpdate(serde_json::from_str(json)?),
+            "USER_REQUIRED_ACTION_UPDATE" => Self::RequiredAction(serde_json::from_str(json)?),
             "PASSIVE_UPDATE_V2" => Self::PassiveUpdate(serde_json::from_str(json)?),
             other => Self::unknown(other, data),
         })
@@ -333,6 +354,7 @@ impl Event {
             Self::ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
             Self::UserSettingsProtoUpdate(_) => "USER_SETTINGS_PROTO_UPDATE",
             Self::GuildEmojisUpdate(_) => "GUILD_EMOJIS_UPDATE",
+            Self::GuildStickersUpdate(_) => "GUILD_STICKERS_UPDATE",
             Self::RelationshipAdd(_) => "RELATIONSHIP_ADD",
             Self::RelationshipUpdate(_) => "RELATIONSHIP_UPDATE",
             Self::RelationshipRemove(_) => "RELATIONSHIP_REMOVE",
@@ -353,6 +375,8 @@ impl Event {
             Self::ReactionRemoveAll(_) => "MESSAGE_REACTION_REMOVE_ALL",
             Self::TypingStart(_) => "TYPING_START",
             Self::PresenceUpdate(_) => "PRESENCE_UPDATE",
+            Self::UserUpdate(_) => "USER_UPDATE",
+            Self::RequiredAction(_) => "USER_REQUIRED_ACTION_UPDATE",
             Self::PassiveUpdate(_) => "PASSIVE_UPDATE_V2",
             Self::Unknown { name, .. } => name,
         }

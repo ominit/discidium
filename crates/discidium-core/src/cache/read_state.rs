@@ -247,6 +247,11 @@ impl Cache {
                     self.channel_alerts.remove(&channel.channel_id);
                 }
             }
+            if channel.collapsed {
+                self.collapsed.insert(channel.channel_id);
+            } else {
+                self.collapsed.remove(&channel.channel_id);
+            }
             if channel.muted_at(now) {
                 self.muted_channels.insert(channel.channel_id);
             } else {

@@ -18,6 +18,9 @@ pub struct FriendItem {
     pub avatar: Option<String>,
     pub status: Status,
     pub platforms: Vec<Platform>,
+    pub tag: Option<ServerTag>,
+    pub playing: Option<Playing>,
+    pub activity: Option<String>,
     pub kind: RelationshipKind,
 }
 
@@ -36,6 +39,11 @@ impl FriendItem {
             ),
         }
     }
+
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        self.name.to_lowercase().contains(&query) || self.username.to_lowercase().contains(&query)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +51,7 @@ pub struct ProfileView {
     pub id: UserId,
     pub name: String,
     pub username: String,
+    pub tag: Option<ServerTag>,
     pub initials: String,
     pub avatar: Option<String>,
     pub status: Status,
@@ -55,6 +64,7 @@ pub struct ProfileView {
     pub relationship: Option<RelationshipKind>,
     pub pronouns: Option<String>,
     pub bio: Option<Rendered>,
+    pub activity: Option<String>,
     pub badges: Vec<String>,
     pub mutual_guilds: Vec<String>,
     pub mutual_friends: Vec<String>,
@@ -79,12 +89,14 @@ pub(super) fn profile_view(
         id,
         initials: initials(&name),
         name,
+        tag: user.server_tag(),
         username: user.username.clone(),
         avatar: user.avatar_url(AVATAR_SIZE),
         status: cache
             .presence(id)
             .map_or(Status::Offline, |presence| presence.status),
         platforms: platforms(cache, id),
+        activity: activity_line(cache, id),
         roles: guild
             .map(|guild| {
                 cache
@@ -225,6 +237,9 @@ pub(super) fn friend_items(cache: &Cache) -> Vec<FriendItem> {
                 .presence(user.id)
                 .map_or(Status::Offline, |presence| presence.status),
             platforms: platforms(cache, user.id),
+            tag: user.server_tag(),
+            playing: playing(cache, user.id),
+            activity: activity_line(cache, user.id),
             kind,
         })
         .collect()

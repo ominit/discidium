@@ -1,6 +1,12 @@
 use super::*;
 
 impl State {
+    pub fn close_status_menu(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.status_menu = false;
+        }
+    }
+
     pub fn toggle_status_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.status_menu = !client.status_menu;
@@ -37,17 +43,20 @@ impl State {
             return;
         };
         client.status_menu = false;
-        if let Err(error) = client
-            .session
-            .update_presence(|presence| presence.status = status)
-        {
+        if let Err(error) = client.session.set_status(status) {
             warn!(%error, "could not change the status");
         }
+        client.refresh();
     }
 
     pub fn toggle_silent_typing(&mut self) {
         self.silent_typing
             .set_enabled(!self.silent_typing.is_enabled());
+        self.save_settings();
+    }
+
+    pub fn toggle_members(&mut self) {
+        self.show_members = !self.show_members;
         self.save_settings();
     }
 
@@ -74,6 +83,7 @@ impl State {
 
     pub(super) fn push_activities(&mut self) {
         let games = self.games.activities();
+        let plugin_sets_status = self.dnd_idle.settings().enabled;
         for client in self.client().into_iter().chain(self.other_accounts()) {
             if client.connection != ConnectionState::Connected {
                 continue;
@@ -84,10 +94,15 @@ impl State {
                 );
             let activities: Vec<serde_json::Value> =
                 custom.into_iter().chain(games.iter().cloned()).collect();
-            if let Err(error) = client
-                .session
-                .update_presence(|presence| presence.activities = activities)
-            {
+            let saved = client.session.cache().saved_status();
+            if let Err(error) = client.session.update_presence(|presence| {
+                presence.activities = activities;
+                if !plugin_sets_status {
+                    presence.status = saved.unwrap_or(presence.status);
+                    presence.since = None;
+                    presence.afk = false;
+                }
+            }) {
                 warn!(%error, "could not update the activities");
             }
         }
@@ -97,6 +112,7 @@ impl State {
         self.dnd_idle
             .update_settings(|settings| settings.enabled = !settings.enabled);
         self.save_settings();
+        self.push_activities();
     }
 
     pub fn toggle_idle_pushes(&mut self) {
@@ -129,6 +145,7 @@ impl State {
             push_while_idle: dnd.push_while_idle,
             compact: self.compact,
             desktop_notifications: self.desktop_notifications,
+            show_members: self.show_members,
         });
     }
 }

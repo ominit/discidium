@@ -1,6 +1,8 @@
 use discidium_core::Cache;
-use discidium_core::model::{GuildId, MessageId, ReactionEmoji};
+use discidium_core::model::{GuildId, MessageId, ReactionEmoji, StickerItem};
 use rune::TextEdit;
+
+use crate::gifs::Gifs;
 
 pub const COLUMNS: usize = 9;
 const NEWEST_UNICODE: u32 = 16;
@@ -9,6 +11,13 @@ const NEWEST_UNICODE: u32 = 16;
 pub enum Purpose {
     Compose,
     React(MessageId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Gifs,
+    Stickers,
+    Emoji,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +36,9 @@ pub enum Row {
 
 pub struct Panel {
     pub purpose: Purpose,
+    pub tab: Tab,
+    pub gifs: Gifs,
+    pub stickers: Vec<StickerItem>,
     pub query: TextEdit,
     pub rows: Vec<Row>,
     guild: Option<GuildId>,
@@ -34,11 +46,14 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(purpose: Purpose, guild: Option<GuildId>, cache: &Cache) -> Self {
+    pub fn new(purpose: Purpose, tab: Tab, guild: Option<GuildId>, cache: &Cache) -> Self {
         let mut query = TextEdit::new("");
         query.focused = true;
         let mut panel = Self {
             purpose,
+            tab,
+            gifs: Gifs::default(),
+            stickers: Vec::new(),
             query,
             rows: Vec::new(),
             guild,
@@ -52,9 +67,20 @@ impl Panel {
         if self.searched.as_deref() == Some(self.query.text.as_str()) {
             return false;
         }
-        self.rows = rows(cache, self.guild, &self.query.text);
+        match self.tab {
+            Tab::Emoji => self.rows = rows(cache, self.guild, &self.query.text),
+            Tab::Stickers => self.stickers = stickers(cache, self.guild, &self.query.text),
+            Tab::Gifs => {}
+        }
         self.searched = Some(self.query.text.clone());
         true
+    }
+
+    pub fn switch(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.query.clear();
+        self.query.focused = true;
+        self.searched = None;
     }
 
     pub fn first(&self) -> Option<&Choice> {
@@ -121,6 +147,27 @@ pub fn can_use_everywhere(cache: &Cache) -> bool {
     cache
         .me()
         .is_some_and(|me| me.bot || me.premium_type.is_some_and(|kind| kind > 0))
+}
+
+fn stickers(cache: &Cache, here: Option<GuildId>, query: &str) -> Vec<StickerItem> {
+    let query = query.trim().to_lowercase();
+    let everywhere = can_use_everywhere(cache);
+    let mut guilds: Vec<_> = cache
+        .guilds()
+        .filter(|guild| everywhere || Some(guild.id) == here)
+        .collect();
+    guilds.sort_by_key(|guild| Some(guild.id) != here);
+    guilds
+        .into_iter()
+        .flat_map(|guild| &guild.stickers)
+        .filter(|sticker| {
+            sticker.available
+                && sticker.item.image_url().is_some()
+                && (sticker.item.name.to_lowercase().contains(&query)
+                    || sticker.tags.to_lowercase().contains(&query))
+        })
+        .map(|sticker| sticker.item.clone())
+        .collect()
 }
 
 fn rows(cache: &Cache, here: Option<GuildId>, query: &str) -> Vec<Row> {

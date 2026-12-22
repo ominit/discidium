@@ -16,6 +16,7 @@ pub struct Settings {
     pub push_while_idle: bool,
     pub compact: bool,
     pub desktop_notifications: bool,
+    pub show_members: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +30,7 @@ impl Default for Settings {
             push_while_idle: true,
             compact: false,
             desktop_notifications: true,
+            show_members: true,
         }
     }
 }

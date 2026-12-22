@@ -62,6 +62,10 @@ struct WebProperties<'a> {
 }
 
 impl ClientProperties {
+    pub fn discord_locale(&self) -> &'static str {
+        discord_locale(&self.system_locale)
+    }
+
     pub fn detect() -> Self {
         let (os, os_version) = match std::env::consts::OS {
             "macos" => ("Mac OS X", "10.15.7"),
@@ -143,10 +147,7 @@ impl ClientProperties {
                 "x-super-properties",
                 STANDARD.encode(serde_json::to_string(&self.web(liveness))?),
             ),
-            (
-                "x-discord-locale",
-                discord_locale(&self.system_locale).to_owned(),
-            ),
+            ("x-discord-locale", self.discord_locale().to_owned()),
         ];
         if let Some(timezone) = &self.timezone {
             headers.push(("x-discord-timezone", timezone.clone()));

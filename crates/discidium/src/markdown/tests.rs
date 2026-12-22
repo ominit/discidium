@@ -125,20 +125,56 @@ fn reads_quotes_headings_subtext_and_lists() {
         render("# Title\n> quoted **bold**\n- one\n* two\n-# small print\nplain # not a heading");
     assert_eq!(
         rendered.text,
-        "Title\n▎ quoted bold\n• one\n• two\nsmall print\nplain # not a heading"
+        "Title\nquoted bold\n• one\n• two\nsmall print\nplain # not a heading"
     );
     let found = styled(&rendered);
     assert!(found.contains(&("Title", Style::Heading(1))));
-    assert!(found.contains(&("▎", Style::QuoteBar)));
+    let blocks: Vec<(Option<Block>, String)> = rendered
+        .pieces()
+        .into_iter()
+        .map(|piece| (piece.block, piece.body.text))
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            (None, "Title".to_owned()),
+            (Some(Block::Quote), "quoted bold".to_owned()),
+            (
+                None,
+                "• one\n• two\nsmall print\nplain # not a heading".to_owned()
+            ),
+        ]
+    );
     assert!(found.contains(&("bold", Style::Bold)));
     assert!(found.contains(&("small print", Style::Subtext)));
 
     let all = render(">>> first\nsecond");
-    assert_eq!(all.text, "▎ first\n▎ second");
+    assert_eq!(all.text, "first\nsecond");
+    assert_eq!(all.blocks, [(0, 12, Block::Quote)]);
 
     let code = render("```\n# not a heading\n```\n## after");
     assert_eq!(code.text, "# not a heading\nafter");
     assert!(styled(&code).contains(&("after", Style::Heading(2))));
+}
+
+#[test]
+fn code_blocks_keep_their_highlighting_when_split_out() {
+    let rendered = render("look:\n```rust\nlet x = 1;\n```\n**done**");
+    let pieces = rendered.pieces();
+    let shape: Vec<(Option<Block>, &str)> = pieces
+        .iter()
+        .map(|piece| (piece.block, piece.body.text.as_str()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (None, "look:"),
+            (Some(Block::Code), "let x = 1;"),
+            (None, "done"),
+        ]
+    );
+    assert!(styled(&pieces[1].body).contains(&("let ", Style::Syntax(Syntax::Keyword))));
+    assert_eq!(styled(&pieces[2].body), [("done", Style::Bold)]);
 }
 
 #[test]

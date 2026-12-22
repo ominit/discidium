@@ -14,6 +14,28 @@ pub enum Status {
     Unknown,
 }
 
+impl Status {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "online" => Self::Online,
+            "idle" => Self::Idle,
+            "dnd" => Self::Dnd,
+            "invisible" => Self::Invisible,
+            _ => return None,
+        })
+    }
+
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Online => Some("online"),
+            Self::Idle => Some("idle"),
+            Self::Dnd => Some("dnd"),
+            Self::Invisible => Some("invisible"),
+            Self::Offline | Self::Unknown => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]

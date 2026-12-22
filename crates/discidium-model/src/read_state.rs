@@ -80,6 +80,8 @@ pub struct ChannelOverride {
     pub mute_config: Option<MuteConfig>,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub message_notifications: Option<u8>,
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 impl ChannelOverride {

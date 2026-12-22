@@ -43,8 +43,8 @@ fn guild_channels_follow_categories() {
             ("general", ChannelLook::Text, true),
             ("parser rewrite", ChannelLook::Thread, false),
             ("help", ChannelLook::Text, false),
-            ("announcements", ChannelLook::Text, false),
-            ("showcase", ChannelLook::Text, false),
+            ("announcements", ChannelLook::Announcement, false),
+            ("showcase", ChannelLook::Forum, false),
             ("Voice Channels", ChannelLook::Category, false),
             ("Lounge", ChannelLook::Voice, false),
         ]
@@ -56,7 +56,7 @@ fn guild_channels_follow_categories() {
 fn groups_messages_by_author() {
     let guild = snapshot(Place::Guild(GuildId::new(2000)), Some(2101));
     let channel = guild.channel.unwrap();
-    assert_eq!(channel.title, "#general");
+    assert_eq!(channel.title, "general");
     assert_eq!(channel.placeholder, "Message #general");
     assert_eq!(channel.topic.as_deref(), Some("Anything goes"));
     let authors: Vec<(&str, bool)> = channel
@@ -84,7 +84,7 @@ fn consecutive_messages_from_one_author_share_a_header() {
     let first = MessageId::from_timestamp_ms(1_800_000_000_000);
     let second = MessageId::from_timestamp_ms(1_800_000_060_000);
     for id in [first, second] {
-        cache.add_pending(channel, id, "hi".to_owned());
+        cache.add_pending(channel, id, "hi".to_owned(), Vec::new());
     }
     let view = build(
         &cache,

@@ -1,7 +1,9 @@
 use discidium_core::model::MessageId;
-use rune::{Color, Cursor, El, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
 
+use super::controls::open_url;
 use super::message::{embed_text, media};
+use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL};
 use crate::snapshot::{ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollItem};
@@ -18,7 +20,7 @@ pub(super) fn poll_card(id: MessageId, poll: &PollItem, p: &Palette) -> El {
         .padding(POLL_PADDING)
         .gap(10.0)
         .radius(8.0)
-        .fill(p.sidebar)
+        .fill(p.card)
         .child(text(poll.question.as_str()).font(NAME).color(p.text).wrap());
     for answer in &poll.answers {
         let choice = answer.id;
@@ -50,7 +52,7 @@ pub(super) fn poll_card(id: MessageId, poll: &PollItem, p: &Palette) -> El {
                 el().w_full()
                     .h(6.0)
                     .radius(3.0)
-                    .fill(p.input)
+                    .fill(p.selected)
                     .child(el().w(filled).h(6.0).radius(3.0).fill(color)),
             );
         if poll.open {
@@ -96,14 +98,14 @@ pub(super) fn component(id: MessageId, item: &ComponentItem, images: &Images, p:
                 .center_y()
                 .justify_between()
                 .radius(4.0)
-                .fill(p.rail)
+                .fill(p.input)
                 .child(
                     text(placeholder.as_str())
                         .font(BODY)
                         .color(p.muted)
                         .truncate(),
                 )
-                .child(text("▾").font(BODY).color(p.muted));
+                .child(icon(&icons::CHEVRON_DOWN, 18.0).color(p.muted));
             if disabled {
                 face
             } else {
@@ -121,14 +123,14 @@ pub(super) fn component(id: MessageId, item: &ComponentItem, images: &Images, p:
                 .max_w(400.0)
                 .padding(12.0)
                 .radius(6.0)
-                .fill(p.rail)
+                .fill(p.input)
                 .cursor(Cursor::Pointer)
                 .role("link")
                 .label(format!("Open {name}"))
-                .on_press_tx(move |_s: &mut State, tx: &mut Tx| open(&url, tx))
+                .on_press_tx(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
                 .child(text(name.as_str()).font(BODY).color(p.link).truncate())
         }
-        ComponentItem::Divider => el().w_full().h(1.0).fill(p.separator_line),
+        ComponentItem::Divider => el().w_full().h(1.0).fill(p.separator),
         ComponentItem::Section {
             items,
             thumbnail,
@@ -156,7 +158,7 @@ pub(super) fn component(id: MessageId, item: &ComponentItem, images: &Images, p:
             .padding(12.0)
             .gap(8.0)
             .radius(6.0)
-            .fill(p.sidebar)
+            .fill(p.card)
             .border_sides(
                 [0.0, 0.0, 0.0, if color.is_some() { 4.0 } else { 0.0 }],
                 color
@@ -170,7 +172,7 @@ pub(super) fn component(id: MessageId, item: &ComponentItem, images: &Images, p:
 fn button(id: MessageId, item: &ButtonItem, p: &Palette) -> El {
     let fill = match item.tone {
         ButtonTone::Primary => p.accent,
-        ButtonTone::Secondary => p.input,
+        ButtonTone::Secondary => p.selected,
         ButtonTone::Success => p.online,
         ButtonTone::Danger => p.danger,
     };
@@ -194,7 +196,7 @@ fn button(id: MessageId, item: &ButtonItem, p: &Palette) -> El {
                 .hover(p.hover)
                 .cursor(Cursor::Pointer)
                 .focusable(true)
-                .on_press_tx(move |_s: &mut State, tx: &mut Tx| open(&url, tx))
+                .on_press_tx(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
         }
         ButtonTarget::Custom(custom) => {
             let custom = custom.clone();
@@ -206,11 +208,5 @@ fn button(id: MessageId, item: &ButtonItem, p: &Palette) -> El {
                 .focusable(true)
                 .on_press(move |s: &mut State| s.press_button(id, custom.clone()))
         }
-    }
-}
-
-fn open(url: &str, tx: &mut Tx) {
-    if let Err(error) = tx.open_url(url) {
-        tracing::warn!(%error, "could not open the link");
     }
 }
