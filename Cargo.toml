@@ -122,7 +122,6 @@ wreq = { default-features = false, features = [
   "deflate",
   "gzip",
   "multipart",
-  "prefix-symbols",
   "system-proxy",
   "tokio-rt",
   "zstd",
