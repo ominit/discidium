@@ -1,0 +1,18 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-model"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+jiff = { workspace = true }
+prost = { workspace = true }
+serde = { workspace = true }
+
+serde_json = { workspace = true }

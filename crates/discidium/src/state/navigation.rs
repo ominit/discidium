@@ -1,0 +1,438 @@
+use super::*;
+
+impl State {
+    pub fn select_home(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.place = Place::Home;
+            client.leave_channel();
+            client.search = None;
+            client.refresh();
+        }
+    }
+
+    pub fn select_guild(&mut self, guild: GuildId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.place = Place::Guild(guild);
+        client.leave_channel();
+        client.search = None;
+        client.refresh();
+        let first = client
+            .snapshot
+            .channels
+            .iter()
+            .find(|item| item.openable)
+            .map(|item| item.id);
+        if let Some(first) = first {
+            client.open(first);
+        }
+    }
+
+    pub fn show_friends(&mut self, tab: Option<crate::snapshot::FriendsTab>) {
+        if let Some(client) = self.client_mut() {
+            client.place = Place::Home;
+            client.leave_channel();
+            client.settings_open = false;
+            if let Some(tab) = tab {
+                client.friends_tab = tab;
+            }
+            client.refresh();
+        }
+    }
+
+    pub fn accept_friend(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client() {
+            client.session.accept_friend(user);
+        }
+    }
+
+    pub fn remove_friend(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client() {
+            client.session.remove_relationship(user);
+        }
+    }
+
+    pub fn open_profile(&mut self, user: discidium_core::model::UserId) {
+        if let Some(client) = self.client_mut() {
+            client.profile = (client.profile != Some(user)).then_some(user);
+            client.refresh();
+        }
+    }
+
+    pub fn open_context(&mut self, target: ContextTarget) {
+        if let Some(client) = self.client_mut() {
+            client.context = (client.context != Some(target)).then_some(target);
+            client.confirm_leave = None;
+        }
+    }
+
+    pub fn open_lightbox(&mut self, message: MessageId, attachment: usize) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(item) = client
+            .message(message)
+            .and_then(|message| message.attachments.get(attachment))
+        else {
+            return;
+        };
+        let Some(image) = item.full.clone() else {
+            return;
+        };
+        client.lightbox = Some(Lightbox {
+            image,
+            original: item.url.clone(),
+            name: item.name.clone(),
+        });
+        self.request_images();
+    }
+
+    pub fn close_lightbox(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.lightbox = None;
+        }
+    }
+
+    pub fn leave_guild(&mut self, guild: GuildId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if client.confirm_leave == Some(guild) {
+            client.confirm_leave = None;
+            client.context = None;
+            client.session.leave_guild(guild);
+        } else {
+            client.confirm_leave = Some(guild);
+        }
+    }
+
+    pub fn open_join(&mut self) {
+        if let Some(client) = self.client_mut() {
+            let mut field = TextEdit::new("");
+            field.focused = true;
+            client.join = Some(JoinDialog { field, error: None });
+        }
+    }
+
+    pub fn close_join(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.join = None;
+        }
+    }
+
+    pub fn join_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => match &mut client.join {
+                Some(join) => &mut join.field,
+                None => &mut self.scratch,
+            },
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn submit_join(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(join) = client.join.as_mut() else {
+            return;
+        };
+        let Some(code) = crate::format::invite_code(&join.field.text) else {
+            join.error = Some("That doesn't look like an invite link.".to_owned());
+            return;
+        };
+        client.join = None;
+        client.session.join_invite(code);
+    }
+
+    pub fn set_alerts(&mut self, guild: GuildId, level: u8) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        client.session.set_guild_alerts(guild, level);
+        client.refresh();
+    }
+
+    pub fn close_context(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.context = None;
+        }
+    }
+
+    pub fn mark_read(&mut self, target: ContextTarget) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        match target {
+            ContextTarget::Guild(guild) => client.session.mark_guild_read(guild),
+            ContextTarget::Channel(channel) => client.session.ack(channel),
+        }
+        client.refresh();
+    }
+
+    pub fn toggle_mute(&mut self, target: ContextTarget) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.context = None;
+        match target {
+            ContextTarget::Guild(guild) => {
+                let muted = client.session.cache().is_guild_muted(guild);
+                client.session.set_guild_muted(guild, !muted);
+            }
+            ContextTarget::Channel(channel) => {
+                let cache = client.session.cache();
+                let muted = cache.is_channel_muted(channel);
+                let guild = cache.channel(channel).and_then(|channel| channel.guild_id);
+                drop(cache);
+                if let Some(guild) = guild {
+                    client.session.set_channel_muted(guild, channel, !muted);
+                }
+            }
+        }
+        client.refresh();
+    }
+
+    pub fn toggle_pins(&mut self) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        client.pins_open = !client.pins_open;
+        client.profile = None;
+        if client.pins_open
+            && let Some(channel) = client.channel
+        {
+            client.session.load_pins(channel);
+        }
+        client.refresh();
+    }
+
+    pub fn toggle_folder(&mut self, folder: i64) {
+        if let Some(client) = self.client_mut()
+            && !client.open_folders.remove(&folder)
+        {
+            client.open_folders.insert(folder);
+        }
+    }
+
+    pub fn select_channel(&mut self, channel: ChannelId) {
+        if let Some(client) = self.client_mut() {
+            client.open(channel);
+        }
+    }
+
+    pub fn escape(&mut self) -> bool {
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        if client.switcher.take().is_some() || client.context.take().is_some() {
+            return true;
+        }
+
+        if client.menu.take().is_some() {
+            client.confirm_delete = None;
+            client.react_picker = None;
+            return true;
+        }
+        if client.profile.take().is_some() {
+            client.refresh();
+            return true;
+        }
+        if client.search.take().is_some() || client.pins_open {
+            client.pins_open = false;
+            client.refresh();
+            return true;
+        }
+
+        if client.draft == Draft::Message {
+            return false;
+        }
+        self.cancel_draft();
+        true
+    }
+
+    pub fn toggle_switcher(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.switcher = match client.switcher.take() {
+                Some(_) => None,
+                None => {
+                    let mut switcher = Switcher::new();
+                    switcher.refresh(&client.session.cache());
+                    Some(switcher)
+                }
+            };
+        }
+    }
+
+    pub fn switcher_field(&mut self) -> &mut TextEdit {
+        match &mut self.screen {
+            Screen::Client(client) => match &mut client.switcher {
+                Some(switcher) => &mut switcher.query,
+                None => &mut self.scratch,
+            },
+            Screen::Starting | Screen::Login(_) => &mut self.scratch,
+        }
+    }
+
+    pub fn step_switcher(&mut self, down: bool) {
+        if let Some(switcher) = self
+            .client_mut()
+            .and_then(|client| client.switcher.as_mut())
+        {
+            switcher.step(down);
+        }
+    }
+
+    pub fn pick(&mut self, channel: Option<ChannelId>) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(channel) = channel.or_else(|| client.switcher.as_ref()?.chosen()) else {
+            return;
+        };
+        client.switcher = None;
+        self.reveal_channel(channel);
+    }
+
+    pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {
+        if event.key == rune::Key::Command('k') {
+            self.toggle_switcher();
+            return true;
+        }
+        if event.key == rune::Key::Escape {
+            return self.escape();
+        }
+        let forward = event.key == rune::Key::Down;
+        if !event.mods.alt || !(forward || event.key == rune::Key::Up) {
+            return false;
+        }
+
+        if event.mods.ctrl {
+            self.step_guild(forward);
+        } else {
+            self.step_channel(forward, event.mods.shift);
+        }
+        true
+    }
+
+    fn step_channel(&mut self, forward: bool, unread_only: bool) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let items: Vec<&crate::snapshot::ChannelItem> = client
+            .snapshot
+            .channels
+            .iter()
+            .filter(|item| item.openable)
+            .collect();
+        let current = items
+            .iter()
+            .position(|item| Some(item.id) == client.channel);
+        let candidates: Box<dyn Iterator<Item = (usize, &&crate::snapshot::ChannelItem)>> =
+            if forward {
+                Box::new(
+                    items
+                        .iter()
+                        .enumerate()
+                        .skip(current.map_or(0, |index| index + 1)),
+                )
+            } else {
+                Box::new(
+                    items
+                        .iter()
+                        .enumerate()
+                        .take(current.unwrap_or(items.len()))
+                        .rev(),
+                )
+            };
+        let next = candidates
+            .map(|(_, item)| item)
+            .find(|item| !unread_only || item.unread || item.mentions > 0)
+            .map(|item| item.id);
+        if let Some(next) = next {
+            self.select_channel(next);
+        }
+    }
+
+    fn step_guild(&mut self, forward: bool) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let mut places = vec![Place::Home];
+        places.extend(client.snapshot.guilds().map(|guild| Place::Guild(guild.id)));
+        let current = places
+            .iter()
+            .position(|place| *place == client.place)
+            .unwrap_or_default();
+        let next = if forward {
+            places.get(current + 1)
+        } else {
+            current.checked_sub(1).and_then(|index| places.get(index))
+        };
+        match next.copied() {
+            Some(Place::Home) => self.select_home(),
+            Some(Place::Guild(guild)) => self.select_guild(guild),
+            None => {}
+        }
+    }
+
+    pub fn toggle_settings(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.settings_open = !client.settings_open;
+        }
+    }
+
+    pub fn open_link(&mut self, channel: ChannelId, message: Option<MessageId>) -> bool {
+        let known = self
+            .client()
+            .is_some_and(|client| client.session.cache().channel(channel).is_some());
+        if !known {
+            return false;
+        }
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        if client.channel != Some(channel) {
+            let guild = client
+                .session
+                .cache()
+                .channel(channel)
+                .and_then(|channel| channel.guild_id);
+            client.place = guild.map_or(Place::Home, Place::Guild);
+            client.open(channel);
+        }
+        if let Some(message) = message {
+            client.jump_to(message);
+        }
+        true
+    }
+
+    pub(super) fn reveal_channel(&mut self, channel: ChannelId) {
+        let elsewhere = self
+            .client()
+            .is_none_or(|client| client.session.cache().channel(channel).is_none());
+        let owner = if elsewhere {
+            self.other_accounts()
+                .position(|other| other.session.cache().channel(channel).is_some())
+        } else {
+            None
+        };
+        if let Some(index) = owner {
+            self.switch_account(index);
+        }
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let guild = client
+            .session
+            .cache()
+            .channel(channel)
+            .and_then(|channel| channel.guild_id);
+        client.place = guild.map_or(Place::Home, Place::Guild);
+        client.open(channel);
+        rune_notify::bring_to_front();
+    }
+}

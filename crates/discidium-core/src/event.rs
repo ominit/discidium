@@ -1,0 +1,60 @@
+use std::sync::Arc;
+
+use discidium_model::gateway::Event;
+use discidium_model::{ChannelId, Message, MessageId};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connecting,
+    Connected,
+    Reconnecting { reason: String },
+    Failed { reason: String },
+}
+
+#[derive(Clone, Debug)]
+pub enum ClientEvent {
+    Gateway(Arc<Event>),
+    Connection(ConnectionState),
+    HistoryLoaded {
+        channel: ChannelId,
+    },
+    HistoryFailed {
+        channel: ChannelId,
+        error: String,
+    },
+    MessageSent {
+        channel: ChannelId,
+        nonce: MessageId,
+        id: MessageId,
+    },
+    SendFailed {
+        channel: ChannelId,
+        nonce: MessageId,
+        error: String,
+    },
+    RequestFailed {
+        action: String,
+        error: String,
+    },
+    ChannelOpened {
+        channel: ChannelId,
+    },
+    PinsLoaded {
+        channel: ChannelId,
+    },
+    ForumLoaded {
+        channel: ChannelId,
+    },
+
+    SearchResults {
+        scope: crate::SearchScope,
+        query: String,
+        total: u32,
+        messages: Vec<Message>,
+    },
+    SearchFailed {
+        scope: crate::SearchScope,
+        query: String,
+        error: String,
+    },
+}

@@ -1,0 +1,34 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+directories = { workspace = true }
+discidium-core = { workspace = true }
+discidium-dnd-idle = { workspace = true }
+discidium-game-activity = { workspace = true }
+discidium-replay = { workspace = true }
+discidium-silent-typing = { workspace = true }
+jiff = { workspace = true }
+rune = { workspace = true }
+rune-highlights = { workspace = true }
+rune-notify = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,16 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-dnd-idle"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+discidium-core = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

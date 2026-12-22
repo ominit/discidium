@@ -1,0 +1,803 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use discidium_model::gateway::{Event, ReactionChange, Ready};
+use discidium_model::{
+    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildEmoji, GuildId, Member, Message,
+    MessageId, Permissions, Presence, PresenceUser, Reaction, Role, RoleId, Status, User, UserId,
+    UserSettings, Viewer,
+};
+use serde_json::value::RawValue;
+
+const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
+const MESSAGES_PER_CHANNEL: usize = 2_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuildInfo {
+    pub id: GuildId,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub unavailable: bool,
+    pub owner_id: Option<UserId>,
+    pub roles: Vec<Role>,
+    pub emojis: Vec<GuildEmoji>,
+    my_roles: Option<Vec<RoleId>>,
+    channels: Vec<ChannelId>,
+}
+
+impl GuildInfo {
+    pub fn icon_url(&self, size: u16) -> Option<String> {
+        let hash = self.icon.as_deref()?;
+        Some(format!(
+            "https://cdn.discordapp.com/icons/{}/{hash}.png?size={size}",
+            self.id
+        ))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageState {
+    Sent,
+    Pending,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MessageEntry {
+    pub message: Message,
+    pub state: MessageState,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Messages {
+    entries: Vec<MessageEntry>,
+    pub history_loaded: bool,
+    pub reached_start: bool,
+    pub detached: bool,
+}
+
+impl Messages {
+    pub fn entries(&self) -> &[MessageEntry] {
+        &self.entries
+    }
+
+    pub fn oldest_sent(&self) -> Option<MessageId> {
+        self.entries
+            .iter()
+            .find(|entry| entry.state == MessageState::Sent)
+            .map(|entry| entry.message.id)
+    }
+
+    fn position(&self, id: MessageId) -> Result<usize, usize> {
+        self.entries
+            .binary_search_by(|entry| entry.message.id.cmp(&id))
+    }
+
+    fn upsert(&mut self, message: Message, state: MessageState) {
+        match self.position(message.id) {
+            Ok(index) => {
+                if let Some(entry) = self.entries.get_mut(index) {
+                    *entry = MessageEntry { message, state };
+                }
+            }
+            Err(index) => self.entries.insert(index, MessageEntry { message, state }),
+        }
+        if self.entries.len() > MESSAGES_PER_CHANNEL {
+            let excess = self.entries.len() - MESSAGES_PER_CHANNEL;
+            self.entries.drain(..excess);
+            self.reached_start = false;
+        }
+    }
+
+    fn remove(&mut self, id: MessageId) {
+        if let Ok(index) = self.position(id) {
+            self.entries.remove(index);
+        }
+    }
+
+    fn take_pending(&mut self, nonce: &str) -> bool {
+        let found = self.entries.iter().position(|entry| {
+            entry.state != MessageState::Sent && entry.message.nonce_str().as_deref() == Some(nonce)
+        });
+        if let Some(index) = found {
+            self.entries.remove(index);
+        }
+        found.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ChannelEntry<'a> {
+    pub channel: &'a Channel,
+    pub depth: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ReadMark {
+    last_read: Option<MessageId>,
+    mentions: u32,
+}
+
+#[derive(Default)]
+pub struct Cache {
+    me: Option<User>,
+    guild_order: Vec<GuildId>,
+    guilds: BTreeMap<GuildId, GuildInfo>,
+    channels: BTreeMap<ChannelId, Channel>,
+    users: BTreeMap<UserId, User>,
+    presences: BTreeMap<UserId, Presence>,
+    messages: BTreeMap<ChannelId, Messages>,
+    typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
+    read: BTreeMap<ChannelId, ReadMark>,
+    member_lists: BTreeMap<GuildId, members::MemberList>,
+    muted_guilds: BTreeSet<GuildId>,
+    muted_channels: BTreeSet<ChannelId>,
+    joined_threads: BTreeSet<ChannelId>,
+    guild_alerts: BTreeMap<GuildId, (u8, bool)>,
+    channel_alerts: BTreeMap<ChannelId, u8>,
+    loaded_forums: BTreeSet<ChannelId>,
+    pins: BTreeMap<ChannelId, Vec<Message>>,
+    voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
+    relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
+    guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
+    settings: UserSettings,
+    version: u64,
+}
+
+impl Cache {
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub const fn me(&self) -> Option<&User> {
+        self.me.as_ref()
+    }
+
+    pub fn set_custom_status(&mut self, text: Option<String>) {
+        self.version = self.version.wrapping_add(1);
+        self.settings.custom_status = text;
+        self.settings.custom_status_expires_ms = None;
+    }
+
+    pub fn custom_status(&self) -> Option<&str> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
+        if self
+            .settings
+            .custom_status_expires_ms
+            .is_some_and(|expires| expires <= now)
+        {
+            return None;
+        }
+        self.settings.custom_status.as_deref()
+    }
+
+    pub fn guilds(&self) -> impl Iterator<Item = &GuildInfo> {
+        self.guild_order.iter().filter_map(|id| self.guilds.get(id))
+    }
+
+    pub fn guild(&self, id: GuildId) -> Option<&GuildInfo> {
+        self.guilds.get(&id)
+    }
+
+    pub fn channel(&self, id: ChannelId) -> Option<&Channel> {
+        self.channels.get(&id)
+    }
+
+    pub fn user(&self, id: UserId) -> Option<&User> {
+        self.users.get(&id)
+    }
+
+    pub fn presence(&self, id: UserId) -> Option<&Presence> {
+        self.presences.get(&id)
+    }
+
+    pub fn messages(&self, channel: ChannelId) -> Option<&Messages> {
+        self.messages.get(&channel)
+    }
+
+    pub fn recipients<'a>(&'a self, channel: &'a Channel) -> Vec<&'a User> {
+        if !channel.recipients.is_empty() {
+            return channel.recipients.iter().collect();
+        }
+        channel
+            .recipient_ids
+            .iter()
+            .filter_map(|id| self.users.get(id))
+            .collect()
+    }
+
+    pub fn channel_label(&self, channel: &Channel) -> String {
+        if let Some(name) = channel.name.as_deref().filter(|name| !name.is_empty()) {
+            return name.to_owned();
+        }
+        let names: Vec<&str> = self
+            .recipients(channel)
+            .into_iter()
+            .map(User::display_name)
+            .collect();
+        if names.is_empty() {
+            format!("channel {}", channel.id)
+        } else {
+            names.join(", ")
+        }
+    }
+
+    pub fn typing(&self, channel: ChannelId, now: Instant) -> Vec<&User> {
+        self.typing
+            .get(&channel)
+            .map(|typers| {
+                typers
+                    .iter()
+                    .filter(|(_, until)| *until > now)
+                    .filter_map(|(id, _)| self.users.get(id))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn apply(&mut self, event: &Event) {
+        self.version = self.version.wrapping_add(1);
+        match event {
+            Event::Ready(ready) => self.ready(ready),
+            Event::Resumed => {}
+            Event::GuildCreate(guild) => self.insert_guild(guild),
+            Event::GuildUpdate(guild) => {
+                if let Some(info) = self.guilds.get_mut(&guild.id) {
+                    info.name.clone_from(&guild.name);
+                    info.icon.clone_from(&guild.icon);
+                    if guild.owner_id.is_some() {
+                        info.owner_id = guild.owner_id;
+                    }
+                    if !guild.roles.is_empty() {
+                        info.roles.clone_from(&guild.roles);
+                    }
+                    if !guild.emojis.is_empty() {
+                        info.emojis.clone_from(&guild.emojis);
+                    }
+                } else {
+                    self.insert_guild(guild);
+                }
+            }
+            Event::GuildDelete { id, unavailable } => {
+                if *unavailable {
+                    if let Some(info) = self.guilds.get_mut(id) {
+                        info.unavailable = true;
+                    }
+                } else {
+                    self.remove_guild(*id);
+                }
+            }
+            Event::GuildMemberUpdate(update) => {
+                self.users.insert(update.user.id, update.user.clone());
+                self.guild_members.insert(
+                    (update.guild_id, update.user.id),
+                    GuildMember {
+                        nick: update.nick.clone(),
+                        roles: update.roles.clone(),
+                    },
+                );
+                if self.me.as_ref().is_some_and(|me| me.id == update.user.id)
+                    && let Some(info) = self.guilds.get_mut(&update.guild_id)
+                {
+                    info.my_roles = Some(update.roles.clone());
+                }
+            }
+            Event::GuildRoleCreate(change) | Event::GuildRoleUpdate(change) => {
+                if let Some(info) = self.guilds.get_mut(&change.guild_id) {
+                    info.roles.retain(|role| role.id != change.role.id);
+                    info.roles.push(change.role.clone());
+                }
+            }
+            Event::GuildRoleDelete(delete) => {
+                if let Some(info) = self.guilds.get_mut(&delete.guild_id) {
+                    info.roles.retain(|role| role.id != delete.role_id);
+                }
+            }
+            Event::ChannelCreate(channel) | Event::ChannelUpdate(channel) => {
+                self.insert_channel(channel.as_ref().clone());
+            }
+            Event::ChannelDelete(channel) | Event::ThreadDelete(channel) => {
+                self.remove_channel(channel.id);
+            }
+            Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => {
+                self.insert_thread(thread.as_ref().clone());
+            }
+            Event::ThreadListSync(sync) => self.sync_threads(sync),
+            Event::ThreadMemberUpdate(member) => {
+                if let Some(thread) = member.id {
+                    self.joined_threads.insert(thread);
+                }
+            }
+            Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
+            Event::RelationshipAdd(relationship) | Event::RelationshipUpdate(relationship) => {
+                self.set_relationship(relationship);
+            }
+            Event::RelationshipRemove(relationship) => {
+                self.relationships.remove(&relationship.id);
+            }
+            Event::GuildSettingsUpdate(settings) => self.apply_guild_settings(settings),
+            Event::ChannelPinsUpdate(update) => {
+                self.pins.remove(&update.channel_id);
+            }
+            Event::VoiceStateUpdate(state) => {
+                if let Some(guild) = state.guild_id {
+                    self.set_voice_state(guild, state);
+                }
+            }
+            Event::GuildEmojisUpdate(update) => {
+                if let Some(info) = self.guilds.get_mut(&update.guild_id) {
+                    info.emojis.clone_from(&update.emojis);
+                }
+            }
+            Event::UserSettingsProtoUpdate(update) => {
+                if update.settings.kind == 1
+                    && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
+                {
+                    if update.partial {
+                        if settings.folders.is_some() {
+                            self.settings.folders = settings.folders;
+                        }
+                        if settings.has_status {
+                            self.settings.custom_status = settings.custom_status;
+                            self.settings.custom_status_expires_ms =
+                                settings.custom_status_expires_ms;
+                        }
+                    } else {
+                        self.settings = settings;
+                    }
+                }
+            }
+            Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
+            Event::MessageUpdate(update) => {
+                if let Some(entry) =
+                    self.messages
+                        .get_mut(&update.channel_id)
+                        .and_then(|messages| {
+                            let index = messages.position(update.id).ok()?;
+                            messages.entries.get_mut(index)
+                        })
+                {
+                    update.as_ref().clone().apply(&mut entry.message);
+                }
+            }
+            Event::ReactionAdd(change) => self.react(change, true),
+            Event::ReactionAddMany(batch) => {
+                for reaction in &batch.reactions {
+                    for user in &reaction.users {
+                        self.react(
+                            &ReactionChange {
+                                channel_id: batch.channel_id,
+                                message_id: batch.message_id,
+                                user_id: Some(*user),
+                                emoji: Some(reaction.emoji.clone()),
+                            },
+                            true,
+                        );
+                    }
+                }
+            }
+            Event::ReactionRemove(change) => self.react(change, false),
+            Event::ReactionRemoveAll(change) => {
+                if let Some(entry) = self.message_mut(change.channel_id, change.message_id) {
+                    match &change.emoji {
+                        Some(emoji) => entry
+                            .message
+                            .reactions
+                            .retain(|reaction| !reaction.emoji.same(emoji)),
+                        None => entry.message.reactions.clear(),
+                    }
+                }
+            }
+            Event::MemberListUpdate(update) => self.apply_member_list(update),
+            Event::MessageAck(ack) => {
+                self.read.insert(
+                    ack.channel_id,
+                    ReadMark {
+                        last_read: Some(ack.message_id),
+                        mentions: ack.mention_count.unwrap_or_default(),
+                    },
+                );
+            }
+            Event::MessageDelete(delete) => {
+                if let Some(messages) = self.messages.get_mut(&delete.channel_id) {
+                    messages.remove(delete.id);
+                }
+            }
+            Event::TypingStart(typing) => {
+                if self.me.as_ref().is_some_and(|me| me.id == typing.user_id) {
+                    return;
+                }
+                let typers = self.typing.entry(typing.channel_id).or_default();
+                typers.retain(|(id, _)| *id != typing.user_id);
+                typers.push((typing.user_id, Instant::now() + TYPING_TIMEOUT));
+            }
+            Event::PresenceUpdate(presence) => {
+                self.presences
+                    .insert(presence.user.id, presence.as_ref().clone());
+            }
+            Event::PassiveUpdate(update) => self.apply_passive_update(update),
+            Event::Unknown { name, data } => {
+                if name == "READY_SUPPLEMENTAL" {
+                    self.ready_supplemental(data);
+                }
+            }
+        }
+    }
+
+    pub fn merge_history(
+        &mut self,
+        channel: ChannelId,
+        messages: Vec<Message>,
+        reached_start: bool,
+    ) {
+        self.version = self.version.wrapping_add(1);
+        for message in &messages {
+            self.remember_author(message);
+        }
+
+        let entry = self.messages.entry(channel).or_default();
+        entry.history_loaded = true;
+        entry.reached_start |= reached_start;
+        for message in messages {
+            if entry.position(message.id).is_err() {
+                entry.upsert(message, MessageState::Sent);
+            }
+        }
+    }
+
+    pub fn show_around(&mut self, channel: ChannelId, messages: Vec<Message>) {
+        self.version = self.version.wrapping_add(1);
+        for message in &messages {
+            self.remember_author(message);
+        }
+        let mut window = Messages {
+            history_loaded: true,
+            detached: true,
+            ..Messages::default()
+        };
+        for message in messages {
+            window.upsert(message, MessageState::Sent);
+        }
+        let latest = self.channels.get(&channel).and_then(|c| c.last_message_id);
+        let newest = window.entries.last().map(|entry| entry.message.id);
+        window.detached = latest.is_some_and(|latest| newest.is_none_or(|newest| newest < latest));
+        self.messages.insert(channel, window);
+    }
+
+    pub fn reset_messages(&mut self, channel: ChannelId) {
+        self.version = self.version.wrapping_add(1);
+        self.messages.remove(&channel);
+    }
+
+    pub fn add_pending(&mut self, channel: ChannelId, nonce: MessageId, content: String) -> bool {
+        let Some(me) = self.me.clone() else {
+            return false;
+        };
+        self.version = self.version.wrapping_add(1);
+        let guild_id = self.channels.get(&channel).and_then(|c| c.guild_id);
+        let message = Message {
+            id: nonce,
+            channel_id: channel,
+            guild_id,
+            author: me,
+            content,
+            timestamp: String::new(),
+            edited_timestamp: None,
+            attachments: Vec::new(),
+            embeds: Vec::new(),
+            mentions: Vec::new(),
+            mention_everyone: false,
+            kind: 0,
+            nonce: Some(serde_json::Value::String(nonce.to_string())),
+            referenced_message: None,
+            flags: 0,
+            reactions: Vec::new(),
+            sticker_items: Vec::new(),
+            mention_roles: Vec::new(),
+            member: None,
+        };
+        self.messages
+            .entry(channel)
+            .or_default()
+            .upsert(message, MessageState::Pending);
+        true
+    }
+
+    pub fn fail_pending(&mut self, channel: ChannelId, nonce: MessageId, error: String) {
+        self.version = self.version.wrapping_add(1);
+        if let Some(entry) = self.messages.get_mut(&channel).and_then(|messages| {
+            let index = messages.position(nonce).ok()?;
+            messages.entries.get_mut(index)
+        }) && entry.state == MessageState::Pending
+        {
+            entry.state = MessageState::Failed(error);
+        }
+    }
+
+    pub fn remove_message(&mut self, channel: ChannelId, message: MessageId) {
+        if let Some(messages) = self.messages.get_mut(&channel) {
+            messages.remove(message);
+            self.version = self.version.wrapping_add(1);
+        }
+    }
+
+    pub fn pins(&self, channel: ChannelId) -> Option<&[Message]> {
+        self.pins.get(&channel).map(Vec::as_slice)
+    }
+
+    pub fn set_pins(&mut self, channel: ChannelId, messages: Vec<Message>) {
+        self.version = self.version.wrapping_add(1);
+        for message in &messages {
+            self.remember_author(message);
+        }
+        self.pins.insert(channel, messages);
+    }
+
+    pub fn confirm_sent(&mut self, message: Message) {
+        self.insert_message(message);
+        self.version = self.version.wrapping_add(1);
+    }
+
+    fn ready(&mut self, ready: &Ready) {
+        let version = self.version;
+        *self = Self {
+            version,
+            ..Self::default()
+        };
+        self.me = Some(ready.user.clone());
+        self.users.insert(ready.user.id, ready.user.clone());
+        for user in &ready.users {
+            self.users.insert(user.id, user.clone());
+        }
+        for guild in &ready.guilds {
+            self.insert_guild(guild);
+        }
+        for (guild, members) in ready.guilds.iter().zip(&ready.merged_members) {
+            for member in members {
+                self.remember_guild_member(guild.id, member);
+            }
+            if let Some(roles) = find_roles(members, ready.user.id)
+                && let Some(info) = self.guilds.get_mut(&guild.id)
+            {
+                info.my_roles = Some(roles);
+            }
+        }
+        for channel in &ready.private_channels {
+            self.insert_channel(channel.clone());
+        }
+        for presence in &ready.presences {
+            self.presences.insert(presence.user.id, presence.clone());
+        }
+        for entry in &ready.read_state.0 {
+            if let Some(channel) = entry.channel() {
+                self.read.insert(
+                    channel,
+                    ReadMark {
+                        last_read: entry.last_message_id,
+                        mentions: entry.mention_count.unwrap_or_default(),
+                    },
+                );
+            }
+        }
+        self.settings = ready.settings().unwrap_or_default();
+        for relationship in &ready.relationships {
+            self.set_relationship(relationship);
+        }
+        for settings in &ready.user_guild_settings.0 {
+            self.apply_guild_settings(settings);
+        }
+    }
+
+    fn ready_supplemental(&mut self, data: &RawValue) {
+        #[derive(serde::Deserialize)]
+        struct Merged {
+            user_id: UserId,
+            status: Status,
+            #[serde(default)]
+            client_status: ClientStatus,
+            #[serde(default)]
+            activities: Vec<serde_json::Value>,
+        }
+        #[derive(serde::Deserialize)]
+        struct MergedPresences {
+            #[serde(default)]
+            friends: Vec<Merged>,
+        }
+        #[derive(serde::Deserialize)]
+        struct SupplementalGuild {
+            id: GuildId,
+            #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+            voice_states: Vec<discidium_model::VoiceState>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Supplemental {
+            #[serde(default)]
+            merged_presences: Option<MergedPresences>,
+            #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+            guilds: Vec<SupplementalGuild>,
+        }
+        let Ok(supplemental) = serde_json::from_str::<Supplemental>(data.get()) else {
+            return;
+        };
+        for guild in &supplemental.guilds {
+            for state in &guild.voice_states {
+                self.set_voice_state(guild.id, state);
+            }
+        }
+        for friend in supplemental
+            .merged_presences
+            .map(|merged| merged.friends)
+            .unwrap_or_default()
+        {
+            self.presences.insert(
+                friend.user_id,
+                Presence {
+                    user: PresenceUser { id: friend.user_id },
+                    status: friend.status,
+                    client_status: friend.client_status,
+                    activities: friend.activities,
+                    guild_id: None,
+                },
+            );
+        }
+    }
+
+    fn insert_guild(&mut self, guild: &Guild) {
+        if !self.guild_order.contains(&guild.id) {
+            self.guild_order.push(guild.id);
+        }
+        let channels = guild
+            .channels
+            .iter()
+            .chain(&guild.threads)
+            .map(|channel| channel.id)
+            .collect();
+        let me = self.me.as_ref().map(|me| me.id);
+        let my_roles = me
+            .and_then(|me| find_roles(&guild.members, me))
+            .or_else(|| {
+                self.guilds
+                    .get(&guild.id)
+                    .and_then(|info| info.my_roles.clone())
+            });
+        let previous = self.guilds.insert(
+            guild.id,
+            GuildInfo {
+                id: guild.id,
+                name: guild.name.clone(),
+                icon: guild.icon.clone(),
+                unavailable: guild.unavailable,
+                owner_id: guild.owner_id,
+                roles: guild.roles.clone(),
+                emojis: guild.emojis.clone(),
+                my_roles,
+                channels,
+            },
+        );
+        if let Some(previous) = previous {
+            for id in previous.channels {
+                self.channels.remove(&id);
+            }
+        }
+        for channel in guild.channels.iter().chain(&guild.threads) {
+            let mut channel = channel.clone();
+            channel.guild_id = Some(guild.id);
+            if channel.member.is_some() {
+                self.joined_threads.insert(channel.id);
+            }
+            self.channels.insert(channel.id, channel);
+        }
+        self.reset_voice(guild);
+        if guild.members.len() > 1 && !self.has_lazy_member_list(guild.id) {
+            self.list_from_members(guild.id, &guild.members);
+        }
+    }
+
+    fn remove_guild(&mut self, id: GuildId) {
+        self.guild_order.retain(|guild| *guild != id);
+        self.voice.retain(|(guild, _), _| *guild != id);
+        if let Some(info) = self.guilds.remove(&id) {
+            for channel in info.channels {
+                self.channels.remove(&channel);
+                self.messages.remove(&channel);
+            }
+        }
+    }
+
+    fn insert_channel(&mut self, channel: Channel) {
+        for user in &channel.recipients {
+            self.users.insert(user.id, user.clone());
+        }
+        if let Some(info) = channel
+            .guild_id
+            .and_then(|guild| self.guilds.get_mut(&guild))
+            && !info.channels.contains(&channel.id)
+        {
+            info.channels.push(channel.id);
+        }
+        if channel.member.is_some() {
+            self.joined_threads.insert(channel.id);
+        }
+        self.channels.insert(channel.id, channel);
+    }
+
+    fn remove_channel(&mut self, id: ChannelId) {
+        if let Some(channel) = self.channels.remove(&id)
+            && let Some(info) = channel
+                .guild_id
+                .and_then(|guild| self.guilds.get_mut(&guild))
+        {
+            info.channels.retain(|channel| *channel != id);
+        }
+        self.messages.remove(&id);
+        self.joined_threads.remove(&id);
+    }
+
+    fn remember_author(&mut self, message: &Message) {
+        self.users.insert(message.author.id, message.author.clone());
+        let guild = message.guild_id.or_else(|| {
+            self.channels
+                .get(&message.channel_id)
+                .and_then(|channel| channel.guild_id)
+        });
+        if let (Some(guild), Some(member)) = (guild, &message.member) {
+            self.guild_members.insert(
+                (guild, message.author.id),
+                GuildMember {
+                    nick: member.nick.clone(),
+                    roles: member.roles.clone(),
+                },
+            );
+        }
+    }
+
+    fn insert_message(&mut self, message: Message) {
+        self.remember_author(&message);
+        self.note_read_state(&message);
+        if let Some(channel) = self.channels.get_mut(&message.channel_id) {
+            channel.last_message_id = Some(
+                channel
+                    .last_message_id
+                    .map_or(message.id, |last| last.max(message.id)),
+            );
+        }
+        if let Some(typers) = self.typing.get_mut(&message.channel_id) {
+            typers.retain(|(id, _)| *id != message.author.id);
+        }
+        let messages = self.messages.entry(message.channel_id).or_default();
+        if let Some(nonce) = message.nonce_str() {
+            messages.take_pending(&nonce);
+        }
+        let newest = messages.entries.last().map(|entry| entry.message.id);
+        if messages.detached && newest.is_some_and(|newest| message.id > newest) {
+            return;
+        }
+        messages.upsert(message, MessageState::Sent);
+    }
+}
+
+fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
+    members
+        .iter()
+        .find(|member| member.id() == Some(user))
+        .map(|member| member.roles.clone())
+}
+
+mod layout;
+pub use layout::RailEntry;
+pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
+mod members;
+use members::GuildMember;
+mod passive;
+mod reactions;
+mod relationships;
+
+mod read_state;
+#[cfg(test)]
+mod tests;
+mod threads;
+mod voice;

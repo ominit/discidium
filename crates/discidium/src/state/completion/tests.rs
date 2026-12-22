@@ -1,0 +1,83 @@
+use discidium_core::model::ChannelId;
+use discidium_replay::Recording;
+
+use super::*;
+use crate::demo;
+
+fn typed(text: &str) -> TextEdit {
+    let mut edit = TextEdit::new(text);
+    edit.set_caret(text.len());
+    edit
+}
+
+fn labels(text: &str, channel: u64) -> Vec<String> {
+    let cache = demo::cache(&Recording::demo());
+    let channel = cache.channel(ChannelId::new(channel)).unwrap();
+    complete(&cache, channel, &typed(text))
+        .map(|completion| {
+            completion
+                .items
+                .into_iter()
+                .map(|item| item.label)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn finds_the_word_being_typed() {
+    assert_eq!(token(&typed("hi @Gr")), Some((3, 6, '@', "gr".to_owned())));
+    assert_eq!(token(&typed("hi #")), Some((3, 4, '#', String::new())));
+    assert_eq!(token(&typed("hi there")), None);
+    assert_eq!(token(&typed("mail@x")), None);
+}
+
+#[test]
+fn suggests_people_and_channels() {
+    assert_eq!(labels("@gr", 2101), ["@Grace"]);
+    assert_eq!(labels("@ev", 2101), ["@everyone"]);
+    assert_eq!(labels("#he", 2101), ["#help"]);
+    assert!(labels("@", 2101).len() > 3);
+    assert_eq!(labels("@ad", 5000), ["@Ada"]);
+    assert!(labels("#", 5000).is_empty());
+}
+
+#[test]
+fn pills_turn_back_into_tags() {
+    let mut edit = typed("hey @gr");
+    edit.replace_with_pill(4..7, "<@1002>", "@Grace");
+    edit.insert(" look");
+    assert_eq!(expand_pills(&edit), "hey <@1002> look");
+}
+
+#[test]
+fn editing_turns_tags_back_into_pills() {
+    let names = Names {
+        user: &|_| Some("Grace".to_owned()),
+        channel: &|_| Some("help".to_owned()),
+        role: &|_| None,
+    };
+    let edit = with_pills("hi <@1002> see <#2102> <not a tag> <:wave:4>", &names);
+    assert_eq!(edit.text, "hi @Grace see #help <not a tag> :wave:");
+    assert_eq!(
+        expand_pills(&edit),
+        "hi <@1002> see <#2102> <not a tag> <:wave:4>"
+    );
+}
+
+#[test]
+fn suggests_custom_emoji_after_two_letters() {
+    assert_eq!(labels(":fe", 2101), [":ferris:"]);
+    assert!(
+        labels(":pa", 4101).is_empty(),
+        "other servers' emoji need Nitro"
+    );
+    assert!(labels(":f", 2101).is_empty());
+    let cache = demo::cache(&Recording::demo());
+    let channel = cache.channel(ChannelId::new(2101)).unwrap();
+    let completion = complete(&cache, channel, &typed("look :part")).unwrap();
+    assert_eq!(
+        completion.items.first().unwrap().tag,
+        "<a:party_parrot:7001>"
+    );
+}

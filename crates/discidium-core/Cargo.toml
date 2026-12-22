@@ -1,0 +1,29 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-core"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+discidium-gateway = { workspace = true }
+discidium-http = { workspace = true }
+discidium-model = { workspace = true }
+discidium-net = { workspace = true }
+fastrand = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sys-locale = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+discidium-replay = { workspace = true }
+tempfile = { workspace = true }
