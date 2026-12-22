@@ -1,4 +1,65 @@
+use discidium_model::ReactionEmoji;
+
 use super::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Reactors {
+    emoji: ReactionEmoji,
+    users: Vec<UserId>,
+    progress: Progress,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Progress {
+    Partial,
+    Asked,
+    Loaded,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReactorQuery {
+    pub emoji: ReactionEmoji,
+    pub normal: bool,
+    pub burst: bool,
+}
+
+impl MessageEntry {
+    fn reactors_mut(&mut self, emoji: &ReactionEmoji) -> Option<&mut Reactors> {
+        self.reactors
+            .iter_mut()
+            .find(|reactors| reactors.emoji.same(emoji))
+    }
+
+    fn note_reactor(&mut self, emoji: &ReactionEmoji, user: UserId, added: bool, first: bool) {
+        let known = match self.reactors_mut(emoji) {
+            Some(known) => known,
+            None if added => {
+                self.reactors.push(Reactors {
+                    emoji: emoji.clone(),
+                    users: Vec::new(),
+                    progress: Progress::Partial,
+                });
+                let Some(known) = self.reactors.last_mut() else {
+                    return;
+                };
+                known
+            }
+            None => return,
+        };
+        known.users.retain(|id| *id != user);
+        if added {
+            known.users.push(user);
+        }
+        if first {
+            known.progress = Progress::Loaded;
+        }
+    }
+
+    pub(super) fn forget_reactors(&mut self, emoji: Option<&ReactionEmoji>) {
+        self.reactors
+            .retain(|known| emoji.is_some_and(|emoji| !known.emoji.same(emoji)));
+    }
+}
 
 impl Cache {
     pub(super) fn message_mut(
@@ -23,10 +84,11 @@ impl Cache {
             return;
         };
         let reactions = &mut entry.message.reactions;
-        match reactions
+        let found = reactions
             .iter()
-            .position(|reaction| reaction.emoji.same(&emoji))
-        {
+            .position(|reaction| reaction.emoji.same(&emoji));
+        let mut gone = false;
+        match found {
             Some(index) => {
                 if let Some(reaction) = reactions.get_mut(index) {
                     reaction.count = if added {
@@ -39,15 +101,116 @@ impl Cache {
                     }
                     if reaction.count == 0 {
                         reactions.remove(index);
+                        gone = true;
                     }
                 }
             }
             None if added => reactions.push(Reaction {
                 count: 1,
+                burst_count: 0,
                 me: mine,
-                emoji,
+                emoji: emoji.clone(),
             }),
             None => {}
+        }
+        if gone {
+            entry.forget_reactors(Some(&emoji));
+        } else if let Some(user) = change.user_id {
+            entry.note_reactor(&emoji, user, added, added && found.is_none());
+        }
+    }
+
+    pub fn reactors(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &ReactionEmoji,
+    ) -> Option<Vec<&User>> {
+        let known = self
+            .messages
+            .get(&channel)?
+            .get(message)?
+            .reactors
+            .iter()
+            .find(|known| known.emoji.same(emoji) && known.progress == Progress::Loaded)?;
+        Some(
+            known
+                .users
+                .iter()
+                .filter_map(|id| self.users.get(id))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn ask_reactors(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> Vec<ReactorQuery> {
+        let Some(entry) = self.message_mut(channel, message) else {
+            return Vec::new();
+        };
+        if entry.state != MessageState::Sent {
+            return Vec::new();
+        }
+        let mut wanted = Vec::new();
+        for reaction in entry.message.reactions.clone() {
+            match entry.reactors_mut(&reaction.emoji) {
+                Some(known) if known.progress != Progress::Partial => continue,
+                Some(known) => known.progress = Progress::Asked,
+                None => entry.reactors.push(Reactors {
+                    emoji: reaction.emoji.clone(),
+                    users: Vec::new(),
+                    progress: Progress::Asked,
+                }),
+            }
+            wanted.push(ReactorQuery {
+                normal: reaction.count > reaction.burst_count,
+                burst: reaction.burst_count > 0,
+                emoji: reaction.emoji,
+            });
+        }
+        wanted
+    }
+
+    pub(crate) fn unask_reactors(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &ReactionEmoji,
+    ) {
+        if let Some(known) = self
+            .message_mut(channel, message)
+            .and_then(|entry| entry.reactors_mut(emoji))
+        {
+            known.progress = Progress::Partial;
+        }
+    }
+
+    pub(crate) fn set_reactors(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &ReactionEmoji,
+        found: Vec<User>,
+    ) {
+        self.version = self.version.wrapping_add(1);
+        let Some(known) = self
+            .message_mut(channel, message)
+            .and_then(|entry| entry.reactors_mut(emoji))
+        else {
+            return;
+        };
+        let mut users: Vec<UserId> = found.iter().map(|user| user.id).collect();
+        for user in &known.users {
+            if !users.contains(user) {
+                users.push(*user);
+            }
+        }
+        known.users = users;
+        known.progress = Progress::Loaded;
+        for user in found {
+            self.users.entry(user.id).or_insert(user);
         }
     }
 }

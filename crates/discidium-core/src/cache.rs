@@ -48,6 +48,7 @@ pub enum MessageState {
 pub struct MessageEntry {
     pub message: Message,
     pub state: MessageState,
+    pub(crate) reactors: Vec<reactions::Reactors>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -89,10 +90,18 @@ impl Messages {
         match self.position(message.id) {
             Ok(index) => {
                 if let Some(entry) = self.entries.get_mut(index) {
-                    *entry = MessageEntry { message, state };
+                    entry.message = message;
+                    entry.state = state;
                 }
             }
-            Err(index) => self.entries.insert(index, MessageEntry { message, state }),
+            Err(index) => self.entries.insert(
+                index,
+                MessageEntry {
+                    message,
+                    state,
+                    reactors: Vec::new(),
+                },
+            ),
         }
         if self.entries.len() > MESSAGES_PER_CHANNEL {
             let excess = self.entries.len() - MESSAGES_PER_CHANNEL;
@@ -433,7 +442,17 @@ impl Cache {
                     poll.vote(vote.answer_id, *added, mine);
                 }
             }
-            Event::ReactionAdd(change) => self.react(change, true),
+            Event::ReactionAdd(change) => {
+                if let Some(member) = &change.member
+                    && let Some(guild) = self
+                        .channels
+                        .get(&change.channel_id)
+                        .and_then(|channel| channel.guild_id)
+                {
+                    self.remember_guild_member(guild, member);
+                }
+                self.react(change, true);
+            }
             Event::ReactionAddMany(batch) => {
                 for reaction in &batch.reactions {
                     for user in &reaction.users {
@@ -442,6 +461,7 @@ impl Cache {
                                 channel_id: batch.channel_id,
                                 message_id: batch.message_id,
                                 user_id: Some(*user),
+                                member: None,
                                 emoji: Some(reaction.emoji.clone()),
                             },
                             true,
@@ -452,6 +472,7 @@ impl Cache {
             Event::ReactionRemove(change) => self.react(change, false),
             Event::ReactionRemoveAll(change) => {
                 if let Some(entry) = self.message_mut(change.channel_id, change.message_id) {
+                    entry.forget_reactors(change.emoji.as_ref());
                     match &change.emoji {
                         Some(emoji) => entry
                             .message
@@ -943,9 +964,11 @@ pub use layout::RailEntry;
 pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
 use members::GuildMember;
+pub use members::MemberCounts;
 mod passive;
 mod profiles;
 mod reactions;
+pub(crate) use reactions::ReactorQuery;
 mod relationships;
 
 mod read_state;

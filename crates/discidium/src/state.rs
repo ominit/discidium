@@ -11,9 +11,8 @@ use discidium_core::{
     Account, AccountKind, ClientEvent, ClientProperties, ConnectionState, Fingerprint, Liveness,
     Session, SessionConfig, SessionId,
 };
-use discidium_dnd_idle::{DndIdle, Settings as DndIdleSettings};
+use discidium_dnd_idle::DndIdle;
 use discidium_replay::{FakeDiscord, Recorder};
-use discidium_silent_typing::SilentTyping;
 use jiff::ZonedDateTime;
 use rune::{TextEdit, Tx};
 use tokio::runtime::Handle;
@@ -22,6 +21,7 @@ use tracing::warn;
 use crate::activity::Activity;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
+use crate::links::{self, Links};
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Place, Snapshot};
 use crate::switcher::Switcher;
@@ -33,7 +33,6 @@ pub use password_login::{CaptchaPage, PasswordUpdate, SecondStep, SignIn};
 const NITRO: u8 = 2;
 const COUNT_FROM_LEFT: usize = 200;
 const WATCHING: Duration = Duration::from_mins(2);
-const IDLE_CHOICES: [u64; 5] = [1, 5, 10, 15, 30];
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -61,8 +60,9 @@ pub enum Inbox {
         url: String,
         bytes: Vec<u8>,
     },
-    Detectable(Vec<discidium_game_activity::Game>),
-    Processes(std::collections::BTreeSet<String>),
+    GameList(Vec<discidium_core::Game>),
+    RunningGame(Option<discidium_core::Game>),
+    LinkRules(Vec<links::Provider>),
 }
 
 pub struct LoginForm {
@@ -158,6 +158,8 @@ pub enum Confirm {
 pub enum SettingsPage {
     Account,
     Appearance,
+    Messages,
+    Activity,
     Notifications,
     Plugins,
 }
@@ -206,6 +208,7 @@ pub struct ClientScreen {
     shown_minute: u64,
     pub revealed_account: bool,
     pub open_plugin: Option<&'static str>,
+    seen_reactions: std::collections::BTreeSet<MessageId>,
     pub completion: Option<completion::Completion>,
     completion_key: Option<(String, (usize, usize))>,
     completion_dismissed: Option<usize>,
@@ -290,12 +293,9 @@ pub struct State {
     inbox_tx: Sender<Inbox>,
     inbox: Receiver<Inbox>,
     pub screen: Screen,
-    pub silent_typing: Arc<SilentTyping>,
+    pub settings: Settings,
     pub dnd_idle: Arc<DndIdle>,
-    pub platform_indicators: bool,
-    pub compact: bool,
-    pub desktop_notifications: bool,
-    pub show_members: bool,
+    links: Links,
     staged_files: u64,
     pub images: Images,
     pub games: Games,
@@ -332,25 +332,18 @@ impl State {
             Arc::clone(&backend.wake),
             transport.clone().filter(|_| backend.fetch_images),
         );
-        let saved = backend.settings.load();
+        let settings = backend.settings.load();
         let mut state = Self {
             backend,
             inbox_tx,
             inbox,
             screen: Screen::Starting,
-            silent_typing: Arc::new(SilentTyping::new(saved.silent_typing)),
-            dnd_idle: Arc::new(DndIdle::new(DndIdleSettings {
-                enabled: saved.dnd_idle,
-                idle_after: saved.idle_after(),
-                push_while_idle: saved.push_while_idle,
-            })),
-            platform_indicators: saved.platform_indicators,
-            compact: saved.compact,
-            desktop_notifications: saved.desktop_notifications,
-            show_members: saved.show_members,
+            settings,
+            dnd_idle: Arc::new(DndIdle::new(settings.dnd_idle())),
+            links: Links::default(),
             staged_files: 0,
             images,
-            games: Games::new(saved.share_games),
+            games: Games::default(),
             started: Instant::now(),
             title: String::new(),
             scratch: TextEdit::new(""),
@@ -381,6 +374,9 @@ impl State {
                 state.inbox_tx.clone(),
                 Arc::clone(&state.backend.wake),
             );
+        }
+        if settings.clean_links {
+            state.load_link_rules();
         }
         if state.backend.notifications {
             notify::on_click(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
@@ -451,6 +447,7 @@ impl State {
             changed = true;
             self.receive(message);
         }
+        changed |= self.previews_ready();
         self.open_captcha(tx);
         let input = rune::last_input();
         if input != self.last_input {
@@ -459,10 +456,12 @@ impl State {
         }
         if let Screen::Client(client) = &self.screen
             && client.connection == ConnectionState::Connected
-            && self.games.sharing
+            && self.settings.share_games
         {
-            self.games.fetch_detectable(
-                &client.session,
+            let backend = &self.backend;
+            let transport = self.transport.as_ref();
+            self.games.load_list(
+                || game_list_source(backend, transport?.clone()),
                 &self.backend.runtime,
                 self.inbox_tx.clone(),
                 Arc::clone(&self.backend.wake),
@@ -478,10 +477,12 @@ impl State {
         let dnd_idle = Arc::clone(&self.dnd_idle);
         let started = self.started;
         let activity = self.backend.activity.clone();
+        let silent = self.settings.silent_typing;
+        let who_reacted = self.settings.who_reacted;
         let Some(client) = self.client_mut() else {
             return changed;
         };
-        client.notice_draft();
+        client.notice_draft(silent);
         if let Some(switcher) = client.switcher.as_mut() {
             changed |= switcher.refresh(&client.session.cache());
         }
@@ -522,6 +523,7 @@ impl State {
             || client.snapshot.channels.iter().any(|item| item.typing);
         if stale || typing {
             client.refresh();
+            client.load_reactors(who_reacted);
             changed = true;
         }
         if client
@@ -707,6 +709,15 @@ impl State {
                 )
                 .chain(
                     messages
+                        .clone()
+                        .filter(|_| self.settings.who_reacted)
+                        .flat_map(|message| &message.reactions)
+                        .flat_map(|reaction| &reaction.reactors)
+                        .filter_map(|person| person.avatar.clone())
+                        .map(|url| (url, AVATAR_PT)),
+                )
+                .chain(
+                    messages
                         .flat_map(|message| {
                             message
                                 .attachments
@@ -762,25 +773,26 @@ impl State {
             Inbox::Captcha { attempt, url } => self.captcha_ready(attempt, url),
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
-            Inbox::Detectable(list) => self.games.detectable(list),
-            Inbox::Processes(processes) => {
-                if self.games.observe(&processes, unix_ms()) {
-                    self.push_activities();
+            Inbox::GameList(games) => self.games.list_loaded(games),
+            Inbox::RunningGame(game) => {
+                if self.games.observe(game, unix_ms()) {
+                    self.report_game();
                 }
             }
+            Inbox::LinkRules(rules) => self.links.loaded(rules),
         }
     }
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
         let keychain = self.backend.keychain;
         let notifications = self.backend.notifications
-            && self.desktop_notifications
+            && self.settings.desktop_notifications
             && !self.dnd_idle.suppresses_notifications();
         let dnd_idle = Arc::clone(&self.dnd_idle);
         if let ClientEvent::Gateway(gateway) = &event
             && matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_))
         {
-            self.push_activities();
+            self.report_presence();
         }
         if self
             .client()
@@ -864,7 +876,7 @@ impl State {
             self.save_accounts();
         }
         if connected {
-            self.push_activities();
+            self.report_presence();
         }
     }
 
@@ -934,7 +946,6 @@ impl State {
             config.transport.clone_from(&self.transport);
         }
         config.liveness = Arc::clone(&self.liveness);
-        config.middleware.push(Arc::clone(&self.silent_typing) as _);
         config.middleware.push(Arc::clone(&self.dnd_idle) as _);
         if let Some(recorder) = &self.backend.recorder {
             config.tap = Some(Arc::clone(recorder) as _);
@@ -1018,6 +1029,7 @@ impl State {
             shown_minute: 0,
             revealed_account: false,
             open_plugin: None,
+            seen_reactions: std::collections::BTreeSet::new(),
 
             completion: None,
             completion_key: None,
@@ -1088,7 +1100,7 @@ impl State {
                     client.save_on_connect = false;
                     self.save_accounts();
                 }
-                self.push_activities();
+                self.report_presence();
             }
         }
     }
@@ -1121,7 +1133,7 @@ impl State {
             client.status_menu = false;
             client.refresh();
         }
-        self.push_activities();
+        self.report_presence();
     }
 
     pub fn other_accounts(&self) -> impl Iterator<Item = &ClientScreen> {
@@ -1234,6 +1246,7 @@ impl ClientScreen {
         }
         self.leave_channel();
         self.show_blocked = false;
+        self.seen_reactions.clear();
         self.emoji = None;
         self.settings = None;
         self.draft = Draft::Message;
@@ -1295,6 +1308,15 @@ impl ClientScreen {
             id: message,
             requested: false,
         });
+    }
+
+    fn load_reactors(&self, wanted: bool) {
+        let Some(channel) = self.channel.filter(|_| wanted) else {
+            return;
+        };
+        for message in &self.seen_reactions {
+            self.session.load_reactors(channel, *message);
+        }
     }
 
     fn is_folded(&self, channel: ChannelId, message: MessageId) -> bool {
@@ -1438,7 +1460,7 @@ impl ClientScreen {
         self.composer.focused = true;
     }
 
-    fn notice_draft(&mut self) {
+    fn notice_draft(&mut self, silent: bool) {
         self.update_completion();
         if self.composer.text == self.last_draft {
             return;
@@ -1447,11 +1469,22 @@ impl ClientScreen {
         let Some(channel) = self.channel else {
             return;
         };
-        if self.composer.text.trim().is_empty() {
+        if silent || self.composer.text.trim().is_empty() {
             return;
         }
         self.session.start_typing(channel);
     }
+}
+
+fn game_list_source(backend: &Backend, transport: Transport) -> Option<games::ListSource> {
+    Some(games::ListSource {
+        transport,
+        url: backend.replay.as_ref().map_or_else(
+            || discidium_core::GAME_LIST_URL.to_owned(),
+            |replay| format!("{}/detectables/games-v1.json", replay.api_url()),
+        ),
+        file: backend.data_dir.as_ref().map(|dir| dir.join("games.json")),
+    })
 }
 
 pub fn unix_ms() -> u64 {
@@ -1471,7 +1504,8 @@ pub mod groups;
 mod messages;
 mod navigation;
 mod password_login;
-mod plugins;
+mod preferences;
 pub mod search;
+mod status;
 #[cfg(test)]
 mod tests;

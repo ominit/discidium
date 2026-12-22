@@ -3,13 +3,11 @@ members = [
   "crates/discidium",
   "crates/discidium-core",
   "crates/discidium-dnd-idle",
-  "crates/discidium-game-activity",
   "crates/discidium-gateway",
   "crates/discidium-http",
   "crates/discidium-model",
   "crates/discidium-net",
   "crates/discidium-replay",
-  "crates/discidium-silent-typing",
 ]
 resolver = "3"
 
@@ -100,13 +98,11 @@ opt-level = 3
 [workspace.dependencies]
 discidium-core = { path = "crates/discidium-core" }
 discidium-dnd-idle = { path = "crates/discidium-dnd-idle" }
-discidium-game-activity = { path = "crates/discidium-game-activity" }
 discidium-gateway = { path = "crates/discidium-gateway" }
 discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
 discidium-net = { path = "crates/discidium-net" }
 discidium-replay = { path = "crates/discidium-replay" }
-discidium-silent-typing = { path = "crates/discidium-silent-typing" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
@@ -143,6 +139,7 @@ prost = { default-features = false, features = [
 ], version = "0.14.6" }
 
 qrcodegen = "1.8.0"
+regex = "1.13.2"
 rsa = "0.10.0"
 rustls-native-certs = "0.8.5"
 serde = { features = ["derive"], version = "1.0.229" }

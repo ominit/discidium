@@ -55,7 +55,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
             );
         }
     }
-    let platforms = s.platform_indicators;
+    let platforms = s.settings.platform_indicators;
     channels = channels.children(
         snapshot
             .channels
@@ -398,7 +398,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     let detail = match &client.connection {
         ConnectionState::Connecting => "Connecting".to_owned(),
         ConnectionState::Connected => match s.games.playing() {
-            Some(game) if s.games.sharing => format!("Playing {game}"),
+            Some((game, _)) if s.settings.share_games => format!("Playing {}", game.name),
             Some(_) | None => client
                 .snapshot
                 .custom_status
@@ -455,7 +455,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                         .truncate(),
                 ),
         );
-    let sharing = s.games.sharing;
+    let sharing = s.settings.share_games;
     let game = icon_button(
         "game-activity",
         if sharing {
@@ -474,7 +474,9 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     } else {
         p.danger.alpha(0.25)
     })
-    .on_press(|s: &mut State| s.toggle_game_activity());
+    .on_press(|s: &mut State| {
+        s.change_settings(|settings| settings.share_games = !settings.share_games)
+    });
     el().w_full().padding(8.0).child(
         row()
             .key("user-panel")
@@ -486,7 +488,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
             .radius(10.0)
             .fill(p.card)
             .child(me)
-            .child(game)
+            .children(s.settings.game_button.then_some(game))
             .child(
                 icon_button("open-settings", "Settings", &icons::SETTINGS, 32.0, p)
                     .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),

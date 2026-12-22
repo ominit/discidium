@@ -4,13 +4,19 @@ const THREAD_NAME_LIMIT: usize = 80;
 
 impl State {
     pub fn send(&mut self) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let mut content = completion::expand_pills(&client.composer).trim().to_owned();
+        if self.settings.clean_links {
+            content = self.links.clean(&content);
+        }
         let Some(client) = self.client_mut() else {
             return;
         };
         let Some(channel) = client.channel else {
             return;
         };
-        let content = completion::expand_pills(&client.composer).trim().to_owned();
         let excess = content
             .chars()
             .count()
@@ -82,8 +88,9 @@ impl State {
     }
 
     pub fn composer_changed(&mut self) {
+        let silent = self.settings.silent_typing;
         if let Some(client) = self.client_mut() {
-            client.notice_draft();
+            client.notice_draft(silent);
         }
         self.request_images();
     }
@@ -108,6 +115,7 @@ impl State {
     }
 
     pub fn reply_to(&mut self, message: MessageId) {
+        let ping = self.settings.reply_pings;
         let Some(client) = self.client_mut() else {
             return;
         };
@@ -118,7 +126,7 @@ impl State {
         client.draft = Draft::Reply {
             id: message,
             author,
-            ping: true,
+            ping,
         };
         client.composer.focused = true;
     }
@@ -200,6 +208,18 @@ impl State {
         client
             .session
             .toggle_reaction(channel, message, &emoji, mine);
+    }
+
+    pub fn see_reactions(&mut self, message: MessageId, visible: bool) {
+        let wanted = self.settings.who_reacted;
+        if let Some(client) = self.client_mut() {
+            if visible {
+                client.seen_reactions.insert(message);
+                client.load_reactors(wanted);
+            } else {
+                client.seen_reactions.remove(&message);
+            }
+        }
     }
 
     pub fn toggle_reaction(&mut self, message: MessageId, index: usize) {

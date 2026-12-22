@@ -10,6 +10,7 @@ fn items(value: &Value) -> Vec<ComponentItem> {
         user: &nobody,
         channel: &nowhere,
         role: &no_role,
+        color: &|_| None,
     };
     component_items(value.as_array().unwrap(), &names)
 }

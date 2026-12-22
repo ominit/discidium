@@ -99,6 +99,7 @@ fn mentions_become_pills_except_inside_code() {
         user: &|_| Some("ada".to_owned()),
         channel: &|_| Some("general".to_owned()),
         role: &|_| None,
+        color: &|mentioned| matches!(mentioned, crate::format::Mentioned::Person(_)).then_some(7),
     };
     let rendered = render_with(
         "hey <@1> see <#2> but `<@1>` and <https://example.com/x>",
@@ -111,8 +112,8 @@ fn mentions_become_pills_except_inside_code() {
     assert_eq!(
         styled(&rendered),
         [
-            ("@ada", Style::Mention),
-            ("#general", Style::Mention),
+            ("@ada", Style::PersonMention(Some(7))),
+            ("#general", Style::Mention(None)),
             ("<@1>", Style::Code),
             ("https://example.com/x", Style::Link),
         ]

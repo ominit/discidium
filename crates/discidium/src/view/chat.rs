@@ -32,7 +32,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         return pane.child(super::forum::view(forum, p));
     }
     pane.child(messages(client, channel, p))
-        .child(super::composer::view(client, channel, &s.images, p))
+        .child(super::composer::view(s, client, channel, p))
 }
 
 pub(super) fn no_channel(p: &Palette) -> El {
@@ -127,8 +127,10 @@ fn row_at(s: &State, index: usize) -> El {
         return el();
     };
     let view = RowView {
-        show_platforms: s.platform_indicators,
-        compact: s.compact,
+        show_platforms: s.settings.platform_indicators,
+        role_colors: s.settings.role_colors,
+        show_reactors: s.settings.who_reacted,
+        compact: s.settings.compact,
         menu_open: client.menu == Some(message.id),
         highlighted: client.highlight == Some(message.id),
         revealed: client.revealed.contains(&message.id),
@@ -143,7 +145,12 @@ fn row_at(s: &State, index: usize) -> El {
         (
             message.version,
             (view.menu_open, view.highlighted, view.compact),
-            (view.revealed, view.show_platforms),
+            (
+                view.revealed,
+                view.show_platforms,
+                view.role_colors,
+                view.show_reactors,
+            ),
             loaded,
         ),
         || message_row(message, &view, palette()),

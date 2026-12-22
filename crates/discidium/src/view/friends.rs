@@ -453,7 +453,7 @@ pub fn view(s: &State, client: &ClientScreen, roomy: bool, p: &Palette) -> El {
     body = if client.friends_tab == FriendsTab::Add {
         body.child(add_friend(client, p))
     } else {
-        body.child(list(client, s.platform_indicators, &s.images, p))
+        body.child(list(client, s.settings.platform_indicators, &s.images, p))
             .children((roomy && client.search.is_none()).then(|| active_now(client, &s.images, p)))
     };
     col()

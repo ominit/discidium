@@ -102,6 +102,8 @@ pub struct ReactionChange {
     #[serde(default)]
     pub user_id: Option<UserId>,
     #[serde(default)]
+    pub member: Option<Box<Member>>,
+    #[serde(default)]
     pub emoji: Option<ReactionEmoji>,
 }
 

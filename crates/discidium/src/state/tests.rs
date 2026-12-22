@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 
 mod pickers;
+mod preferences;
 mod screens;
 
 struct Harness {
@@ -249,16 +250,11 @@ fn opens_direct_messages_from_home() {
 }
 
 #[test]
-fn the_plugins_panel_toggles_plugins() {
+fn the_plugins_page_turns_plugins_on_and_shows_their_options() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("open-settings");
     h.click("settings-plugins");
-    assert!(!h.rt.state.silent_typing.is_enabled());
-    assert!(!h.rt.state.platform_indicators);
-    h.click("silent-typing");
-    assert!(h.rt.state.silent_typing.is_enabled());
-
     h.click("dnd-idle");
     assert!(h.rt.state.dnd_idle.settings().enabled);
     assert!(h.rt.find("idle-timeout").is_none());
@@ -270,9 +266,6 @@ fn the_plugins_panel_toggles_plugins() {
     );
     h.click("idle-pushes");
     assert!(!h.rt.state.dnd_idle.settings().push_while_idle);
-
-    h.click("platform-indicators");
-    assert!(h.rt.state.platform_indicators);
     h.click("close-settings");
     assert!(h.rt.find("settings").is_none());
 }
@@ -392,7 +385,7 @@ fn right_click_opens_message_actions() {
     h.click("edit-3002");
     assert_eq!(
         h.rt.state.client().unwrap().composer.text,
-        "Did the parser rewrite land?"
+        "Did the parser rewrite land, @Ada?"
     );
     h.rt.key(KeyEvent {
         key: Key::Text(" Yes.".into()),
@@ -427,7 +420,7 @@ fn shares_the_running_game_until_turned_off() {
     let mut recording = Recording::demo();
     recording.entries.push(discidium_replay::Entry::Http {
         method: "GET".to_owned(),
-        path: "/applications/detectable".to_owned(),
+        path: "/detectables/games-v1.json".to_owned(),
         request: None,
         status: 200,
         response: serde_json::json!([{
@@ -478,12 +471,18 @@ fn shares_the_running_game_until_turned_off() {
         panic!(
             "sharing never became {wanted}: playing {:?}, sharing {}, connection {:?}, presences {presences:?}",
             h.rt.state.games.playing(),
-            h.rt.state.games.sharing,
+            h.rt.state.settings.share_games,
             h.rt.state.client().map(|client| client.connection.clone()),
         );
     };
     wait(&mut h, true);
-    assert_eq!(h.rt.state.games.playing(), Some("Test Game"));
+    let (game, _) = h.rt.state.games.playing().unwrap();
+    assert_eq!(game.name, "Test Game");
+    assert!(h.rt.find("game-activity").is_none());
+    h.rt.state
+        .change_settings(|settings| settings.game_button = true);
+    h.click("open-settings");
+    h.click("close-settings");
     h.click("game-activity");
     wait(&mut h, false);
 }
@@ -512,16 +511,19 @@ fn plugin_settings_survive_a_restart() {
         })
     };
     let mut first = start();
+    first.change_settings(|settings| {
+        settings.typing_button = true;
+        settings.dnd_idle = true;
+        settings.share_games = false;
+    });
     first.toggle_silent_typing();
-    first.toggle_dnd_idle();
     first.cycle_idle_timeout();
-    first.toggle_game_activity();
     let second = start();
-    assert!(second.silent_typing.is_enabled());
+    assert!(second.settings.silent_typing);
     let dnd = second.dnd_idle.settings();
     assert!(dnd.enabled);
     assert_eq!(dnd.idle_after, Duration::from_mins(15));
-    assert!(!second.games.sharing);
+    assert!(!second.settings.share_games);
 }
 
 #[test]
@@ -651,7 +653,7 @@ fn up_in_an_empty_composer_edits_your_last_message() {
             id: discidium_core::model::MessageId::new(3002)
         }
     );
-    assert_eq!(client.composer.text, "Did the parser rewrite land?");
+    assert_eq!(client.composer.text, "Did the parser rewrite land, @Ada?");
 }
 
 #[test]
@@ -1476,7 +1478,7 @@ fn compact_mode_shows_a_name_on_every_message() {
     h.click("compact");
     h.click("close-settings");
     h.frames_until(|rt| rt.find("author-3006").is_some());
-    assert!(h.rt.state.compact);
+    assert!(h.rt.state.settings.compact);
 }
 
 #[test]

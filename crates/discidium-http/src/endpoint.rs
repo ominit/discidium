@@ -142,6 +142,12 @@ pub enum Endpoint {
     OpenDm {
         recipients: Vec<discidium_model::UserId>,
     },
+    GetReactors {
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+        burst: bool,
+    },
     AddReaction {
         channel: ChannelId,
         message: MessageId,
@@ -283,6 +289,7 @@ impl Endpoint {
             | Self::GetMessagesAround { .. }
             | Self::ForumPosts { .. }
             | Self::ActiveThreads { .. }
+            | Self::GetReactors { .. }
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. } => Method::Get,
             Self::SelectGif { .. }
@@ -389,6 +396,16 @@ impl Endpoint {
             | Self::DeleteMessage { channel, message } => {
                 format!("/channels/{channel}/messages/{message}")
             }
+            Self::GetReactors {
+                channel,
+                message,
+                emoji,
+                burst,
+            } => format!(
+                "/channels/{channel}/messages/{message}/reactions/{}?limit=100&type={}",
+                percent_encode(emoji),
+                u8::from(*burst)
+            ),
             Self::AddReaction {
                 channel,
                 message,
@@ -568,6 +585,7 @@ impl Endpoint {
             | Self::TriggerTyping { .. }
             | Self::DeleteMessage { .. }
             | Self::UploadMessage { .. }
+            | Self::GetReactors { .. }
             | Self::AddReaction { .. }
             | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }
@@ -612,6 +630,7 @@ impl Endpoint {
             | Self::AckMessage { .. }
             | Self::EditMessage { .. }
             | Self::DeleteMessage { .. }
+            | Self::GetReactors { .. }
             | Self::AddReaction { .. }
             | Self::RemoveReaction { .. }
             | Self::GetGuildChannels { .. }

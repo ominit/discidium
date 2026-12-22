@@ -1,0 +1,141 @@
+use super::*;
+
+fn client(h: &Harness) -> &ClientScreen {
+    h.rt.state.client().unwrap()
+}
+
+fn set(h: &mut Harness, page: &str, key: &str) {
+    h.click("open-settings");
+    h.click(page);
+    h.click(key);
+    h.click("close-settings");
+}
+
+fn says_typing(h: &Harness) -> usize {
+    posted(&h.rt, "POST", "/channels/2101/typing").len()
+}
+
+fn type_text(h: &mut Harness, text: &str) {
+    h.rt.state.composer_field().insert(text);
+    h.rt.state.composer_changed();
+}
+
+#[test]
+fn the_typing_button_hides_typing_until_pressed_again() {
+    let mut h = in_general();
+    assert!(h.rt.find("typing-button").is_none());
+    set(&mut h, "settings-messages", "typing-switch");
+    h.click("typing-button");
+    type_text(&mut h, "quiet");
+    for _ in 0..200 {
+        h.rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(says_typing(&h), 0);
+    h.click("typing-button");
+    type_text(&mut h, " loud");
+    h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/typing").is_empty());
+
+    h.click("typing-button");
+    assert!(h.rt.state.settings.silent_typing);
+    set(&mut h, "settings-messages", "typing-switch");
+    assert!(h.rt.find("typing-button").is_none());
+    assert!(!h.rt.state.settings.silent_typing);
+}
+
+#[test]
+fn replies_start_without_a_ping_when_turned_off() {
+    let mut h = in_general();
+    set(&mut h, "settings-messages", "reply-pings");
+    h.rt.state.reply_to(MessageId::new(3005));
+    h.click("composer");
+    assert!(matches!(client(&h).draft, Draft::Reply { ping: false, .. }));
+    h.click("reply-ping");
+    assert!(matches!(client(&h).draft, Draft::Reply { ping: true, .. }));
+}
+
+#[test]
+fn attachments_get_a_random_name_unless_switched_off() {
+    let mut h = in_general();
+    set(&mut h, "settings-messages", "hide-file-names");
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["secret plans.txt", "public.txt"].map(|name| dir.path().join(name));
+    for path in &paths {
+        std::fs::write(path, "words").unwrap();
+    }
+    h.rt.state.stage(paths.to_vec());
+    h.click("composer");
+    let public = client(&h).files[1].id;
+    h.click(&format!("file-name-{public}"));
+    let hidden = client(&h).files[0].name.clone();
+    h.rt.state.send();
+    h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/messages").is_empty());
+    let sent = posted(&h.rt, "POST", "/channels/2101/messages").remove(0);
+    assert_eq!(sent["attachments"][0]["filename"], hidden);
+    assert!(!hidden.contains("secret"));
+    assert_eq!(sent["attachments"][1]["filename"], "public.txt");
+}
+
+#[test]
+fn links_are_cleaned_when_sending_only_if_turned_on() {
+    let mut h = in_general();
+    let rules = r#"{"providers": {"all": {"urlPattern": ".*", "rules": ["utm_source"]}}}"#;
+    h.rt.state
+        .links
+        .loaded(crate::links::parse_rules(rules).unwrap());
+    let link = "https://a.example/?utm_source=x";
+    let sent = |h: &mut Harness, count: usize| {
+        h.rt.state.composer_field().insert(link);
+        h.rt.state.send();
+        h.frames_until(|rt| posted(rt, "POST", "/channels/2101/messages").len() == count);
+        posted(&h.rt, "POST", "/channels/2101/messages").remove(count - 1)["content"].clone()
+    };
+    assert_eq!(sent(&mut h, 1), link);
+    set(&mut h, "settings-messages", "clean-links");
+    assert_eq!(sent(&mut h, 2), "https://a.example/");
+}
+
+#[test]
+fn who_reacted_asks_only_when_turned_on() {
+    let mut h = in_general();
+    let asked = |h: &Harness| {
+        let state = &h.rt.state;
+        let requests = state.backend.replay.as_ref().unwrap().requests();
+        requests
+            .iter()
+            .filter(|request| request.method == "GET" && request.path.contains("/reactions/"))
+            .count()
+    };
+    assert_eq!(asked(&h), 0);
+    set(&mut h, "settings-appearance", "who-reacted");
+    h.frames_until(|rt| rt.find("reactor-3005-0-1003").is_some());
+    h.frames_until(|rt| rt.find("reactor-3005-1-1000").is_some());
+    assert_eq!(asked(&h), 2);
+    h.click("reactor-3005-0-1001");
+    h.frames_until(|rt| rt.state.client().unwrap().snapshot.profile.is_some());
+}
+
+#[test]
+fn member_counts_show_above_the_list() {
+    let mut h = in_general();
+    h.frames_until(|rt| rt.find("member-1001").is_some());
+    assert!(h.rt.find("member-counts").is_none());
+    set(&mut h, "settings-appearance", "member-counts");
+    assert!(h.rt.find("member-counts").is_some());
+    let counts = client(&h).snapshot.member_counts.unwrap();
+    assert_eq!((counts.online, counts.total), (4, 5));
+}
+
+#[test]
+fn a_preview_shows_once_its_image_has_loaded() {
+    const PIXEL: [u8; 35] =
+        *b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+    let mut h = in_general();
+    h.rt.state.stage_image(PIXEL.to_vec());
+    let ready = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        h.rt.state.previews_ready()
+    });
+    assert!(ready);
+    assert!(!h.rt.state.previews_ready());
+}

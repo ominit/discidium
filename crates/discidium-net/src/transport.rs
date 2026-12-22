@@ -195,7 +195,14 @@ impl Transport {
     }
 
     pub fn upload(&self, url: &str) -> RequestBuilder {
-        let request = self.http.put(url);
+        self.cross_site(self.http.put(url))
+    }
+
+    pub fn data(&self, url: &str) -> RequestBuilder {
+        self.cross_site(self.http.get(url))
+    }
+
+    fn cross_site(&self, request: RequestBuilder) -> RequestBuilder {
         if !self.browser {
             return request;
         }

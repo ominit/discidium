@@ -167,6 +167,8 @@ pub struct Reaction {
     #[serde(default)]
     pub count: u32,
     #[serde(default)]
+    pub burst_count: u32,
+    #[serde(default)]
     pub me: bool,
     pub emoji: ReactionEmoji,
 }

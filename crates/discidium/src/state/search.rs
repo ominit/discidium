@@ -123,6 +123,7 @@ impl ClientScreen {
             | ClientEvent::ProfileLoaded { .. }
             | ClientEvent::ForumLoaded { .. }
             | ClientEvent::GifsLoaded { .. }
+            | ClientEvent::ReactorsLoaded { .. }
             | ClientEvent::UploadFinished { .. }
             | ClientEvent::SearchResults { .. }
             | ClientEvent::SearchFailed { .. } => {}

@@ -2,42 +2,68 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use directories::ProjectDirs;
+use discidium_dnd_idle::Settings as DndIdleSettings;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub silent_typing: bool,
+    pub compact: bool,
+    pub show_members: bool,
+    pub member_counts: bool,
+    pub role_colors: bool,
     pub platform_indicators: bool,
+    pub who_reacted: bool,
+    pub desktop_notifications: bool,
+    pub reply_pings: bool,
+    pub typing_button: bool,
+    pub silent_typing: bool,
+    pub clean_links: bool,
+    pub hide_file_names: bool,
     pub share_games: bool,
+    pub game_button: bool,
     pub dnd_idle: bool,
     pub idle_minutes: u64,
     pub push_while_idle: bool,
-    pub compact: bool,
-    pub desktop_notifications: bool,
-    pub show_members: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            silent_typing: false,
+            compact: false,
+            show_members: true,
+            member_counts: false,
+            role_colors: false,
             platform_indicators: false,
+            who_reacted: false,
+            desktop_notifications: true,
+            reply_pings: true,
+            typing_button: false,
+            silent_typing: false,
+            clean_links: false,
+            hide_file_names: false,
             share_games: true,
+            game_button: false,
             dnd_idle: false,
             idle_minutes: 10,
             push_while_idle: true,
-            compact: false,
-            desktop_notifications: true,
-            show_members: true,
         }
     }
 }
 
 impl Settings {
-    pub fn idle_after(self) -> Duration {
-        Duration::from_mins(self.idle_minutes.max(1))
+    const fn tidied(mut self) -> Self {
+        self.typing_button |= self.silent_typing;
+        self
+    }
+
+    pub fn dnd_idle(self) -> DndIdleSettings {
+        DndIdleSettings {
+            enabled: self.dnd_idle,
+            idle_after: Duration::from_mins(self.idle_minutes.max(1)),
+            push_while_idle: self.push_while_idle,
+        }
     }
 }
 
@@ -63,10 +89,12 @@ impl Store {
             return Settings::default();
         };
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-                warn!(%error, path = %path.display(), "ignoring unreadable settings");
-                Settings::default()
-            }),
+            Ok(text) => serde_json::from_str(&text)
+                .map(Settings::tidied)
+                .unwrap_or_else(|error| {
+                    warn!(%error, path = %path.display(), "ignoring unreadable settings");
+                    Settings::default()
+                }),
             Err(_missing) => Settings::default(),
         }
     }

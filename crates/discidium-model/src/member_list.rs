@@ -57,6 +57,10 @@ pub struct MemberListUpdate {
     pub guild_id: GuildId,
     #[serde(default)]
     pub id: String,
+    #[serde(default)]
+    pub online_count: Option<u32>,
+    #[serde(default)]
+    pub member_count: Option<u32>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub ops: Vec<ListOp>,
 }

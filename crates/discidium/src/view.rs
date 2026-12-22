@@ -88,21 +88,17 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .child(sidebar::view(s, client, p))
         .child(main_pane(s, client, width, p))
         .child(controls::spot(client.spot));
-    root = root
-        .children(context::view(client, p))
-        .children(message_menu::view(client, &s.images, p))
-        .children(client.status_menu.then(|| status_menu::view(s, client, p)))
-        .children(client.emoji.as_ref().map(|panel| {
-            let user = client.session.kind() == discidium_core::AccountKind::User;
-            emoji::view(panel, user, &s.images, p)
-        }))
-        .children(
-            client
-                .snapshot
-                .profile
-                .as_ref()
-                .map(|profile| profile::view(profile, s.platform_indicators, &s.images, p)),
-        );
+    root =
+        root.children(context::view(client, p))
+            .children(message_menu::view(client, &s.images, p))
+            .children(client.status_menu.then(|| status_menu::view(s, client, p)))
+            .children(client.emoji.as_ref().map(|panel| {
+                let user = client.session.kind() == discidium_core::AccountKind::User;
+                emoji::view(panel, user, &s.images, p)
+            }))
+            .children(client.snapshot.profile.as_ref().map(|profile| {
+                profile::view(profile, s.settings.platform_indicators, &s.images, p)
+            }));
     if let Some(page) = client.settings {
         root = root.child(settings::view(s, client, page, p));
     }
@@ -156,8 +152,11 @@ fn main_pane(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         body.child(search::view(found, p))
     } else if let Some(pinned) = &client.snapshot.pins {
         body.child(pins::view(pinned.as_deref(), p))
-    } else if width >= ROOM_FOR_MEMBERS && s.show_members && !client.snapshot.members.is_empty() {
-        body.child(members::view(&client.snapshot.members, &s.images, p))
+    } else if width >= ROOM_FOR_MEMBERS
+        && s.settings.show_members
+        && !client.snapshot.members.is_empty()
+    {
+        body.child(members::view(s, &client.snapshot, p))
     } else {
         body
     };

@@ -13,7 +13,8 @@ use crate::images::Images;
 use crate::markdown::{Block, Rendered, Style, Syntax};
 use crate::palette::{BADGE, BODY, CODE, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::{
-    AttachmentItem, Delivery, EmbedItem, MessageItem, Preview, ReactionItem, ReplyItem, SystemKind,
+    AttachmentItem, Delivery, EmbedItem, MessageItem, Preview, ReactionItem, Reactor, ReplyItem,
+    SystemKind,
 };
 use crate::state::{Spot, State};
 
@@ -22,6 +23,8 @@ const GUTTER: f32 = 16.0;
 
 pub(super) struct RowView<'a> {
     pub(super) show_platforms: bool,
+    pub(super) role_colors: bool,
+    pub(super) show_reactors: bool,
     pub(super) menu_open: bool,
     pub(super) images: &'a Images,
     pub(super) highlighted: bool,
@@ -153,6 +156,7 @@ fn content(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         images: Some(view.images),
         jumbo: message.formatted.only_emoji(),
         message: Some(message.id),
+        role_colors: view.role_colors,
     };
     styled(&formatted, BODY, color, hide, look, p)
 }
@@ -239,10 +243,49 @@ fn attachment(
         })
 }
 
+fn reactor(message: MessageId, index: usize, person: &Reactor, images: &Images, p: &Palette) -> El {
+    let id = person.id;
+    let image = person.avatar.as_deref().and_then(|url| images.get(url));
+    el().key(format!("reactor-{message}-{index}-{id}"))
+        .size(20.0, 20.0)
+        .center()
+        .radius(10.0)
+        .fill(p.card)
+        .ml(-6.0)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(person.name.clone())
+        .help(person.name.clone())
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .child(avatar(&person.initials, id.get(), 18.0, image))
+}
+
+fn reactors(
+    message: MessageId,
+    index: usize,
+    reaction: &ReactionItem,
+    images: &Images,
+    p: &Palette,
+) -> El {
+    let shown = u32::try_from(reaction.reactors.len()).unwrap_or(u32::MAX);
+    let more = reaction.count.saturating_sub(shown);
+    row()
+        .pl(6.0)
+        .center_y()
+        .children(
+            reaction
+                .reactors
+                .iter()
+                .map(|person| reactor(message, index, person, images, p)),
+        )
+        .children((more > 0).then(|| text(format!("+{more}")).font(LABEL).color(p.faint).ml(4.0)))
+}
+
 fn reaction(
     id: MessageId,
     index: usize,
     reaction: &ReactionItem,
+    show_reactors: bool,
     images: &Images,
     p: &Palette,
 ) -> El {
@@ -276,11 +319,17 @@ fn reaction(
                 .font(LABEL)
                 .color(if reaction.me { p.heading } else { p.muted }),
         )
+        .children(
+            (show_reactors && !reaction.reactors.is_empty())
+                .then(|| reactors(id, index, reaction, images, p)),
+        )
 }
 
 fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let id = message.id;
     row()
+        .key(format!("reactions-{id}"))
+        .on_visible(move |s: &mut State, visible, _tx: &mut Tx| s.see_reactions(id, visible))
         .pt(4.0)
         .gap(4.0)
         .flex_wrap()
@@ -289,7 +338,7 @@ fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 .reactions
                 .iter()
                 .enumerate()
-                .map(|(index, item)| reaction(id, index, item, view.images, p)),
+                .map(|(index, item)| reaction(id, index, item, view.show_reactors, view.images, p)),
         )
         .child(
             icon_button(
@@ -609,6 +658,7 @@ struct Look<'a> {
     images: Option<&'a Images>,
     jumbo: bool,
     message: Option<MessageId>,
+    role_colors: bool,
 }
 
 fn code_card(body: &Rendered, index: usize, look: Look<'_>, p: &Palette) -> El {
@@ -674,6 +724,21 @@ fn styled(
         }))
 }
 
+fn mention(span: Span, role: Option<u32>, p: &Palette) -> Span {
+    let color = role.and_then(super::discord_color);
+    Span {
+        bg: Some(
+            color
+                .unwrap_or(p.accent)
+                .alpha(if color.is_some() { 0.16 } else { 0.3 }),
+        ),
+        bg_pad: 1.0,
+        color,
+        weight: Some(500.0),
+        ..span
+    }
+}
+
 fn inline(
     rendered: &Rendered,
     font: TextStyle,
@@ -715,12 +780,8 @@ fn inline(
                     underline: Some(p.link),
                     ..span
                 },
-                Style::Mention => Span {
-                    bg: Some(p.accent.alpha(0.3)),
-                    bg_pad: 1.0,
-                    weight: Some(500.0),
-                    ..span
-                },
+                Style::Mention(role) => mention(span, role, p),
+                Style::PersonMention(role) => mention(span, role.filter(|_| look.role_colors), p),
                 Style::Heading(level) => Span {
                     weight: Some(700.0),
                     size: Some(match level {

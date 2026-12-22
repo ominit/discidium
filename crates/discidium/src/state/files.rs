@@ -6,18 +6,51 @@ use discidium_core::http::Upload;
 use rune::{FileDialogOptions, Tx};
 use tracing::warn;
 
-use super::{Inbox, State};
+use super::{Inbox, Screen, State};
 
 const PREVIEW_LIMIT: u64 = 25 * 1024 * 1024;
 const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
 pub const PREVIEW_PT: f32 = 140.0;
+const DOUBLE_ENDINGS: [&str; 3] = [".tar.gz", ".tar.xz", ".tar.zst"];
+const SPOILER: &str = "SPOILER_";
+const RANDOM_NAME: usize = 7;
 
 pub struct StagedFile {
     pub id: u64,
     pub name: String,
+    original: String,
+    sized: bool,
     pub size: Option<u64>,
     pub preview: Option<String>,
     file: OutgoingFile,
+}
+
+impl StagedFile {
+    pub fn is_hidden(&self) -> bool {
+        self.name != self.original
+    }
+
+    fn hide_name(&mut self) {
+        self.name = random_name(&self.original);
+    }
+}
+
+fn random_name(original: &str) -> String {
+    let lower = original.to_ascii_lowercase();
+    let start = DOUBLE_ENDINGS
+        .iter()
+        .find(|ending| lower.ends_with(*ending))
+        .and_then(|ending| original.len().checked_sub(ending.len()))
+        .or_else(|| original.rfind('.'))
+        .unwrap_or(original.len());
+    let spoiler = original.strip_prefix(SPOILER).map_or("", |_| SPOILER);
+    let random: String = std::iter::repeat_with(fastrand::alphanumeric)
+        .take(RANDOM_NAME)
+        .collect();
+    format!(
+        "{spoiler}{random}{}",
+        original.get(start..).unwrap_or_default()
+    )
 }
 
 fn is_image(path: &Path) -> bool {
@@ -57,9 +90,15 @@ impl State {
                 |name| name.to_string_lossy().into_owned(),
             );
             let shown = is_image(&path) && size.is_some_and(|size| size <= PREVIEW_LIMIT);
-            let Some(preview) =
-                self.push_staged(name, size, OutgoingFile::Path(path.clone()), shown)
-            else {
+            let Some(preview) = self.push_staged(
+                name.clone(),
+                size,
+                OutgoingFile::Path {
+                    path: path.clone(),
+                    name,
+                },
+                shown,
+            ) else {
                 return;
             };
             if !shown {
@@ -114,16 +153,50 @@ impl State {
         if shown {
             self.images.expect(&key, PREVIEW_PT);
         }
-        let client = self.client_mut()?;
-        client.files.push(StagedFile {
+        let mut staged = StagedFile {
             id,
-            name,
+            name: name.clone(),
+            original: name,
+            sized: false,
             size,
             preview: shown.then(|| key.clone()),
             file,
-        });
+        };
+        if self.settings.hide_file_names {
+            staged.hide_name();
+        }
+        let client = self.client_mut()?;
+        client.files.push(staged);
         client.composer.focused = true;
         Some(key)
+    }
+
+    pub(super) fn previews_ready(&mut self) -> bool {
+        let Screen::Client(client) = &mut self.screen else {
+            return false;
+        };
+        let mut ready = false;
+        for file in client.files.iter_mut().filter(|file| !file.sized) {
+            file.sized = file
+                .preview
+                .as_deref()
+                .and_then(|key| self.images.get(key))
+                .is_some_and(|image| image.size().is_some());
+            ready |= file.sized;
+        }
+        ready
+    }
+
+    pub fn toggle_file_name(&mut self, id: u64) {
+        if let Some(client) = self.client_mut()
+            && let Some(file) = client.files.iter_mut().find(|file| file.id == id)
+        {
+            if file.is_hidden() {
+                file.name.clone_from(&file.original);
+            } else {
+                file.hide_name();
+            }
+        }
     }
 
     pub fn unstage(&mut self, id: u64) {
@@ -135,5 +208,20 @@ impl State {
 }
 
 pub(super) fn outgoing(files: Vec<StagedFile>) -> Vec<OutgoingFile> {
-    files.into_iter().map(|staged| staged.file).collect()
+    files
+        .into_iter()
+        .map(|staged| match staged.file {
+            OutgoingFile::Path { path, .. } => OutgoingFile::Path {
+                path,
+                name: staged.name,
+            },
+            OutgoingFile::Ready(upload) => OutgoingFile::Ready(Upload {
+                name: staged.name,
+                ..upload
+            }),
+        })
+        .collect()
 }
+
+#[cfg(test)]
+mod tests;

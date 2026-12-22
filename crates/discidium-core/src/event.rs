@@ -55,7 +55,9 @@ pub enum ClientEvent {
     UploadFinished {
         channel: ChannelId,
     },
-
+    ReactorsLoaded {
+        message: MessageId,
+    },
     GifsLoaded {
         query: crate::GifQuery,
         results: Result<crate::GifResults, String>,

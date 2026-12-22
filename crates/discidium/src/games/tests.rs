@@ -1,41 +1,21 @@
 use super::*;
 
-fn games() -> Games {
+fn game(id: &str) -> Game {
+    serde_json::from_value(serde_json::json!({
+        "application_id": id, "name": format!("Game {id}"), "executables": [],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn keeps_the_start_time_while_the_same_game_runs() {
     let mut games = Games::default();
-    games.detectable(
-        parse_detectable(
-            r#"[{"id": "7", "name": "Block Game", "executables": [{"name": "blockgame", "os": "linux"}, {"name": "blockgame", "os": "darwin"}, {"name": "blockgame", "os": "win32"}]}]"#,
-            os_key(),
-        )
-        .unwrap(),
-    );
-    games
-}
-
-fn running(names: &[&str]) -> BTreeSet<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
-}
-
-#[test]
-fn shares_the_game_while_it_runs() {
-    let mut games = games();
-    assert!(!games.observe(&running(&["/usr/bin/bash"]), 1));
-    assert!(games.observe(&running(&["/opt/blockgame"]), 5));
-    assert_eq!(games.playing(), Some("Block Game"));
-    assert_eq!(
-        games.activities().first().unwrap()["timestamps"]["start"],
-        5
-    );
-    assert!(!games.observe(&running(&["/opt/blockgame"]), 9));
-    assert!(games.observe(&running(&[]), 10));
-    assert!(games.activities().is_empty());
-}
-
-#[test]
-fn hides_the_game_when_sharing_is_off() {
-    let mut games = games();
-    games.observe(&running(&["/opt/blockgame"]), 5);
-    games.sharing = false;
-    assert!(games.activities().is_empty());
-    assert_eq!(games.playing(), Some("Block Game"));
+    assert!(!games.observe(None, 1));
+    assert!(games.observe(Some(game("7")), 5));
+    assert!(!games.observe(Some(game("7")), 9));
+    assert_eq!(games.playing(), Some((&game("7"), 5)));
+    assert!(games.observe(Some(game("8")), 12));
+    assert_eq!(games.playing(), Some((&game("8"), 12)));
+    assert!(games.observe(None, 20));
+    assert_eq!(games.playing(), None);
 }

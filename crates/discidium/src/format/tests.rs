@@ -17,6 +17,7 @@ fn renders_mentions_channels_and_emoji() {
             user: &|id| (id.get() == 1).then(|| "ada".to_owned()),
             channel: &|id| (id.get() == 3).then(|| "general".to_owned()),
             role: &|id| (id.get() == 6).then(|| "mods".to_owned()),
+            color: &|_| None,
         },
     );
     assert_eq!(

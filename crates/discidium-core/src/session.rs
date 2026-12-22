@@ -100,6 +100,8 @@ pub enum Error {
     Properties(#[from] serde_json::Error),
     #[error("could not set up networking: {0}")]
     Network(#[from] wreq::Error),
+    #[error("could not read the game list: {0}")]
+    GameList(serde_json::Error),
     #[error("{0} is empty")]
     EmptyFile(String),
     #[error("Discord did not say where to upload the file")]
@@ -120,6 +122,7 @@ struct Shared {
     presence: Mutex<PresenceUpdate>,
     sent_presence: Mutex<Option<PresenceUpdate>>,
     typing: Mutex<Option<outgoing::Typing>>,
+    reactors: Mutex<reactors::Queue>,
     ack_token: Mutex<Option<serde_json::Value>>,
     gateway_session: Mutex<Option<String>>,
     locale: &'static str,
@@ -244,6 +247,7 @@ impl Session {
             presence: Mutex::new(presence),
             sent_presence: Mutex::new(None),
             typing: Mutex::new(None),
+            reactors: Mutex::default(),
             ack_token: Mutex::new(None),
             gateway_session: Mutex::new(None),
             locale: config.properties.discord_locale(),
@@ -1132,6 +1136,7 @@ pub fn now_ms() -> u64 {
 mod gifs;
 mod interact;
 mod outgoing;
+mod reactors;
 pub use gifs::{Gif, GifQuery, GifResults};
 pub use outgoing::OutgoingFile;
 

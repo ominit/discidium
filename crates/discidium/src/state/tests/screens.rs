@@ -184,8 +184,8 @@ fn a_status_picked_on_another_client_is_followed() {
         .iter()
         .filter(|payload| payload["op"] == 3)
         .count();
-    h.rt.state.push_activities();
-    h.rt.state.push_activities();
+    h.rt.state.report_presence();
+    h.rt.state.report_presence();
     settle(&mut h);
     let after = fake(&h)
         .sent()

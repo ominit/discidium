@@ -113,11 +113,12 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
             .on_press(|s: &mut State| s.toggle_pins()),
     );
     if !client.snapshot.members.is_empty() {
-        let shown = s.show_members && client.search.is_none() && client.snapshot.pins.is_none();
+        let shown =
+            s.settings.show_members && client.search.is_none() && client.snapshot.pins.is_none();
         header = header.child(
             icon_button(
                 "toggle-members",
-                if s.show_members {
+                if s.settings.show_members {
                     "Hide members"
                 } else {
                     "Show members"
@@ -131,7 +132,9 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
             } else {
                 rune::Color::TRANSPARENT
             })
-            .on_press(|s: &mut State| s.toggle_members()),
+            .on_press(|s: &mut State| {
+                s.change_settings(|settings| settings.show_members = !settings.show_members)
+            }),
         );
     }
     if client.session.capabilities().search && channel.look != ChannelLook::Forum {

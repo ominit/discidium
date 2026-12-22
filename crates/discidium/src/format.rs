@@ -2,6 +2,8 @@ use discidium_core::model::{ChannelId, MessageId, RoleId, Status, UserId};
 
 use jiff::{Timestamp, ZonedDateTime};
 
+use crate::markdown::Style;
+
 pub const fn status_label(status: Status) -> &'static str {
     match status {
         Status::Online => "Online",
@@ -153,10 +155,16 @@ pub fn parse_timestamp_ms(text: &str) -> Option<u64> {
     u64::try_from(at.as_millisecond()).ok()
 }
 
+pub enum Mentioned {
+    Person(UserId),
+    Role(RoleId),
+}
+
 pub struct Names<'a> {
     pub user: &'a dyn Fn(UserId) -> Option<String>,
     pub channel: &'a dyn Fn(ChannelId) -> Option<String>,
     pub role: &'a dyn Fn(RoleId) -> Option<String>,
+    pub color: &'a dyn Fn(Mentioned) -> Option<u32>,
 }
 
 impl Names<'_> {
@@ -165,6 +173,27 @@ impl Names<'_> {
             user: &|_| None,
             channel: &|_| None,
             role: &|_| None,
+            color: &|_| None,
+        }
+    }
+
+    pub fn mention_style(&self, inner: &str) -> Style {
+        if let Some(role) = inner.strip_prefix("@&") {
+            return Style::Mention(
+                role.parse()
+                    .ok()
+                    .and_then(|role| (self.color)(Mentioned::Role(role))),
+            );
+        }
+        match inner.strip_prefix('@') {
+            Some(person) => Style::PersonMention(
+                person
+                    .trim_start_matches('!')
+                    .parse()
+                    .ok()
+                    .and_then(|person| (self.color)(Mentioned::Person(person))),
+            ),
+            None => Style::Mention(None),
         }
     }
 

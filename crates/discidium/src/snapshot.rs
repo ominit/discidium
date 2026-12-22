@@ -5,10 +5,12 @@ use discidium_core::model::{
     Channel, ChannelId, ChannelKind, GuildId, MessageId, Permissions, RelationshipKind, RoleId,
     ServerTag, Status, User, UserId,
 };
-use discidium_core::{Cache, GuildInfo, MessageState, RailEntry};
+use discidium_core::{Cache, GuildInfo, MemberCounts, MessageState, RailEntry};
 use jiff::ZonedDateTime;
 
-use crate::format::{Names, day_label, initials, parse_timestamp_ms, render_content, time_label};
+use crate::format::{
+    Mentioned, Names, day_label, initials, parse_timestamp_ms, render_content, time_label,
+};
 
 use crate::markdown::{self, Rendered};
 
@@ -200,6 +202,15 @@ pub struct ReactionItem {
     pub me: bool,
     pub image: Option<String>,
     pub emoji: discidium_core::model::ReactionEmoji,
+    pub reactors: Vec<Reactor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Reactor {
+    pub id: UserId,
+    pub name: String,
+    pub initials: String,
+    pub avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,6 +295,7 @@ pub enum MemberRow {
     Group {
         key: String,
         label: String,
+        color: Option<u32>,
     },
     Member {
         id: UserId,
@@ -302,6 +314,7 @@ pub enum MemberRow {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub members: Vec<MemberRow>,
+    pub member_counts: Option<MemberCounts>,
     pub me: Option<Person>,
     pub home_selected: bool,
     pub home_mentions: u32,
@@ -453,6 +466,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         Place::Guild(guild) => member_rows(cache, guild),
         Place::Home => Vec::new(),
     };
+    let member_counts = guild_of.and_then(|guild| cache.member_counts(guild));
     let direct: Vec<DirectItem> = cache
         .private_channels()
         .into_iter()
@@ -464,6 +478,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         me,
         home_selected: place == Place::Home,
         home_mentions,
+        member_counts,
         members,
         rail,
         direct,
@@ -528,6 +543,7 @@ pub struct CacheNames<'a> {
     user: Lookup<'a, UserId>,
     channel: Lookup<'a, ChannelId>,
     role: Lookup<'a, RoleId>,
+    color: Box<dyn Fn(Mentioned) -> Option<u32> + 'a>,
 }
 
 impl<'a> CacheNames<'a> {
@@ -550,6 +566,19 @@ impl<'a> CacheNames<'a> {
                     .and_then(|info| info.roles.iter().find(|role| role.id == id))
                     .map(|role| role.name.clone())
             }),
+            color: Box::new(move |mentioned| {
+                let guild = guild?;
+                match mentioned {
+                    Mentioned::Person(id) => cache.role_color(guild, id),
+                    Mentioned::Role(id) => cache
+                        .guild(guild)?
+                        .roles
+                        .iter()
+                        .find(|role| role.id == id)
+                        .map(|role| role.color)
+                        .filter(|color| *color != 0),
+                }
+            }),
         }
     }
 
@@ -558,6 +587,7 @@ impl<'a> CacheNames<'a> {
             user: &*self.user,
             channel: &*self.channel,
             role: &*self.role,
+            color: &*self.color,
         }
     }
 }
@@ -693,16 +723,14 @@ fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
         .into_iter()
         .map(|item| match item {
             discidium_core::model::ListItem::Group(group) => {
+                let role = roles.iter().find(|role| role.id.to_string() == group.id);
                 let name = match group.id.as_str() {
                     "online" => "Online".to_owned(),
                     "offline" => "Offline".to_owned(),
-                    "members" => "Members".to_owned(),
-                    other => roles
-                        .iter()
-                        .find(|role| role.id.to_string() == other)
-                        .map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
+                    _ => role.map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
                 };
                 MemberRow::Group {
+                    color: role.map(|role| role.color).filter(|color| *color != 0),
                     key: format!("group-{}", group.id),
                     label: format!("{name} ({})", group.count),
                 }

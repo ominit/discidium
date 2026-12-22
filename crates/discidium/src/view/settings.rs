@@ -4,9 +4,10 @@ use super::controls::{Face, Tone, button, dialog, divider, face, icon_button, st
 use crate::format::masked;
 use crate::icons;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TITLE};
+use crate::settings::Settings;
 use crate::state::{ClientScreen, SettingsPage, State};
 
-const PAGES: [(SettingsPage, &str, &str, &Icon); 4] = [
+const PAGES: [(SettingsPage, &str, &str, &Icon); 6] = [
     (
         SettingsPage::Account,
         "settings-account",
@@ -18,6 +19,18 @@ const PAGES: [(SettingsPage, &str, &str, &Icon); 4] = [
         "settings-appearance",
         "Appearance",
         &icons::PALETTE,
+    ),
+    (
+        SettingsPage::Messages,
+        "settings-messages",
+        "Messages",
+        &icons::CHAT,
+    ),
+    (
+        SettingsPage::Activity,
+        "settings-activity",
+        "Game activity",
+        &icons::CONSOLE,
     ),
     (
         SettingsPage::Notifications,
@@ -125,10 +138,109 @@ struct Toggle {
     key: &'static str,
     title: &'static str,
     detail: &'static str,
-    on: bool,
+    field: fn(&mut Settings) -> &mut bool,
 }
 
-fn toggle(item: &Toggle, p: &Palette, change: impl Fn(&mut State) + 'static) -> El {
+const APPEARANCE: [Toggle; 6] = [
+    Toggle {
+        key: "compact",
+        title: "Compact messages",
+        detail: "Puts the time and name on the same line as each message, with no avatars.",
+        field: |s| &mut s.compact,
+    },
+    Toggle {
+        key: "show-members",
+        title: "Member list",
+        detail: "Shows who's in a server beside its channels.",
+        field: |s| &mut s.show_members,
+    },
+    Toggle {
+        key: "member-counts",
+        title: "Member counts",
+        detail: "Shows how many people are online and in the server, above the member list.",
+        field: |s| &mut s.member_counts,
+    },
+    Toggle {
+        key: "role-colors",
+        title: "Role colors everywhere",
+        detail: "Colors mentions of people and the headings in the member list by role.",
+        field: |s| &mut s.role_colors,
+    },
+    Toggle {
+        key: "platform-indicators",
+        title: "Platform indicators",
+        detail: "Shows whether someone is on desktop, mobile or web next to their name.",
+        field: |s| &mut s.platform_indicators,
+    },
+    Toggle {
+        key: "who-reacted",
+        title: "Who reacted",
+        detail: "Shows the avatars of people who reacted. Asks Discord for each reaction on screen, which its own app doesn't do.",
+        field: |s| &mut s.who_reacted,
+    },
+];
+
+const MESSAGES: [Toggle; 4] = [
+    Toggle {
+        key: "reply-pings",
+        title: "Mention people when you reply",
+        detail: "Sets where the @ switch starts. You can still change it for each reply.",
+        field: |s| &mut s.reply_pings,
+    },
+    Toggle {
+        key: "typing-switch",
+        title: "Typing button",
+        detail: "Adds a button to the message bar that hides or shows that you're typing.",
+        field: |s| &mut s.typing_button,
+    },
+    Toggle {
+        key: "clean-links",
+        title: "Remove tracking from links",
+        detail: "Cleans links when you send or edit a message. Downloads its rules from the ClearURLs project on GitHub.",
+        field: |s| &mut s.clean_links,
+    },
+    Toggle {
+        key: "hide-file-names",
+        title: "Hide file names",
+        detail: "Gives attachments a random name. You can switch it off for each file before sending.",
+        field: |s| &mut s.hide_file_names,
+    },
+];
+
+const ACTIVITY: [Toggle; 2] = [
+    Toggle {
+        key: "share-games",
+        title: "Share the game you're playing",
+        detail: "Shows the game on your profile while it runs.",
+        field: |s| &mut s.share_games,
+    },
+    Toggle {
+        key: "game-button",
+        title: "Controller button",
+        detail: "Adds a button next to your name that turns sharing on or off.",
+        field: |s| &mut s.game_button,
+    },
+];
+
+const NOTIFICATIONS: [Toggle; 1] = [Toggle {
+    key: "desktop-notifications",
+    title: "Desktop notifications",
+    detail: "Shows a notification for mentions and direct messages while you're looking at something else.",
+    field: |s| &mut s.desktop_notifications,
+}];
+
+fn setting_switch(s: &State, item: &Toggle, p: &Palette) -> El {
+    let field = item.field;
+    let on = *field(&mut s.settings.clone());
+    switch(item.key, item.title, on, p, move |s: &mut State| {
+        s.change_settings(|settings| {
+            let value = field(settings);
+            *value = !*value;
+        });
+    })
+}
+
+fn toggle(s: &State, item: &Toggle, p: &Palette) -> El {
     row()
         .w_full()
         .py(16.0)
@@ -143,7 +255,18 @@ fn toggle(item: &Toggle, p: &Palette, change: impl Fn(&mut State) + 'static) -> 
                 .child(strong(item.title, p))
                 .child(text(item.detail).font(SMALL).color(p.muted).wrap()),
         )
-        .child(switch(item.key, item.title, item.on, p, change))
+        .child(setting_switch(s, item, p))
+}
+
+fn toggles(s: &State, items: &[Toggle], p: &Palette) -> El {
+    let mut page = col().w_full();
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            page = page.child(divider(p));
+        }
+        page = page.child(toggle(s, item, p));
+    }
+    page
 }
 
 fn option(
@@ -240,47 +363,23 @@ fn account(client: &ClientScreen, p: &Palette) -> El {
     )
 }
 
-fn appearance(s: &State, p: &Palette) -> El {
-    col()
-        .w_full()
-        .child(toggle(
-            &Toggle {
-                key: "compact",
-                title: "Compact messages",
-                detail: "Puts the time and name on the same line as each message, with no avatars.",
-                on: s.compact,
-            },
-            p,
-            |s| s.toggle_compact(),
-        ))
-        .child(divider(p))
-        .child(toggle(
-            &Toggle {
-                key: "show-members",
-                title: "Member list",
-                detail: "Shows who's in a server beside its channels.",
-                on: s.show_members,
-            },
-            p,
-            |s| s.toggle_members(),
-        ))
-}
+const DND_IDLE: Toggle = Toggle {
+    key: "dnd-idle",
+    title: "Do not disturb, idle when away",
+    detail: "Shows Do Not Disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.",
+    field: |s| &mut s.dnd_idle,
+};
 
-fn notifications(s: &State, p: &Palette) -> El {
-    toggle(
-        &Toggle {
-            key: "desktop-notifications",
-            title: "Desktop notifications",
-            detail: "Shows a notification for mentions and direct messages while you're looking at something else.",
-            on: s.desktop_notifications,
-        },
+fn dnd_idle(s: &State, client: &ClientScreen, p: &Palette) -> El {
+    let gear = icon_button(
+        "dnd-idle-options",
+        "Plugin settings",
+        &icons::SETTINGS,
+        28.0,
         p,
-        |s| s.toggle_desktop_notifications(),
     )
-}
-
-fn card(item: &Toggle, gear: Option<El>, p: &Palette, change: impl Fn(&mut State) + 'static) -> El {
-    col()
+    .on_press(|s: &mut State| s.toggle_plugin_options(DND_IDLE.key));
+    let mut card = col()
         .w_full()
         .min_w(0.0)
         .min_h(112.0)
@@ -295,98 +394,52 @@ fn card(item: &Toggle, gear: Option<El>, p: &Palette, change: impl Fn(&mut State
                 .min_h(28.0)
                 .gap(8.0)
                 .center_y()
-                .child(strong(item.title, p).wrap().grow(1.0).shrink().min_w(0.0))
-                .children(gear)
-                .child(switch(item.key, item.title, item.on, p, change)),
+                .child(
+                    strong(DND_IDLE.title, p)
+                        .wrap()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(gear)
+                .child(setting_switch(s, &DND_IDLE, p)),
         )
-        .child(text(item.detail).font(SMALL).color(p.muted).wrap())
-}
-
-fn dnd_idle(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    const KEY: &str = "dnd-idle";
-    let dnd = s.dnd_idle.settings();
-    let gear = icon_button(
-        "dnd-idle-options",
-        "Plugin settings",
-        &icons::SETTINGS,
-        28.0,
-        p,
-    )
-    .on_press(|s: &mut State| s.toggle_plugin_options(KEY));
-    let mut card = card(
-        &Toggle {
-            key: KEY,
-            title: "Do not disturb, idle when away",
-            detail: "Shows Do Not Disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.",
-            on: dnd.enabled,
-        },
-        Some(gear),
-        p,
-        |s| s.toggle_dnd_idle(),
-    );
-    if client.open_plugin == Some(KEY) {
+        .child(text(DND_IDLE.detail).font(SMALL).color(p.muted).wrap());
+    if client.open_plugin == Some(DND_IDLE.key) {
         card = card
             .child(divider(p))
             .child(option(
                 "idle-timeout",
                 "Go idle after",
-                &format!("{} min", dnd.idle_after.as_secs() / 60),
+                &format!("{} min", s.settings.idle_minutes),
                 p,
                 |s| s.cycle_idle_timeout(),
             ))
             .child(option(
                 "idle-pushes",
                 "Phone notifications while idle",
-                if dnd.push_while_idle { "On" } else { "Off" },
+                if s.settings.push_while_idle {
+                    "On"
+                } else {
+                    "Off"
+                },
                 p,
-                |s| s.toggle_idle_pushes(),
+                |s| {
+                    s.change_settings(|settings| {
+                        settings.push_while_idle = !settings.push_while_idle;
+                    });
+                },
             ));
     }
     card
 }
 
 fn plugins(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    let cards = [
-        card(
-            &Toggle {
-                key: "share-game",
-                title: "Game activity",
-                detail: "Shows the game you're playing on your profile. The controller button next to your name does the same.",
-                on: s.games.sharing,
-            },
-            None,
-            p,
-            |s| s.toggle_game_activity(),
-        ),
-        card(
-            &Toggle {
-                key: "silent-typing",
-                title: "Silent typing",
-                detail: "Never tells others that you're typing.",
-                on: s.silent_typing.is_enabled(),
-            },
-            None,
-            p,
-            |s| s.toggle_silent_typing(),
-        ),
-        card(
-            &Toggle {
-                key: "platform-indicators",
-                title: "Platform indicators",
-                detail: "Shows whether someone is on desktop, mobile or web next to their name.",
-                on: s.platform_indicators,
-            },
-            None,
-            p,
-            |s| s.toggle_platform_indicators(),
-        ),
-        dnd_idle(s, client, p),
-    ];
     col()
         .w_full()
         .gap(12.0)
         .auto_fit_columns(300.0)
-        .children(cards)
+        .child(dnd_idle(s, client, p))
 }
 
 pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -> El {
@@ -396,8 +449,10 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         .map_or("Settings", |(_, _, title, _)| *title);
     let content = match page {
         SettingsPage::Account => account(client, p),
-        SettingsPage::Appearance => appearance(s, p),
-        SettingsPage::Notifications => notifications(s, p),
+        SettingsPage::Appearance => toggles(s, &APPEARANCE, p),
+        SettingsPage::Messages => toggles(s, &MESSAGES, p),
+        SettingsPage::Activity => toggles(s, &ACTIVITY, p),
+        SettingsPage::Notifications => toggles(s, &NOTIFICATIONS, p),
         SettingsPage::Plugins => plugins(s, client, p),
     };
     let heading = row()

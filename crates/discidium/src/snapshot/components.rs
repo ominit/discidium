@@ -318,6 +318,12 @@ impl MessageItem {
                     .iter()
                     .filter_map(|reaction| reaction.image.as_deref()),
             )
+            .chain(
+                self.reactions
+                    .iter()
+                    .flat_map(|reaction| &reaction.reactors)
+                    .filter_map(|person| person.avatar.as_deref()),
+            )
             .chain(self.stickers.iter().map(|(_, url)| url.as_str()))
             .chain(
                 self.attachments

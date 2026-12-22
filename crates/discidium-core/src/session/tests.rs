@@ -369,3 +369,60 @@ async fn reports_a_ready_it_cannot_read() {
         matches!(event, ClientEvent::Connection(ConnectionState::Failed { reason }) if reason.contains("READY"))
     );
 }
+
+#[tokio::test]
+async fn loads_who_reacted_once_and_follows_changes() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    let channel = ChannelId::new(2101);
+    let message = MessageId::new(3005);
+    session.load_history(channel);
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::HistoryLoaded { .. })
+    })
+    .await;
+    let rocket = ReactionEmoji {
+        id: None,
+        name: Some("🚀".to_owned()),
+        animated: false,
+    };
+    let names = || -> Option<Vec<String>> {
+        session
+            .cache()
+            .reactors(channel, message, &rocket)
+            .map(|users| users.iter().map(|user| user.username.clone()).collect())
+    };
+    assert_eq!(names(), None);
+    session.load_reactors(channel, message);
+    session.load_reactors(channel, message);
+    for _ in 0..2 {
+        wait_for(&mut events, |event| {
+            matches!(event, ClientEvent::ReactorsLoaded { .. })
+        })
+        .await;
+    }
+    assert_eq!(names().unwrap(), ["ada", "linus"]);
+    session.load_reactors(channel, message);
+    let change = json!({
+        "channel_id": "2101", "message_id": "3005", "user_id": "1002",
+        "emoji": {"id": null, "name": "🚀"},
+    });
+    fake.dispatch("MESSAGE_REACTION_ADD", change.clone());
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::Gateway(event) if matches!(event.as_ref(), Event::ReactionAdd(_)))
+    })
+    .await;
+    assert_eq!(names().unwrap(), ["ada", "linus", "grace"]);
+    fake.dispatch("MESSAGE_REACTION_REMOVE", change);
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::Gateway(event) if matches!(event.as_ref(), Event::ReactionRemove(_)))
+    })
+    .await;
+    assert_eq!(names().unwrap(), ["ada", "linus"]);
+    let asked = fake
+        .requests()
+        .iter()
+        .filter(|request| request.path.contains("/reactions/"))
+        .count();
+    assert_eq!(asked, 2);
+}

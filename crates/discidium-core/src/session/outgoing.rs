@@ -54,7 +54,10 @@ pub(super) struct Reply {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum OutgoingFile {
-    Path(std::path::PathBuf),
+    Path {
+        path: std::path::PathBuf,
+        name: String,
+    },
     Ready(Upload),
 }
 
@@ -95,17 +98,13 @@ impl Session {
         self.runtime.spawn(async move {
             let mut files = Vec::with_capacity(outgoing.len());
             for file in outgoing {
-                let path = match file {
-                    OutgoingFile::Path(path) => path,
+                let (path, name) = match file {
+                    OutgoingFile::Path { path, name } => (path, name),
                     OutgoingFile::Ready(upload) => {
                         files.push(upload);
                         continue;
                     }
                 };
-                let name = path.file_name().map_or_else(
-                    || "file".to_owned(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
                 match tokio::fs::read(&path).await {
                     Ok(bytes) => files.push(Upload { name, bytes }),
                     Err(error) => {
@@ -191,7 +190,7 @@ impl Session {
         });
     }
 
-    pub(super) fn stop_typing(&self, channel: ChannelId) {
+    pub fn stop_typing(&self, channel: ChannelId) {
         let mut typing = self
             .shared
             .typing

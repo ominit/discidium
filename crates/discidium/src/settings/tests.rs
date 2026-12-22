@@ -23,3 +23,11 @@ fn fills_in_missing_fields() {
     assert!(loaded.silent_typing);
     assert_eq!(loaded.idle_minutes, 10);
 }
+
+#[test]
+fn silent_typing_from_before_the_button_shows_the_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, r#"{"silent_typing": true}"#).unwrap();
+    assert!(Store::at(path).load().typing_button);
+}

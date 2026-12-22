@@ -8,6 +8,8 @@ const PICKER_CUSTOM: usize = 30;
 
 const REPLY: u8 = 19;
 
+const REACTORS_SHOWN: usize = 5;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReactionChoice {
     pub label: String,
@@ -194,6 +196,7 @@ pub(super) fn channel_view(
                     .id
                     .map(|id| markdown::Emoji::url_for(id.get(), reaction.emoji.animated)),
 
+                reactors: reactors(cache, channel, message.id, &reaction.emoji),
                 emoji: reaction.emoji.clone(),
             })
             .collect();
@@ -393,6 +396,32 @@ pub(super) fn channel_view(
 
         typing,
     }
+}
+
+fn reactors(
+    cache: &Cache,
+    channel: &Channel,
+    message: MessageId,
+    emoji: &discidium_core::model::ReactionEmoji,
+) -> Vec<Reactor> {
+    cache
+        .reactors(channel.id, message, emoji)
+        .unwrap_or_default()
+        .into_iter()
+        .take(REACTORS_SHOWN)
+        .map(|user| {
+            let name = channel
+                .guild_id
+                .and_then(|guild| cache.nickname(guild, user.id))
+                .map_or_else(|| user.display_name().to_owned(), str::to_owned);
+            Reactor {
+                id: user.id,
+                initials: initials(&name),
+                name,
+                avatar: user.avatar_url(AVATAR_SIZE),
+            }
+        })
+        .collect()
 }
 
 fn slowmode(cache: &Cache, channel: &Channel) -> Option<String> {

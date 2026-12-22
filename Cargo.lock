@@ -1188,13 +1188,12 @@ dependencies = [
  "directories",
  "discidium-core",
  "discidium-dnd-idle",
- "discidium-game-activity",
  "discidium-replay",
- "discidium-silent-typing",
  "emojis",
  "fastrand",
  "jiff",
  "qrcodegen",
+ "regex",
  "rune",
  "rune-highlights",
  "rune-notify",
@@ -1228,6 +1227,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sys-locale",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1241,15 +1241,6 @@ version = "0.1.0"
 dependencies = [
  "discidium-core",
  "serde_json",
-]
-
-[[package]]
-name = "discidium-game-activity"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sysinfo",
 ]
 
 [[package]]
@@ -1327,15 +1318,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
-]
-
-[[package]]
-name = "discidium-silent-typing"
-version = "0.1.0"
-dependencies = [
- "discidium-core",
- "discidium-replay",
- "tokio",
 ]
 
 [[package]]

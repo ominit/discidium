@@ -11,6 +11,7 @@ mod gifs;
 mod icons;
 mod images;
 mod keychain;
+mod links;
 mod markdown;
 mod notify;
 mod options;

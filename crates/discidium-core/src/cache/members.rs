@@ -12,6 +12,13 @@ pub(super) struct GuildMember {
 pub(super) struct MemberList {
     id: String,
     items: Vec<Option<ListItem>>,
+    counts: Option<MemberCounts>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemberCounts {
+    pub online: u32,
+    pub total: u32,
 }
 
 impl Cache {
@@ -22,13 +29,21 @@ impl Cache {
             .unwrap_or_default()
     }
 
+    pub fn member_counts(&self, guild: GuildId) -> Option<MemberCounts> {
+        self.member_lists.get(&guild)?.counts
+    }
+
     pub(super) fn apply_member_list(&mut self, update: &MemberListUpdate) {
         let list = self.member_lists.entry(update.guild_id).or_default();
         if list.id != update.id {
             *list = MemberList {
                 id: update.id.clone(),
                 items: Vec::new(),
+                counts: None,
             };
+        }
+        if let (Some(online), Some(total)) = (update.online_count, update.member_count) {
+            list.counts = Some(MemberCounts { online, total });
         }
         let mut seen = Vec::new();
         for op in &update.ops {
@@ -161,6 +176,7 @@ impl Cache {
             MemberList {
                 id: "members".to_owned(),
                 items,
+                counts: None,
             },
         );
     }

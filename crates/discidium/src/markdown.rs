@@ -9,7 +9,8 @@ pub enum Style {
     Code,
     Spoiler,
     Link,
-    Mention,
+    Mention(Option<u32>),
+    PersonMention(Option<u32>),
     Heading(u8),
     Subtext,
     Syntax(Syntax),
@@ -295,7 +296,7 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
                 continue;
             }
             if let Some(mention) = names.mention(inner) {
-                push_styled(out, &mention, Style::Mention);
+                push_styled(out, &mention, names.mention_style(inner));
                 rest = after;
                 continue;
             }

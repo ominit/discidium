@@ -236,7 +236,43 @@ fn staged_card(file: &StagedFile, images: &Images, p: &Palette) -> El {
         )
 }
 
-fn staged_files(client: &ClientScreen, images: &Images, p: &Palette) -> Option<El> {
+fn name_switch(file: &StagedFile, p: &Palette) -> El {
+    let id = file.id;
+    let hidden = file.is_hidden();
+    let (label, glyph) = if hidden {
+        (
+            "Hiding the file name. Click to send the real one.",
+            &icons::EYE_OFF,
+        )
+    } else {
+        ("Sending the real file name. Click to hide it.", &icons::EYE)
+    };
+    icon_button(format!("file-name-{id}"), label, glyph, 28.0, p)
+        .role("switch")
+        .checked(hidden)
+        .fill(p.popover)
+        .pin(None, Some(40.0), Some(6.0), None)
+        .on_press(move |s: &mut State| s.toggle_file_name(id))
+}
+
+fn typing_switch(silent: bool, p: &Palette) -> El {
+    let (label, glyph) = if silent {
+        ("Hiding that you're typing", &icons::KEYBOARD_OFF)
+    } else {
+        ("Showing that you're typing", &icons::KEYBOARD)
+    };
+    icon_button("typing-button", label, glyph, 36.0, p)
+        .role("switch")
+        .checked(!silent)
+        .fill(if silent {
+            p.danger.alpha(0.25)
+        } else {
+            Color::TRANSPARENT
+        })
+        .on_press(|s: &mut State| s.toggle_silent_typing())
+}
+
+fn staged_files(s: &State, client: &ClientScreen, p: &Palette) -> Option<El> {
     (!client.files.is_empty()).then(|| {
         row()
             .key("staged-files")
@@ -245,7 +281,14 @@ fn staged_files(client: &ClientScreen, images: &Images, p: &Palette) -> Option<E
             .gap(10.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
             .scroll_x()
-            .children(client.files.iter().map(|file| staged_card(file, images, p)))
+            .children(client.files.iter().map(|file| {
+                let card = staged_card(file, &s.images, p);
+                if s.settings.hide_file_names {
+                    card.child(name_switch(file, p))
+                } else {
+                    card
+                }
+            }))
     })
 }
 
@@ -285,12 +328,15 @@ fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Pale
     auto_grow(field, 1, 12)
 }
 
-fn tools(client: &ClientScreen, editing: bool, p: &Palette) -> El {
+fn tools(s: &State, client: &ClientScreen, editing: bool, p: &Palette) -> El {
     let ready = !client.composer.text.trim().is_empty() || !client.files.is_empty();
     let picker = |key: &str, label: &str, glyph, tab| {
         icon_button(key, label, glyph, 36.0, p).on_press(move |s: &mut State| s.toggle_picker(tab))
     };
     let mut tools = row().py(6.0).gap(2.0).center_y();
+    if s.settings.typing_button && !editing {
+        tools = tools.child(typing_switch(s.settings.silent_typing, p));
+    }
     if !editing && client.session.kind() == AccountKind::User {
         tools = tools
             .child(
@@ -348,12 +394,8 @@ fn tools(client: &ClientScreen, editing: bool, p: &Palette) -> El {
         )
 }
 
-pub(super) fn view(
-    client: &ClientScreen,
-    channel: &ChannelView,
-    images: &Images,
-    p: &Palette,
-) -> El {
+pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+    let images = &s.images;
     let area = col().w_full().px(16.0);
     if channel.joinable {
         return area.pb(24.0).child(
@@ -391,7 +433,7 @@ pub(super) fn view(
                 .py(13.5)
                 .child(input(client, channel, images, p)),
         )
-        .child(tools(client, editing, p));
+        .child(tools(s, client, editing, p));
     area.pb(2.0)
         .children(
             client
@@ -407,7 +449,7 @@ pub(super) fn view(
                 .fill(p.input)
                 .border(1.0, p.separator)
                 .children(draft_bar(client, p))
-                .children(staged_files(client, images, p))
+                .children(staged_files(s, client, p))
                 .child(bar),
         )
         .child(status_line(client, channel, p))
