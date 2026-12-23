@@ -37,17 +37,24 @@
           "Apache-2.0 WITH LLVM-exception"
           "BSD-2-Clause"
           "BSD-3-Clause"
-          "BSL-1.0"
           "CC0-1.0"
           "ISC"
           "MIT"
           "MIT-0"
           "MPL-2.0"
+          "OFL-1.1"
           "Unicode-3.0"
           "Unlicense"
           "Zlib"
         ];
-        sources.allow-git = ["https://github.com/anomalyco/rune"];
+        sources.allow-git = [
+          "https://github.com/0x676e67/btls"
+          "https://github.com/0x676e67/http2"
+          "https://github.com/0x676e67/netty"
+          "https://github.com/0x676e67/wreq"
+          "https://github.com/0x676e67/wreq-util"
+          "https://github.com/anomalyco/rune"
+        ];
       };
     };
   };

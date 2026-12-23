@@ -44,7 +44,7 @@ pub fn view(lightbox: &Lightbox, images: &Images, p: &Palette) -> El {
                         .role("link")
                         .label("Open original")
                         .focusable(true)
-                        .on_press_tx(move |_s: &mut State, tx: &mut Tx| open_url(&original, tx))
+                        .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&original, tx))
                         .child(
                             text("Open in browser")
                                 .font(SMALL_STRONG)

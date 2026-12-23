@@ -65,7 +65,7 @@ static BROWSER: LazyLock<Emulation> = LazyLock::new(|| {
         _ => Platform::Linux,
     };
     wreq_util::Emulation::builder()
-        .profile(Profile::Chrome149)
+        .profile(Profile::Chrome157)
         .platform(platform)
         .build()
         .into_emulation()

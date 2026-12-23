@@ -418,7 +418,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         bar.child(
             el().py(6.0).child(
                 icon_button("attach", "Attach files", &icons::PLUS, 36.0, p)
-                    .on_press_tx(|s: &mut State, tx: &mut Tx| s.choose_files(tx)),
+                    .on_press(|s: &mut State, tx: &mut Tx| s.choose_files(tx)),
             ),
         )
     } else {

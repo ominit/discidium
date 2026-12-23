@@ -124,7 +124,7 @@ pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Optio
                 false,
                 p,
             )
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 tx.copy(raw.clone());
                 s.close_message_menu();
             }),
@@ -141,7 +141,7 @@ pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Optio
                     false,
                     p,
                 )
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                .on_press(move |s: &mut State, tx: &mut Tx| {
                     tx.copy(link.clone());
                     s.close_message_menu();
                 }),

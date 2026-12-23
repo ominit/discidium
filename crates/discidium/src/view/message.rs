@@ -73,7 +73,7 @@ fn author_name(message: &MessageItem, p: &Palette) -> El {
         .cursor(Cursor::Pointer)
         .role("button")
         .label(message.author.clone())
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Spot::of(tx)))
         .child(
             text(message.author.as_str()).font(NAME).color(
                 message
@@ -234,7 +234,7 @@ fn attachment(
         .cursor(Cursor::Pointer)
         .role("link")
         .label(format!("Open {}", attachment.name))
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             if viewable {
                 s.open_lightbox(id, index);
             } else {
@@ -256,7 +256,7 @@ fn reactor(message: MessageId, index: usize, person: &Reactor, images: &Images, 
         .role("button")
         .label(person.name.clone())
         .help(person.name.clone())
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
         .child(avatar(&person.initials, id.get(), 18.0, image))
 }
 
@@ -349,7 +349,7 @@ fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 p,
             )
             .group_opacity(0.0, 1.0)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
+            .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
         )
 }
 
@@ -497,7 +497,7 @@ fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
             .size(AVATAR, AVATAR)
             .mt(2.0)
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Spot::of(tx)))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Spot::of(tx)))
             .child(avatar(&message.initials, author.get(), AVATAR, image));
     }
     row().w(AVATAR).h(21.0).center().child(
@@ -530,7 +530,7 @@ fn toolbar(message: &MessageItem, menu_open: bool, p: &Palette) -> El {
     }
     bar = bar.child(
         tool("quick-react", "Add reaction", &icons::EMOJI)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
+            .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
     );
     if message.editable() {
         bar = bar.child(
@@ -545,11 +545,11 @@ fn toolbar(message: &MessageItem, menu_open: bool, p: &Palette) -> El {
         tool("quick-forward", "Forward", &icons::FORWARD)
             .on_press(move |s: &mut State| s.start_forward(id)),
     )
-    .child(tool("more", "More", &icons::MORE).on_press_tx(
-        move |s: &mut State, tx: &mut Tx| {
+    .child(
+        tool("more", "More", &icons::MORE).on_press(move |s: &mut State, tx: &mut Tx| {
             s.open_message_menu(id, Spot::of(tx));
-        },
-    ))
+        }),
+    )
 }
 
 pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
@@ -689,7 +689,7 @@ fn code_card(body: &Rendered, index: usize, look: Look<'_>, p: &Palette) -> El {
         .group_opacity(0.0, 1.0)
         .focusable(false)
         .pin(None, Some(6.0), Some(6.0), None)
-        .on_press_tx(move |_s: &mut State, tx: &mut Tx| tx.copy(text.clone())),
+        .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(text.clone())),
     )
 }
 

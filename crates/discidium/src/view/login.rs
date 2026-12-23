@@ -52,6 +52,7 @@ pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
 fn password(card: El, form: &LoginForm, p: &Palette) -> El {
     card.child(text("Welcome to Discidium").font(HEADLINE).color(p.heading))
         .child(labeled(
+            "login-name-row",
             "Email or phone number",
             field(&form.login, "login-name", "Email or phone number", p)
                 .on_edit(|s: &mut State| s.login_field())
@@ -65,6 +66,7 @@ fn password(card: El, form: &LoginForm, p: &Palette) -> El {
             p,
         ))
         .child(labeled(
+            "password-row",
             "Password",
             field(&form.password, "password", "Password", p)
                 .on_edit(|s: &mut State| s.password_field())
@@ -200,8 +202,9 @@ fn captcha(p: &Palette) -> El {
         )
 }
 
-fn labeled(label: &str, input: El, p: &Palette) -> El {
+fn labeled(key: &'static str, label: &str, input: El, p: &Palette) -> El {
     col()
+        .key(key)
         .w_full()
         .gap(6.0)
         .child(text(label.to_owned()).font(LABEL).color(p.muted))

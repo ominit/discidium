@@ -96,7 +96,7 @@ fn friend_row(
                     .on_press(move |s: &mut State| s.open_dm(id)),
             )
             .child(
-                action(format!("friend-more-{id}"), "More", &icons::MORE, p).on_press_tx(
+                action(format!("friend-more-{id}"), "More", &icons::MORE, p).on_press(
                     move |s: &mut State, tx: &mut Tx| {
                         s.open_context(ContextTarget::Friend(id), Spot::of(tx));
                     },
@@ -315,7 +315,7 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
         .role("button")
         .label(friend.name.clone())
         .focusable(true)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
         .child(head);
     if playing.detail.is_some() || playing.state.is_some() || playing.image.is_some() {
         let picture = playing.image.as_deref().and_then(|url| images.get(url));

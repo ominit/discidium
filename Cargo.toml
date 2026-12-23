@@ -82,13 +82,13 @@ lto = true
 opt-level = 3
 strip = true
 
-[profile.dev.package.image]
+[profile.dev.package.rune-layout]
 opt-level = 3
 
-[profile.dev.package.parley_engine]
+[profile.dev.package.rune-paint]
 opt-level = 3
 
-[profile.dev.package.rune]
+[profile.dev.package.rune-runtime]
 opt-level = 3
 
 [profile.dev.package.rune-image]
@@ -107,9 +107,9 @@ discidium-model = { path = "crates/discidium-model" }
 discidium-net = { path = "crates/discidium-net" }
 discidium-replay = { path = "crates/discidium-replay" }
 discidium-voice = { path = "crates/discidium-voice" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 
 axum = { default-features = false, features = [
   "http1",
@@ -121,12 +121,13 @@ wreq = { default-features = false, features = [
   "cookies",
   "deflate",
   "gzip",
+  "http2",
   "multipart",
   "system-proxy",
   "tokio-rt",
   "zstd",
-], version = "0.16.5" }
-wreq-util = "0.2.1"
+], version = "0.16.1" }
+wreq-util = { features = ["emulation-chromium-pki"], version = "0.2.1" }
 
 base64 = "0.23.1"
 cpal = "0.18.2"
@@ -175,11 +176,10 @@ wayland-client = "0.31.15"
 wayland-protocols = { features = ["client", "staging"], version = "0.32.13" }
 
 [patch.crates-io]
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
+btls = { git = "https://github.com/0x676e67/btls", rev = "7c07fbab70c6e9cb6dcae08c4311d2a72119f9b1" }
+btls-sys = { git = "https://github.com/0x676e67/btls", rev = "7c07fbab70c6e9cb6dcae08c4311d2a72119f9b1" }
+http2 = { git = "https://github.com/0x676e67/http2", rev = "3219d38910c22105ea7fc5464696f26589432e9c" }
+netty = { git = "https://github.com/0x676e67/netty", rev = "b5b6b5f4e4df1e25c086cd88b7d87f4b17c43826" }
+tokio-btls = { git = "https://github.com/0x676e67/btls", rev = "7c07fbab70c6e9cb6dcae08c4311d2a72119f9b1" }
+wreq = { git = "https://github.com/0x676e67/wreq", rev = "6e6a2d25a0201c5f77d190a8f86351345ac839b3" }
+wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "5bfc992988d90b4bb6299d15aa656be50e1f512a" }

@@ -36,7 +36,7 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
             .role("button")
             .label(channel.title.clone())
             .focusable(true)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
             .child(face(
                 &Face {
                     initials: &person.initials,

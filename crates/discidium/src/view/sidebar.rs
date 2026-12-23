@@ -411,7 +411,7 @@ fn voice_row(
         .cursor(Cursor::Pointer)
         .role("button")
         .label(user.name.clone())
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
         .child(talking_ring(
             avatar(&user.initials, id.get(), 20.0, image),
             20.0,
@@ -527,7 +527,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     .on_press(|s: &mut State| {
         s.change_settings(|settings| settings.share_games = !settings.share_games)
     });
-    el().w_full().padding(8.0).child(
+    el().key("user-area").w_full().padding(8.0).child(
         row()
             .key("user-panel")
             .w_full()

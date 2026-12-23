@@ -49,7 +49,7 @@ fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'stat
         .help_side(Side::Right)
         .help_delay(0.1)
         .focusable(true)
-        .on_press_tx(press)
+        .on_press(press)
         .child(item.face);
     if let Some(target) = item.context {
         button = button.on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
@@ -287,7 +287,7 @@ fn new_pill(edge: Edge, hidden: &[Waiting], p: &Palette) -> Option<El> {
             .role("button")
             .label(label)
             .focusable(true)
-            .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
+            .on_press(move |_s: &mut State, tx: &mut Tx| {
                 tx.scroll_center_in(SCROLL, target.clone());
             })
             .child(text("New").font(BADGE).color(Color::WHITE))

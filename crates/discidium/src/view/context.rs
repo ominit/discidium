@@ -136,7 +136,7 @@ pub fn view(client: &ClientScreen, p: &Palette) -> Option<El> {
                     match link {
                         Some(link) if item.look != ChannelLook::Category => list.child(
                             menu_item("context-link", "Copy link", Some(&icons::LINK), false, p)
-                                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                                .on_press(move |s: &mut State, tx: &mut Tx| {
                                     tx.copy(link.clone());
                                     s.close_context();
                                 }),

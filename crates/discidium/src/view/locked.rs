@@ -75,7 +75,7 @@ pub(super) fn view(action: &str, p: &Palette) -> El {
                         .mt(12.0)
                         .child(
                             button("locked-open", "Open Discord", Tone::Primary, p)
-                                .on_press_tx(|_s: &mut State, tx: &mut Tx| open_url(DISCORD, tx)),
+                                .on_press(|_s: &mut State, tx: &mut Tx| open_url(DISCORD, tx)),
                         )
                         .child(
                             button("logout", "Log out", Tone::Secondary, p)

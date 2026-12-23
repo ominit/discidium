@@ -151,7 +151,7 @@ pub(super) fn strip(s: &State, p: &Palette) -> Option<El> {
                 ),
         );
     }
-    Some(el().w_full().px(8.0).pt(8.0).child(card))
+    Some(el().key("call-strip").w_full().px(8.0).pt(8.0).child(card))
 }
 
 fn person(s: &State, user: &VoiceUser, p: &Palette) -> El {
@@ -189,7 +189,7 @@ fn person(s: &State, user: &VoiceUser, p: &Palette) -> El {
             user.name.clone()
         })
         .focusable(true)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
         .child(talking_ring(
             avatar(&user.initials, id.get(), FACE, image),
             FACE,
@@ -221,6 +221,7 @@ pub(super) fn stage(
     let inside = s.call_here().is_some_and(|call| call.channel == id);
     let people = if item.voice.is_empty() {
         col()
+            .key("nobody-here")
             .h(96.0)
             .center()
             .gap(4.0)
@@ -266,6 +267,6 @@ pub(super) fn stage(
             .fill(p.rail)
             .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
             .child(people)
-            .child(controls),
+            .child(controls.key("stage-controls")),
     )
 }

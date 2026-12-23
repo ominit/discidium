@@ -80,7 +80,7 @@ pub fn save(accounts: Vec<(AccountKind, String)>) {
         std::thread::spawn(move || {
             for accounts in receiver {
                 let result = if accounts.is_empty() {
-                    Credentials::system().delete(SERVICE)
+                    Credentials::system().delete(SERVICE).map(|_removed| ())
                 } else {
                     Credentials::system().write(SERVICE, LIST, &encode(&accounts))
                 };

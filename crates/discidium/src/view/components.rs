@@ -137,7 +137,7 @@ pub(super) fn component(id: MessageId, item: &ComponentItem, images: &Images, p:
                 .cursor(Cursor::Pointer)
                 .role("link")
                 .label(format!("Open {name}"))
-                .on_press_tx(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
+                .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
                 .child(text(name.as_str()).font(BODY).color(p.link).truncate())
         }
         ComponentItem::Divider => el().w_full().h(1.0).fill(p.separator),
@@ -206,7 +206,7 @@ fn button(id: MessageId, item: &ButtonItem, p: &Palette) -> El {
                 .hover(p.hover)
                 .cursor(Cursor::Pointer)
                 .focusable(true)
-                .on_press_tx(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
+                .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
         }
         ButtonTarget::Custom(custom) => {
             let custom = custom.clone();

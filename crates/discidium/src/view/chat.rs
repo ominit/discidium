@@ -223,12 +223,12 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     if channel.detached {
         area = area.child(
             jump_button("jump-present", "Jump to present", p)
-                .on_press_tx(|s: &mut State, _tx: &mut Tx| s.jump_to_present()),
+                .on_press(|s: &mut State, _tx: &mut Tx| s.jump_to_present()),
         );
     } else if !client.at_bottom {
         area = area.child(
             jump_button("scroll-bottom", "Newest messages", p)
-                .on_press_tx(|_s: &mut State, tx: &mut Tx| tx.scroll_to_bottom("messages")),
+                .on_press(|_s: &mut State, tx: &mut Tx| tx.scroll_to_bottom("messages")),
         );
     }
     area

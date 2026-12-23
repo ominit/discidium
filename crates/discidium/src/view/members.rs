@@ -107,7 +107,7 @@ fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -
         .cursor(Cursor::Pointer)
         .role("button")
         .label(name.clone())
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
         .opacity(if offline { 0.4 } else { 1.0 })
         .child(face(
             &Face {
