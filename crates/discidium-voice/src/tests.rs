@@ -62,6 +62,20 @@ impl Person {
         self.until(|event| (event == VoiceEvent::Status(Status::Connected)).then_some(()))
             .await;
     }
+
+    async fn connected_with_code(&mut self) -> String {
+        let mut connected = false;
+        let mut code = None;
+        self.until(|event| {
+            if let VoiceEvent::PrivacyCode(new) = event {
+                code = new;
+            } else if event == VoiceEvent::Status(Status::Connected) {
+                connected = true;
+            }
+            code.clone().filter(|_| connected)
+        })
+        .await
+    }
 }
 
 async fn hears(speaker: &mut Person, listener: &mut Person, words: &str) -> Heard {
@@ -103,8 +117,7 @@ async fn people_in_a_call_hear_each_other() {
         | VoiceEvent::Lost { .. } => None,
     };
     let mut linus = join(&server, 1_003);
-    linus.connected().await;
-    let linus_code = linus.until(code).await;
+    let linus_code = linus.connected_with_code().await;
     assert_eq!(ada.until(code).await, linus_code, "same verification code");
     hears(&mut linus, &mut ada, "hello everyone").await;
     hears(&mut ada, &mut linus, "hello linus").await;
