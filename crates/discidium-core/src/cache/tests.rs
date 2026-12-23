@@ -427,20 +427,108 @@ fn keeps_the_lazy_member_list_in_sync() {
 }
 
 #[test]
-fn bots_build_the_list_from_guild_members() {
+fn bots_group_the_people_they_can_see() {
     let mut cache = Cache::default();
+    cache.set_bot_access(BotAccess {
+        members: true,
+        presences: true,
+    });
+    let guild = GuildId::new(100);
+    let mut bot = user("1", "bot");
+    bot["bot"] = json!(true);
     cache.apply(&event(
         "READY",
-        &json!({"user": user("1", "bot"), "session_id": "s", "guilds": [{"id": "100", "unavailable": true}]}),
+        &json!({"user": bot, "session_id": "s", "guilds": [{"id": "100", "unavailable": true}]}),
     ));
     cache.apply(&event(
         "GUILD_CREATE",
-        &json!({"id": "100", "name": "Guild", "channels": [], "members": [
-            {"user": user("1", "bot"), "roles": []},
-            {"user": user("2", "friend"), "roles": []},
-        ]}),
+        &json!({"id": "100", "name": "Guild", "channels": [], "member_count": 4,
+            "roles": [{"id": "7", "name": "Mods", "position": 2, "hoist": true}],
+            "members": [{"user": bot, "roles": []}],
+        }),
     ));
-    assert_eq!(cache.member_list(GuildId::new(100)).len(), 3);
+    assert!(cache.ask_members(guild));
+    assert!(!cache.ask_members(guild), "asked once");
+    cache.apply(&event(
+        "GUILD_MEMBERS_CHUNK",
+        &json!({"guild_id": "100", "chunk_index": 0, "chunk_count": 1,
+            "members": [
+                {"user": bot, "roles": []},
+                {"user": user("2", "zoe"), "roles": ["7"]},
+                {"user": user("3", "amy"), "roles": ["7"]},
+                {"user": user("4", "bob"), "roles": []},
+            ],
+            "presences": [
+                {"user": {"id": "1"}, "status": "online"},
+                {"user": {"id": "2"}, "status": "online"},
+                {"user": {"id": "3"}, "status": "idle"},
+            ],
+        }),
+    ));
+    let names = |cache: &Cache| -> Vec<String> {
+        cache
+            .member_list(guild)
+            .into_iter()
+            .map(|item| match item {
+                discidium_model::ListItem::Group(group) => {
+                    format!("[{} {}]", group.id, group.count)
+                }
+                discidium_model::ListItem::Member(member) => member.user.username.clone(),
+            })
+            .collect()
+    };
+    assert_eq!(
+        names(&cache),
+        [
+            "[7 2]",
+            "amy",
+            "zoe",
+            "[online 1]",
+            "bot",
+            "[offline 1]",
+            "bob"
+        ]
+    );
+    assert_eq!(
+        cache.member_counts(guild),
+        Some(MemberCounts {
+            online: 3,
+            total: 4
+        })
+    );
+    cache.apply(&event(
+        "PRESENCE_UPDATE",
+        &json!({"user": {"id": "2"}, "status": "offline", "guild_id": "100"}),
+    ));
+    cache.apply(&event(
+        "GUILD_MEMBER_REMOVE",
+        &json!({"guild_id": "100", "user": user("4", "bob")}),
+    ));
+    assert_eq!(
+        names(&cache),
+        ["[7 1]", "amy", "[online 1]", "bot", "[offline 1]", "zoe"]
+    );
+}
+
+#[test]
+fn a_direct_message_opens_the_conversation_for_a_bot() {
+    let mut cache = Cache::default();
+    cache.set_bot_access(BotAccess {
+        members: false,
+        presences: false,
+    });
+    let mut bot = user("1", "bot");
+    bot["bot"] = json!(true);
+    cache.apply(&event("READY", &json!({"user": bot, "session_id": "s"})));
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &json!({"id": "900", "channel_id": "50", "author": user("2", "ada"), "content": "hi",
+            "timestamp": "2026-11-30T18:04:00.000000+00:00", "type": 0}),
+    ));
+    let channels = cache.private_channels();
+    assert_eq!(channels.len(), 1);
+    assert_eq!(cache.recipients(channels[0])[0].username, "ada");
+    assert_eq!(cache.mentions(ChannelId::new(50)), 1);
 }
 
 fn thread_names(cache: &Cache) -> Vec<(String, u8)> {

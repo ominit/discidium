@@ -1,14 +1,18 @@
 use std::time::{Duration, Instant};
 
-use discidium_core::{Gif, GifQuery, GifResults};
+use discidium_core::model::FavoriteGif;
+use discidium_core::{Gif, GifOverview, GifQuery, GifResults};
 
 const PAUSE: Duration = Duration::from_millis(250);
+const TENOR_FORMAT: usize = 5;
+const TENOR_SMALL_GIF: &str = "AAAAM";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Shown {
     #[default]
     Loading,
     Categories,
+    Favorites,
     Gifs(Vec<Gif>),
     Failed(String),
 }
@@ -16,15 +20,46 @@ pub enum Shown {
 #[derive(Debug, Default)]
 pub struct Gifs {
     pub shown: Shown,
-    pub categories: Vec<String>,
+    pub overview: GifOverview,
+    favorites: Option<Vec<Gif>>,
     asked: Option<GifQuery>,
     typed: String,
     due: Option<Instant>,
 }
 
 impl Gifs {
-    pub fn is_trending(&self) -> bool {
-        self.asked == Some(GifQuery::Trending)
+    pub fn heading(&self) -> Option<&'static str> {
+        if self.shown == Shown::Favorites {
+            Some("Favorites")
+        } else {
+            (self.asked == Some(GifQuery::Trending)).then_some("Trending")
+        }
+    }
+
+    pub fn favorites(&self) -> Option<&[Gif]> {
+        self.favorites.as_deref()
+    }
+
+    pub fn set_favorites(&mut self, favorites: Vec<FavoriteGif>) {
+        self.favorites = Some(favorites.into_iter().map(from_favorite).collect());
+    }
+
+    pub fn show_favorites(&mut self) {
+        self.back();
+        self.shown = Shown::Favorites;
+    }
+
+    pub fn is_favorite(&self, url: &str) -> bool {
+        self.favorites()
+            .is_some_and(|gifs| gifs.iter().any(|gif| gif.url == url))
+    }
+
+    pub fn gif(&self, index: usize) -> Option<&Gif> {
+        match &self.shown {
+            Shown::Gifs(gifs) => gifs.get(index),
+            Shown::Favorites => self.favorites()?.get(index),
+            Shown::Loading | Shown::Categories | Shown::Failed(_) => None,
+        }
     }
 
     pub fn query(&self) -> &str {
@@ -75,8 +110,8 @@ impl Gifs {
     }
 
     pub fn receive(&mut self, query: &GifQuery, results: &Result<GifResults, String>) {
-        if let Ok(GifResults::Categories(names)) = results {
-            self.categories.clone_from(names);
+        if let Ok(GifResults::Categories(overview)) = results {
+            self.overview.clone_from(overview);
         }
         if self.asked.as_ref() != Some(query) {
             return;
@@ -87,6 +122,66 @@ impl Gifs {
             Err(error) => Shown::Failed(error.clone()),
         };
     }
+}
+
+pub fn to_favorite(gif: &Gif) -> FavoriteGif {
+    FavoriteGif {
+        url: gif.url.clone(),
+        src: gif.image.clone(),
+        video: is_video(&gif.image),
+        width: gif.width,
+        height: gif.height,
+    }
+}
+
+fn from_favorite(gif: FavoriteGif) -> Gif {
+    Gif {
+        id: None,
+        title: String::new(),
+        image: if gif.video {
+            picture_of(&gif.src)
+        } else {
+            gif.src
+        },
+        url: gif.url,
+        width: gif.width,
+        height: gif.height,
+    }
+}
+
+fn is_video(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or_default();
+    path.ends_with(".mp4") || path.ends_with(".webm")
+}
+
+fn picture_of(video: &str) -> String {
+    if let Some(gif) = tenor_gif(video) {
+        return gif;
+    }
+    let proxied = [
+        "https://images-ext-",
+        "https://media.discordapp.net/",
+        "https://cdn.discordapp.com/",
+    ];
+    if proxied.iter().any(|host| video.starts_with(host)) {
+        let joiner = if video.contains('?') { '&' } else { '?' };
+        return format!("{video}{joiner}format=webp").replace(
+            "https://cdn.discordapp.com/",
+            "https://media.discordapp.net/",
+        );
+    }
+    video.to_owned()
+}
+
+fn tenor_gif(video: &str) -> Option<String> {
+    let (_, path) = video.split_once("media.tenor.co")?;
+    let mut parts = path.split('/').skip(1);
+    let (id, name) = (parts.next()?, parts.next()?);
+    let id = id.get(..id.len().checked_sub(TENOR_FORMAT)?)?;
+    let (name, _) = name.rsplit_once('.')?;
+    Some(format!(
+        "https://media.tenor.com/{id}{TENOR_SMALL_GIF}/{name}.gif"
+    ))
 }
 
 pub fn columns(gifs: &[Gif], count: usize) -> Vec<Vec<usize>> {

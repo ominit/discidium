@@ -1,3 +1,5 @@
+use discidium_core::model::FavoriteGif;
+
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -5,6 +7,12 @@ pub struct Preview {
     pub url: String,
     pub width: u32,
     pub height: u32,
+}
+
+impl Preview {
+    pub fn longest(&self) -> f32 {
+        f32::from(u16::try_from(self.width.max(self.height)).unwrap_or(u16::MAX))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +38,8 @@ pub struct EmbedItem {
     pub image: Option<Preview>,
     pub thumbnail: Option<Preview>,
     pub media_only: bool,
+    pub gif: Option<FavoriteGif>,
+    pub favorite: bool,
 }
 
 const PREVIEW_WIDTH: u32 = 400;
@@ -111,6 +121,46 @@ pub(super) fn media_preview(media: &serde_json::Value) -> Option<Preview> {
     Some(sized(base, fit_preview(size("width")?, size("height")?)))
 }
 
+fn gif(embed: &serde_json::Value) -> Option<FavoriteGif> {
+    let text = |value: Option<&serde_json::Value>| value?.as_str().map(str::to_owned);
+    let link = |media: &serde_json::Value| {
+        text(media.get("proxy_url").or_else(|| media.get("url")))
+            .filter(|url| url.starts_with("https://"))
+    };
+    let side =
+        |media: &serde_json::Value, name: &str| u32::try_from(media.get(name)?.as_u64()?).ok();
+    if embed.get("type")?.as_str()? != "gifv" {
+        return None;
+    }
+    let video = embed.get("video")?;
+    let animated = embed
+        .get("thumbnail")
+        .filter(|_| text(embed.pointer("/provider/name")).as_deref() == Some("Klipy"))
+        .and_then(link)
+        .map(|url| animated_picture(&url));
+    Some(FavoriteGif {
+        url: text(embed.get("url"))?,
+        video: animated.is_none(),
+        src: animated.or_else(|| link(video))?,
+        width: side(video, "width")?,
+        height: side(video, "height")?,
+    })
+}
+
+fn animated_picture(url: &str) -> String {
+    let path = url.split('?').next().unwrap_or_default();
+    let is_webp = path.ends_with(".webp");
+    let mut out = url.to_owned();
+    for (name, value) in [("format", "webp"), ("animated", "true")] {
+        if (name == "format" && is_webp) || url.contains(&format!("{name}=")) {
+            continue;
+        }
+        out.push(if out.contains('?') { '&' } else { '?' });
+        out.push_str(&format!("{name}={value}"));
+    }
+    out
+}
+
 pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
     let text = |pointer: &str| {
         embed
@@ -151,6 +201,8 @@ pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
             embed.get("type").and_then(serde_json::Value::as_str),
             Some("image" | "gifv")
         ),
+        gif: gif(embed),
+        favorite: false,
     };
     let empty = item.title.is_none()
         && item.description.is_none()

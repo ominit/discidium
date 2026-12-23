@@ -292,6 +292,7 @@ pub struct ChannelPerson {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MemberRow {
+    Note(&'static str),
     Group {
         key: String,
         label: String,
@@ -712,52 +713,60 @@ pub const fn channel_look(channel: &Channel) -> ChannelLook {
     }
 }
 
+const MEMBERS_HIDDEN: &str = "This bot can't see who's in the server. Turn on Server Members Intent for it in the Discord developer portal, then log in again.";
+
 fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
     let roles = cache
         .guild(guild)
         .map(|info| info.roles.as_slice())
         .unwrap_or_default();
     let owner = cache.guild(guild).and_then(|info| info.owner_id);
-    cache
-        .member_list(guild)
-        .into_iter()
-        .map(|item| match item {
-            discidium_core::model::ListItem::Group(group) => {
-                let role = roles.iter().find(|role| role.id.to_string() == group.id);
-                let name = match group.id.as_str() {
-                    "online" => "Online".to_owned(),
-                    "offline" => "Offline".to_owned(),
-                    _ => role.map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
-                };
-                MemberRow::Group {
-                    color: role.map(|role| role.color).filter(|color| *color != 0),
-                    key: format!("group-{}", group.id),
-                    label: format!("{name} ({})", group.count),
-                }
+    let access = cache.bot_access();
+    let unknown_status = if access.is_some_and(|access| !access.presences) {
+        Status::Unknown
+    } else {
+        Status::Offline
+    };
+    let rows = cache.member_list(guild).into_iter().map(|item| match item {
+        discidium_core::model::ListItem::Group(group) => {
+            let role = roles.iter().find(|role| role.id.to_string() == group.id);
+            let name = match group.id.as_str() {
+                "online" => "Online".to_owned(),
+                "offline" => "Offline".to_owned(),
+                _ => role.map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
+            };
+            MemberRow::Group {
+                color: role.map(|role| role.color).filter(|color| *color != 0),
+                key: format!("group-{}", group.id),
+                label: format!("{name} ({})", group.count),
             }
-            discidium_core::model::ListItem::Member(member) => {
-                let name = member
-                    .nick
-                    .clone()
-                    .unwrap_or_else(|| member.user.display_name().to_owned());
-                MemberRow::Member {
-                    color: cache.role_color(guild, member.user.id),
-                    id: member.user.id,
+        }
+        discidium_core::model::ListItem::Member(member) => {
+            let name = member
+                .nick
+                .clone()
+                .unwrap_or_else(|| member.user.display_name().to_owned());
+            MemberRow::Member {
+                color: cache.role_color(guild, member.user.id),
+                id: member.user.id,
 
-                    initials: initials(&name),
-                    name,
-                    status: cache
-                        .presence(member.user.id)
-                        .map_or(Status::Offline, |presence| presence.status),
-                    avatar: member.user.avatar_url(AVATAR_SIZE),
-                    tag: member.user.server_tag(),
-                    activity: activity_line(cache, member.user.id),
-                    owner: owner == Some(member.user.id),
-                    bot: member.user.bot,
-                }
+                initials: initials(&name),
+                name,
+                status: cache
+                    .presence(member.user.id)
+                    .map_or(unknown_status, |presence| presence.status),
+                avatar: member.user.avatar_url(AVATAR_SIZE),
+                tag: member.user.server_tag(),
+                activity: activity_line(cache, member.user.id),
+                owner: owner == Some(member.user.id),
+                bot: member.user.bot,
             }
-        })
-        .collect()
+        }
+    });
+    let note = access
+        .filter(|access| !access.members)
+        .map(|_| MemberRow::Note(MEMBERS_HIDDEN));
+    note.into_iter().chain(rows).collect()
 }
 
 mod activity;

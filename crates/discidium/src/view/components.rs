@@ -21,7 +21,12 @@ pub(super) fn poll_card(id: MessageId, poll: &PollItem, p: &Palette) -> El {
         .gap(10.0)
         .radius(8.0)
         .fill(p.card)
-        .child(text(poll.question.as_str()).font(NAME).color(p.text).wrap());
+        .child(
+            text(poll.question.as_str())
+                .font(NAME)
+                .color(p.text)
+                .wrap_anywhere(),
+        );
     for answer in &poll.answers {
         let choice = answer.id;
         let filled = inner * f32::from(answer.percent) / 100.0;
@@ -39,7 +44,7 @@ pub(super) fn poll_card(id: MessageId, poll: &PollItem, p: &Palette) -> El {
                         text(answer.label.as_str())
                             .font(BODY)
                             .color(p.text)
-                            .wrap()
+                            .wrap_anywhere()
                             .shrink(),
                     )
                     .child(
@@ -66,12 +71,17 @@ pub(super) fn poll_card(id: MessageId, poll: &PollItem, p: &Palette) -> El {
         }
         card = card.child(line);
     }
-    card.child(text(poll.footer.as_str()).font(SMALL).color(p.faint).wrap())
+    card.child(
+        text(poll.footer.as_str())
+            .font(SMALL)
+            .color(p.faint)
+            .wrap_anywhere(),
+    )
 }
 
 pub(super) fn component(id: MessageId, item: &ComponentItem, images: &Images, p: &Palette) -> El {
     match item {
-        ComponentItem::Text(rendered) => embed_text(rendered, BODY, p),
+        ComponentItem::Text(rendered) => embed_text(rendered, BODY, images, p),
         ComponentItem::Media(previews) => row().gap(4.0).flex_wrap().children(
             previews
                 .iter()

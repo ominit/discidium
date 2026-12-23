@@ -154,6 +154,10 @@ pub(super) fn channel_view(
         let mentioned = !own && cache.mentions_me(message);
         let system = system_line(message.kind, &author, message, cache);
         let system_kind = system.as_ref().map(|(kind, _)| *kind);
+        let mut embeds: Vec<EmbedItem> = shown.embeds.iter().filter_map(embed_item).collect();
+        let only_media = embeds
+            .iter()
+            .any(|embed| embed.media_only && embed.url.as_deref() == Some(shown.content.trim()));
         let (content, formatted) = match system {
             Some((_, line)) => {
                 let formatted = crate::markdown::Rendered {
@@ -164,7 +168,11 @@ pub(super) fn channel_view(
                 (line, formatted)
             }
             None => {
-                let mut raw = shown.content.to_owned();
+                let mut raw = if only_media {
+                    String::new()
+                } else {
+                    shown.content.to_owned()
+                };
                 for sticker in shown
                     .stickers
                     .iter()
@@ -176,10 +184,22 @@ pub(super) fn channel_view(
                     raw.push_str(&format!("[Sticker: {}]", sticker.name));
                 }
                 let formatted = markdown::render_with(&raw, &names);
-                (formatted.text.clone(), formatted)
+                let content = if only_media {
+                    shown.content.to_owned()
+                } else {
+                    formatted.text.clone()
+                };
+                (content, formatted)
             }
         };
-        let embeds: Vec<EmbedItem> = shown.embeds.iter().filter_map(embed_item).collect();
+        for embed in &mut embeds {
+            embed.gif.take_if(|_| cache.me().is_none_or(|me| me.bot));
+            embed.favorite = embed.gif.as_ref().is_some_and(|gif| {
+                cache
+                    .favorite_gifs()
+                    .is_some_and(|favorites| favorites.contains(&gif.url))
+            });
+        }
         let reactions: Vec<ReactionItem> = message
             .reactions
             .iter()

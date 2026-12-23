@@ -1,4 +1,5 @@
 use super::*;
+use crate::shortcodes;
 
 const THREAD_NAME_LIMIT: usize = 80;
 
@@ -8,6 +9,10 @@ impl State {
             return;
         };
         let mut content = completion::expand_pills(&client.composer).trim().to_owned();
+        let cache = client.session.cache();
+        let here = client.guild_here(&cache);
+        content = shortcodes::replace_all(&content, |name| shortcodes::find(&cache, here, name));
+        drop(cache);
         if self.settings.clean_links {
             content = self.links.clean(&content);
         }

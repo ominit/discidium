@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
-use discidium_core::GifQuery;
+use discidium_core::model::FavoriteGif;
+use discidium_core::{Gif, GifQuery};
 use rune::{
     Align, Color, Cursor, El, GrowthSpec, ScrollSpec, Side, Tx, col, el, icon, row, text,
     text_input,
@@ -9,7 +10,7 @@ use rune::{
 use super::controls::{at_spot, icon_button, popover, spinner};
 use super::palette;
 use crate::emoji::{COLUMNS, Choice, Panel, Purpose, Row, Tab};
-use crate::gifs::{Shown, columns, shape};
+use crate::gifs::{Shown, columns, shape, to_favorite};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, LABEL, NAME, Palette, SMALL, SMALL_STRONG};
@@ -86,27 +87,85 @@ fn picture(
     }
 }
 
-fn category(index: usize, name: &str, query: GifQuery, p: &Palette) -> El {
-    el().key(format!("gif-category-{index}"))
-        .size(GIF_WIDTH, 72.0)
+fn category(key: &str, name: &str, image: Option<&str>, images: &Images, p: &Palette) -> El {
+    const TILE: f32 = 88.0;
+    let image = image.filter(|url| url.starts_with("https://"));
+    let picture = image.and_then(|url| images.get(url));
+    let wanted = image.map(str::to_owned);
+    let words = text(name.to_owned()).font(NAME);
+    let tile = el()
+        .key(key.to_owned())
+        .size(GIF_WIDTH, TILE)
         .radius(8.0)
+        .clip_rounded(8.0)
         .center()
         .fill(p.selected)
-        .hover(p.hover)
         .cursor(Cursor::Pointer)
         .role("button")
         .label(name.to_owned())
         .focusable(true)
-        .on_press(move |s: &mut State| s.browse_gifs(query.clone()))
-        .child(text(name.to_owned()).font(NAME).color(p.heading))
+        .on_visible(move |s: &mut State, visible, _tx| {
+            if visible && let Some(url) = &wanted {
+                s.images.request(url, GIF_WIDTH);
+            }
+        });
+    match picture {
+        Some(picture) => tile
+            .child(
+                el().size(GIF_WIDTH, TILE)
+                    .pixels_fit(picture.pixels(), rune::SurfaceFit::Fill)
+                    .pin(Some(0.0), Some(0.0), None, None),
+            )
+            .child(
+                el().size(GIF_WIDTH, TILE)
+                    .fill(p.scrim)
+                    .hover(p.shadow)
+                    .pin(Some(0.0), Some(0.0), None, None),
+            )
+            .child(words.color(Color::WHITE)),
+        None => tile.hover(p.hover).child(words.color(p.heading)),
+    }
 }
 
-fn gif_grid(panel: &Panel, images: &Images, p: &Palette) -> El {
+pub(super) fn favorite_star(key: String, gif: FavoriteGif, favorite: bool, p: &Palette) -> El {
+    let label = if favorite {
+        "Remove from favorites"
+    } else {
+        "Add to favorites"
+    };
+    el().key(key)
+        .size(28.0, 28.0)
+        .radius(8.0)
+        .center()
+        .fill(p.scrim)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .child(icon(&icons::STAR, 17.0).color(if favorite { p.idle } else { Color::WHITE }))
+        .group_opacity(if favorite { 1.0 } else { 0.0 }, 1.0)
+        .pin(None, Some(6.0), Some(6.0), None)
+        .on_press(move |s: &mut State| s.toggle_favorite(gif.clone()))
+}
+
+fn gif_grid(panel: &Panel, user: bool, images: &Images, p: &Palette) -> El {
     let grid = col()
         .key("gif-grid")
         .w_full()
         .h(HEIGHT)
         .scroll(ScrollSpec::default());
+    let newest = panel
+        .gifs
+        .favorites()
+        .and_then(<[Gif]>::first)
+        .map(|gif| gif.image.as_str());
+    let trending = panel
+        .gifs
+        .overview
+        .trending
+        .first()
+        .map(|gif| gif.image.as_str());
     match &panel.gifs.shown {
         Shown::Loading => col().w_full().h(HEIGHT).center().child(spinner(24.0, p)),
         Shown::Failed(error) => message(&format!("Couldn't load GIFs: {error}"), p),
@@ -115,21 +174,47 @@ fn gif_grid(panel: &Panel, images: &Images, p: &Palette) -> El {
                 .w_full()
                 .gap(GAP)
                 .flex_wrap()
-                .child(category(0, "Trending", GifQuery::Trending, p))
-                .children(
-                    panel
-                        .gifs
-                        .categories
-                        .iter()
-                        .enumerate()
-                        .map(|(index, name)| {
-                            category(index + 1, name, GifQuery::Search(name.clone()), p)
-                        }),
-                ),
+                .children(user.then(|| {
+                    category("gif-favorites", "Favorites", newest, images, p)
+                        .on_press(|s: &mut State| s.browse_favorite_gifs())
+                }))
+                .child(
+                    category("gif-trending", "Trending", trending, images, p)
+                        .on_press(|s: &mut State| s.browse_gifs(GifQuery::Trending)),
+                )
+                .children(panel.gifs.overview.categories.iter().enumerate().map(
+                    |(index, found)| {
+                        let query = GifQuery::Search(found.name.clone());
+                        let key = format!("gif-category-{index}");
+                        category(&key, &found.name, Some(&found.src), images, p)
+                            .on_press(move |s: &mut State| s.browse_gifs(query.clone()))
+                    },
+                )),
         ),
         Shown::Gifs(gifs) if gifs.is_empty() => message("No GIFs found", p),
-        Shown::Gifs(gifs) => grid.child(row().w_full().gap(GAP).items_start().children(
-            columns(gifs, 2).into_iter().map(|column| {
+        Shown::Gifs(gifs) => gif_columns(grid, gifs, panel, user, images, p),
+        Shown::Favorites => match panel.gifs.favorites() {
+            None => col().w_full().h(HEIGHT).center().child(spinner(24.0, p)),
+            Some([]) => message("Press the star on a GIF to keep it here.", p),
+            Some(gifs) => gif_columns(grid, gifs, panel, user, images, p),
+        },
+    }
+}
+
+fn gif_columns(
+    grid: El,
+    gifs: &[Gif],
+    panel: &Panel,
+    user: bool,
+    images: &Images,
+    p: &Palette,
+) -> El {
+    grid.child(
+        row()
+            .w_full()
+            .gap(GAP)
+            .items_start()
+            .children(columns(gifs, 2).into_iter().map(|column| {
                 col().w(GIF_WIDTH).gap(GAP).children(
                     column
                         .into_iter()
@@ -147,12 +232,20 @@ fn gif_grid(panel: &Panel, images: &Images, p: &Palette) -> El {
                                 images,
                                 p,
                             )
+                            .hover_group()
+                            .children(user.then(|| {
+                                favorite_star(
+                                    format!("gif-star-{index}"),
+                                    to_favorite(gif),
+                                    panel.gifs.is_favorite(&gif.url),
+                                    p,
+                                )
+                            }))
                             .on_press(move |s: &mut State| s.pick_gif(index))
                         }),
                 )
-            }),
-        )),
-    }
+            })),
+    )
 }
 
 fn sticker_grid(panel: &Panel, images: &Images, p: &Palette) -> El {
@@ -281,7 +374,9 @@ pub(super) fn view(panel: &Panel, user: bool, images: &Images, p: &Palette) -> E
     if composing && user {
         overlay = overlay.child(tabs(panel.tab, p));
     }
-    overlay = if panel.tab == Tab::Gifs && panel.gifs.is_trending() {
+    overlay = if panel.tab == Tab::Gifs
+        && let Some(heading) = panel.gifs.heading()
+    {
         overlay.child(
             row()
                 .w_full()
@@ -292,13 +387,13 @@ pub(super) fn view(panel: &Panel, user: bool, images: &Images, p: &Palette) -> E
                     icon_button("gif-back", "Back", &icons::ARROW_LEFT, 32.0, p)
                         .on_press(|s: &mut State| s.leave_gifs()),
                 )
-                .child(text("Trending").font(NAME).color(p.heading)),
+                .child(text(heading).font(NAME).color(p.heading)),
         )
     } else {
         overlay.child(search(panel, p))
     };
     overlay = overlay.child(match panel.tab {
-        Tab::Gifs => gif_grid(panel, images, p),
+        Tab::Gifs => gif_grid(panel, user, images, p),
         Tab::Stickers => sticker_grid(panel, images, p),
         Tab::Emoji => emoji_grid(panel, p),
     });
@@ -342,14 +437,23 @@ fn cell(choice: &Choice, images: &Images, p: &Palette) -> El {
         ),
     };
     let wanted = choice.image.clone();
-    let name = format!(":{}:", choice.name);
+    let name = if choice.locked {
+        format!(":{}: needs Nitro here", choice.name)
+    } else {
+        format!(":{}:", choice.name)
+    };
     let cell = el()
         .key(format!("emoji-{}", choice.tag))
         .size(CELL, CELL)
         .center()
         .radius(8.0)
         .hover(p.selected)
-        .cursor(Cursor::Pointer)
+        .cursor(if choice.locked {
+            Cursor::NotAllowed
+        } else {
+            Cursor::Pointer
+        })
+        .opacity(if choice.locked { 0.35 } else { 1.0 })
         .role("button")
         .label(name.clone())
         .help(name)

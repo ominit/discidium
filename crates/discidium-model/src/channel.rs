@@ -139,6 +139,27 @@ pub struct Channel {
 }
 
 impl Channel {
+    pub fn direct(id: ChannelId, recipient: User) -> Self {
+        Self {
+            id,
+            kind: ChannelKind::Dm,
+            guild_id: None,
+            name: None,
+            position: None,
+            parent_id: None,
+            topic: None,
+            last_message_id: None,
+            recipients: vec![recipient],
+            recipient_ids: Vec::new(),
+            permission_overwrites: Vec::new(),
+            owner_id: None,
+            message_count: None,
+            thread_metadata: None,
+            member: None,
+            rate_limit_per_user: None,
+        }
+    }
+
     pub fn is_archived(&self) -> bool {
         self.thread_metadata
             .as_ref()

@@ -152,6 +152,25 @@ pub struct GuildMemberUpdate {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildMemberRemove {
+    pub guild_id: GuildId,
+    pub user: User,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct GuildMembersChunk {
+    pub guild_id: GuildId,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub members: Vec<Member>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub presences: Vec<Presence>,
+    #[serde(default)]
+    pub chunk_index: u32,
+    #[serde(default)]
+    pub chunk_count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct GuildRole {
     pub guild_id: GuildId,
     pub role: Role,
@@ -220,7 +239,10 @@ pub enum Event {
     GuildCreate(Box<Guild>),
     GuildUpdate(Box<Guild>),
     GuildDelete { id: GuildId, unavailable: bool },
+    GuildMemberAdd(Box<GuildMemberUpdate>),
     GuildMemberUpdate(Box<GuildMemberUpdate>),
+    GuildMemberRemove(Box<GuildMemberRemove>),
+    GuildMembersChunk(Box<GuildMembersChunk>),
     GuildRoleCreate(Box<GuildRole>),
     GuildRoleUpdate(Box<GuildRole>),
     GuildRoleDelete(GuildRoleDelete),
@@ -275,7 +297,10 @@ impl Event {
                     unavailable: delete.unavailable,
                 }
             }
+            "GUILD_MEMBER_ADD" => Self::GuildMemberAdd(serde_json::from_str(json)?),
             "GUILD_MEMBER_UPDATE" => Self::GuildMemberUpdate(serde_json::from_str(json)?),
+            "GUILD_MEMBER_REMOVE" => Self::GuildMemberRemove(serde_json::from_str(json)?),
+            "GUILD_MEMBERS_CHUNK" => Self::GuildMembersChunk(serde_json::from_str(json)?),
             "GUILD_ROLE_CREATE" => Self::GuildRoleCreate(serde_json::from_str(json)?),
             "GUILD_ROLE_UPDATE" => Self::GuildRoleUpdate(serde_json::from_str(json)?),
             "GUILD_ROLE_DELETE" => Self::GuildRoleDelete(serde_json::from_str(json)?),
@@ -341,7 +366,10 @@ impl Event {
             Self::GuildCreate(_) => "GUILD_CREATE",
             Self::GuildUpdate(_) => "GUILD_UPDATE",
             Self::GuildDelete { .. } => "GUILD_DELETE",
+            Self::GuildMemberAdd(_) => "GUILD_MEMBER_ADD",
             Self::GuildMemberUpdate(_) => "GUILD_MEMBER_UPDATE",
+            Self::GuildMemberRemove(_) => "GUILD_MEMBER_REMOVE",
+            Self::GuildMembersChunk(_) => "GUILD_MEMBERS_CHUNK",
             Self::GuildRoleCreate(_) => "GUILD_ROLE_CREATE",
             Self::GuildRoleUpdate(_) => "GUILD_ROLE_UPDATE",
             Self::GuildRoleDelete(_) => "GUILD_ROLE_DELETE",

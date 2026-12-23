@@ -1,0 +1,77 @@
+use super::*;
+
+fn bot(data: &std::path::Path) -> Harness {
+    let mut h = Harness::build_in(Recording::demo(), None, Some(data.to_owned()));
+    h.frames_until(connected);
+    h.rt.state.screen = Screen::Starting;
+    h.rt.state.backend.replay.as_ref().unwrap().respond(
+        "GET",
+        "/applications/@me",
+        200,
+        json!({"flags": 0}),
+    );
+    h.rt.state.start_session(
+        Account {
+            kind: AccountKind::Bot,
+            token: "bot".to_owned(),
+        },
+        false,
+        true,
+    );
+    h.frames_until(connected);
+    h
+}
+
+fn is_listed(rt: &Runtime<State>) -> bool {
+    rt.state
+        .client()
+        .unwrap()
+        .snapshot
+        .channels
+        .iter()
+        .any(|channel| channel.id == ChannelId::new(8800))
+}
+
+#[test]
+fn a_bot_keeps_its_conversations_after_a_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+        "MESSAGE_CREATE",
+        json!({"id": "8801", "channel_id": "8800", "content": "hi bot", "type": 0,
+            "author": {"id": "1001", "username": "ada"},
+            "timestamp": "2026-11-30T18:04:00.000000+00:00"}),
+    );
+    let file = data.path().join("bot-conversations.json");
+    h.frames_until(|_| std::fs::read_to_string(&file).is_ok_and(|text| text.contains("8800")));
+
+    let mut h = bot(data.path());
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .requests()
+            .iter()
+            .any(|request| request.path == "/channels/8800")
+    });
+    h.rt.state.close_dm(ChannelId::new(8800));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("8800"));
+    assert!(!is_listed(&h.rt));
+}
+
+#[test]
+fn a_bot_that_cannot_see_members_says_why() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    assert!(h.rt.find("friends-entry").is_none(), "bots have no friends");
+    assert!(h.rt.find("bot-home").is_some());
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("members").is_some());
+    assert!(
+        h.texts()
+            .iter()
+            .any(|text| text.contains("Server Members Intent"))
+    );
+}

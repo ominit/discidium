@@ -3,11 +3,12 @@ use rune::{Cursor, El, ScrollSpec, col, row, text};
 use super::controls::{empty, panel_header, spinner};
 use super::message::small_rendered;
 use crate::icons;
+use crate::images::Images;
 use crate::palette::{NAME, Palette, TIME};
 use crate::snapshot::PinItem;
 use crate::state::State;
 
-fn pin(item: &PinItem, p: &Palette) -> El {
+fn pin(item: &PinItem, images: &Images, p: &Palette) -> El {
     let id = item.id;
     col()
         .key(format!("pin-{id}"))
@@ -35,10 +36,10 @@ fn pin(item: &PinItem, p: &Palette) -> El {
                 )
                 .child(text(item.time.as_str()).font(TIME).color(p.faint)),
         )
-        .child(small_rendered(&item.content, p))
+        .child(small_rendered(&item.content, images, p))
 }
 
-pub fn view(pins: Option<&[PinItem]>, p: &Palette) -> El {
+pub fn view(pins: Option<&[PinItem]>, images: &Images, p: &Palette) -> El {
     let panel = col()
         .key("pins")
         .w(340.0)
@@ -70,6 +71,6 @@ pub fn view(pins: Option<&[PinItem]>, p: &Palette) -> El {
             .padding(12.0)
             .gap(8.0)
             .scroll(ScrollSpec::default())
-            .children(items.iter().map(|item| pin(item, p))),
+            .children(items.iter().map(|item| pin(item, images, p))),
     })
 }

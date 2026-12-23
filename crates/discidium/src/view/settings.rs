@@ -141,18 +141,12 @@ struct Toggle {
     field: fn(&mut Settings) -> &mut bool,
 }
 
-const APPEARANCE: [Toggle; 6] = [
+const APPEARANCE: [Toggle; 5] = [
     Toggle {
         key: "compact",
         title: "Compact messages",
         detail: "Puts the time and name on the same line as each message, with no avatars.",
         field: |s| &mut s.compact,
-    },
-    Toggle {
-        key: "show-members",
-        title: "Member list",
-        detail: "Shows who's in a server beside its channels.",
-        field: |s| &mut s.show_members,
     },
     Toggle {
         key: "member-counts",

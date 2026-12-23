@@ -264,17 +264,9 @@ fn channels(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem
 
 fn emojis(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> {
     let here = channel.guild_id;
-    let anywhere = crate::emoji::can_use_everywhere(cache);
-
-    let mut ranked: Vec<(bool, u8, String, CompletionItem)> = cache
-        .guilds()
-        .flat_map(|guild| guild.emojis.iter().map(move |emoji| (guild, emoji)))
-        .filter(|(_, emoji)| emoji.available && !emoji.name.is_empty())
+    let mut ranked: Vec<(bool, u8, String, CompletionItem)> = crate::emoji::usable(cache, here)
         .filter_map(|(guild, emoji)| {
             let elsewhere = Some(guild.id) != here;
-            if elsewhere && !anywhere {
-                return None;
-            }
             let rank = rank(&[&emoji.name], query)?;
 
             Some((

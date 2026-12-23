@@ -45,6 +45,7 @@ struct Shared {
     next_id: std::sync::atomic::AtomicU64,
     messages: Mutex<std::collections::HashMap<String, Value>>,
     votes: Mutex<std::collections::HashMap<String, Vec<Value>>>,
+    settings: Mutex<std::collections::HashMap<String, Value>>,
 }
 
 impl Shared {
@@ -184,6 +185,7 @@ impl FakeDiscord {
             next_id: std::sync::atomic::AtomicU64::new(0),
             messages: Mutex::new(known_messages(recording)),
             votes: Mutex::default(),
+            settings: Mutex::default(),
         });
         let router = Router::new()
             .route("/gateway", get(gateway))
@@ -659,7 +661,12 @@ fn fallback(
             Some((204, Value::Null))
         }
         ("PATCH", ["users", "@me", "guilds", "settings"]) => Some((200, json!({}))),
-        ("PATCH", ["users", "@me", "settings-proto", _]) => {
+        ("GET", ["users", "@me", "settings-proto", kind]) => {
+            let saved = Shared::lock(&shared.settings).get(*kind).cloned();
+            Some((200, json!({"settings": saved.unwrap_or_else(|| json!(""))})))
+        }
+        ("PATCH", ["users", "@me", "settings-proto", kind]) => {
+            Shared::lock(&shared.settings).insert((*kind).to_owned(), field("settings"));
             Some((200, json!({"settings": field("settings")})))
         }
 

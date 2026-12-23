@@ -78,9 +78,10 @@ fn suggests_emoji_after_two_letters() {
     assert!(labels(":f", 2101).is_empty());
     let cache = demo::cache(&Recording::demo());
     let channel = cache.channel(ChannelId::new(2101)).unwrap();
-    let completion = complete(&cache, channel, &typed("look :part")).unwrap();
-    assert_eq!(
-        completion.items.first().unwrap().tag,
-        "<a:party_parrot:7001>"
+    let completion = complete(&cache, channel, &typed("look :ferr")).unwrap();
+    assert_eq!(completion.items.first().unwrap().tag, "<:ferris:7002>");
+    assert!(
+        !labels(":party_parrot", 2101).contains(&":party_parrot:".to_owned()),
+        "animated emoji need Nitro"
     );
 }

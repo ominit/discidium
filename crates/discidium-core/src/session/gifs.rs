@@ -15,7 +15,7 @@ pub enum GifQuery {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GifResults {
-    Categories(Vec<String>),
+    Categories(GifOverview),
     Gifs(Vec<Gif>),
 }
 
@@ -32,14 +32,22 @@ pub struct Gif {
     pub height: u32,
 }
 
-#[derive(Deserialize)]
-struct Category {
-    name: String,
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GifCategory {
+    pub name: String,
+    #[serde(default)]
+    pub src: String,
 }
 
-#[derive(Deserialize)]
-struct Overview {
-    categories: Vec<Category>,
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct GifOverview {
+    pub categories: Vec<GifCategory>,
+    #[serde(
+        default,
+        rename = "gifs",
+        deserialize_with = "discidium_model::lenient::vec"
+    )]
+    pub trending: Vec<Gif>,
 }
 
 impl Session {
@@ -63,16 +71,20 @@ impl Session {
     }
 }
 
+async fn categories(shared: &Shared) -> Result<GifOverview, Error> {
+    let locale = shared.locale;
+    Ok(shared
+        .request(Endpoint::GifCategories { locale })
+        .await?
+        .json()?)
+}
+
 async fn load(shared: &Shared, query: &GifQuery) -> Result<GifResults, Error> {
     let locale = shared.locale;
     let endpoint = match query {
         GifQuery::Categories => {
-            let overview: Overview = shared
-                .request(Endpoint::GifCategories { locale })
-                .await?
-                .json()?;
-            let names = overview.categories.into_iter().map(|entry| entry.name);
-            return Ok(GifResults::Categories(names.collect()));
+            let overview = shared.gif_categories.get_or_try_init(|| categories(shared));
+            return Ok(GifResults::Categories(overview.await?.clone()));
         }
         GifQuery::Trending => Endpoint::TrendingGifs { locale },
         GifQuery::Search(query) => Endpoint::SearchGifs {

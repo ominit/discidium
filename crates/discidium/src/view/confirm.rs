@@ -3,6 +3,7 @@ use rune::{El, col, row, text};
 
 use super::controls::{Tone, button, dialog};
 use super::message::small_rendered;
+use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, TIME, TITLE};
 use crate::state::{ClientScreen, Confirm, State};
 
@@ -20,7 +21,7 @@ fn name_of(client: &ClientScreen, user: UserId) -> String {
     )
 }
 
-fn question(client: &ClientScreen, asked: Confirm, p: &Palette) -> Question {
+fn question(client: &ClientScreen, asked: Confirm, images: &Images, p: &Palette) -> Question {
     match asked {
         Confirm::Delete(message) => Question {
             title: "Delete message".to_owned(),
@@ -43,7 +44,7 @@ fn question(client: &ClientScreen, asked: Confirm, p: &Palette) -> Question {
                             .child(text(message.author.as_str()).font(NAME).color(p.heading))
                             .child(text(message.time.as_str()).font(TIME).color(p.faint)),
                     )
-                    .child(small_rendered(&message.formatted, p))
+                    .child(small_rendered(&message.formatted, images, p))
             }),
         },
         Confirm::Leave(guild) => {
@@ -79,8 +80,8 @@ fn question(client: &ClientScreen, asked: Confirm, p: &Palette) -> Question {
     }
 }
 
-pub(super) fn view(client: &ClientScreen, p: &Palette) -> Option<El> {
-    let question = question(client, client.confirm?, p);
+pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Option<El> {
+    let question = question(client, client.confirm?, images, p);
     let card = col()
         .w(440.0)
         .padding(20.0)

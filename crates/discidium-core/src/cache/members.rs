@@ -1,4 +1,4 @@
-use discidium_model::{ListGroup, ListItem, ListMember, ListOp, MemberListUpdate};
+use discidium_model::{ListItem, ListMember, ListOp, MemberListUpdate};
 
 use super::*;
 
@@ -13,6 +13,16 @@ pub(super) struct MemberList {
     id: String,
     items: Vec<Option<ListItem>>,
     counts: Option<MemberCounts>,
+}
+
+impl MemberList {
+    pub(super) const fn built(items: Vec<Option<ListItem>>, counts: Option<MemberCounts>) -> Self {
+        Self {
+            id: String::new(),
+            items,
+            counts,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,12 +102,6 @@ impl Cache {
         }
     }
 
-    pub(super) fn has_lazy_member_list(&self, guild: GuildId) -> bool {
-        self.member_lists
-            .get(&guild)
-            .is_some_and(|list| list.id != "members")
-    }
-
     pub(super) fn remember_guild_member(&mut self, guild: GuildId, member: &Member) {
         if let Some(user) = &member.user {
             self.users.insert(user.id, user.clone());
@@ -151,34 +155,6 @@ impl Cache {
                     .iter()
                     .any(|role| roles.contains(role))
             })
-    }
-
-    pub(super) fn list_from_members(&mut self, guild: GuildId, members: &[Member]) {
-        for member in members {
-            self.remember_guild_member(guild, member);
-        }
-        let items: Vec<Option<ListItem>> = std::iter::once(Some(ListItem::Group(ListGroup {
-            id: "members".to_owned(),
-            count: u32::try_from(members.len()).unwrap_or(u32::MAX),
-        })))
-        .chain(members.iter().filter_map(|member| {
-            let user = member.user.clone()?;
-            Some(Some(ListItem::Member(Box::new(ListMember {
-                user,
-                roles: member.roles.clone(),
-                nick: member.nick.clone(),
-                presence: None,
-            }))))
-        }))
-        .collect();
-        self.member_lists.insert(
-            guild,
-            MemberList {
-                id: "members".to_owned(),
-                items,
-                counts: None,
-            },
-        );
     }
 
     fn remember_member(&mut self, member: &ListMember, guild: GuildId) {

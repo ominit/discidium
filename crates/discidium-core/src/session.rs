@@ -106,6 +106,10 @@ pub enum Error {
     EmptyFile(String),
     #[error("Discord did not say where to upload the file")]
     NoUploadTarget,
+    #[error("Discord sent favorites this version can't read")]
+    UnreadableFavorites,
+    #[error("Discord doesn't store that many favorites")]
+    TooManyFavorites,
     #[error("start a session from inside a tokio runtime")]
     NoRuntime,
 }
@@ -123,6 +127,8 @@ struct Shared {
     sent_presence: Mutex<Option<PresenceUpdate>>,
     typing: Mutex<Option<outgoing::Typing>>,
     reactors: Mutex<reactors::Queue>,
+    favorites: tokio::sync::Mutex<()>,
+    gif_categories: tokio::sync::OnceCell<gifs::GifOverview>,
     ack_token: Mutex<Option<serde_json::Value>>,
     gateway_session: Mutex<Option<String>>,
     locale: &'static str,
@@ -146,6 +152,10 @@ impl Shared {
 
     fn network_type(&self) -> Option<String> {
         (self.kind == AccountKind::User).then(|| "unknown".to_owned())
+    }
+
+    fn cache(&self) -> RwLockReadGuard<'_, Cache> {
+        self.cache.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn cache_mut(&self) -> RwLockWriteGuard<'_, Cache> {
@@ -230,11 +240,6 @@ impl Session {
                 launch_id: config.properties.launch_id.clone(),
             });
         }
-        let (gateway, events) = {
-            let _entered = runtime.enter();
-            Gateway::spawn(gateway_config)
-        };
-
         let shared = Arc::new(Shared {
             kind,
             http,
@@ -248,10 +253,24 @@ impl Session {
             sent_presence: Mutex::new(None),
             typing: Mutex::new(None),
             reactors: Mutex::default(),
+            favorites: tokio::sync::Mutex::default(),
+            gif_categories: tokio::sync::OnceCell::new(),
             ack_token: Mutex::new(None),
             gateway_session: Mutex::new(None),
             locale: config.properties.discord_locale(),
         });
+        let access = Arc::clone(&shared);
+        let (gateway, events) = {
+            let _entered = runtime.enter();
+            Gateway::spawn_when(async move {
+                if kind == AccountKind::Bot
+                    && let Some(intents) = &mut gateway_config.identify.intents
+                {
+                    *intents |= bot::allowed_intents(&access).await;
+                }
+                gateway_config
+            })
+        };
         runtime.spawn(pump(events, Arc::clone(&shared)));
         Ok(Self {
             id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
@@ -285,10 +304,7 @@ impl Session {
     }
 
     pub fn cache(&self) -> RwLockReadGuard<'_, Cache> {
-        self.shared
-            .cache
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.shared.cache()
     }
 
     pub fn send_message(
@@ -505,7 +521,7 @@ impl Session {
 
     fn save_status(&self, action: &'static str) {
         let settings = self.cache().settings().status_only().to_proto();
-        self.background_request(Endpoint::UpdateSettingsProto { settings }, action);
+        self.background_request(Endpoint::UpdateSettingsProto { kind: 1, settings }, action);
     }
 
     pub fn set_collapsed(&self, guild: GuildId, category: ChannelId, collapsed: bool) {
@@ -993,7 +1009,8 @@ impl Session {
     }
 
     pub fn subscribe_members(&self, guild: GuildId, channel: ChannelId) {
-        if self.kind() != AccountKind::User {
+        if self.kind() == AccountKind::Bot {
+            self.request_members(guild);
             return;
         }
         let mut channels = serde_json::Map::new();
@@ -1133,11 +1150,13 @@ pub fn now_ms() -> u64 {
         })
 }
 
+mod bot;
+mod favorites;
 mod gifs;
 mod interact;
 mod outgoing;
 mod reactors;
-pub use gifs::{Gif, GifQuery, GifResults};
+pub use gifs::{Gif, GifCategory, GifOverview, GifQuery, GifResults};
 pub use outgoing::OutgoingFile;
 
 #[cfg(test)]

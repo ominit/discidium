@@ -113,7 +113,7 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
     )
     .children(client.join.as_ref().map(|dialog| join::view(dialog, p)))
     .children(client.form.as_ref().map(|open| form::view(open, p)))
-    .children(confirm::view(client, p))
+    .children(confirm::view(client, &s.images, p))
     .children(
         client
             .lightbox
@@ -139,19 +139,28 @@ fn main_pane(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .shrink()
         .min_h(0.0);
     let Some(channel) = &client.snapshot.channel else {
-        body = body.child(if client.place == Place::Home {
+        let has_friends = client.session.capabilities().relationships;
+        body = body.child(if client.place == Place::Home && has_friends {
             friends::view(s, client, width >= ROOM_FOR_ACTIVITY, p)
+        } else if client.place == Place::Home {
+            friends::bot_home(p)
         } else {
             chat::no_channel(p)
         });
-        return pane
-            .child(body.children(client.search.as_ref().map(|found| search::view(found, p))));
+        return pane.child(
+            body.children(
+                client
+                    .search
+                    .as_ref()
+                    .map(|found| search::view(found, &s.images, p)),
+            ),
+        );
     };
     body = body.child(chat::view(s, client, channel, p));
     body = if let Some(found) = &client.search {
-        body.child(search::view(found, p))
+        body.child(search::view(found, &s.images, p))
     } else if let Some(pinned) = &client.snapshot.pins {
-        body.child(pins::view(pinned.as_deref(), p))
+        body.child(pins::view(pinned.as_deref(), &s.images, p))
     } else if width >= ROOM_FOR_MEMBERS
         && s.settings.show_members
         && !client.snapshot.members.is_empty()

@@ -238,7 +238,15 @@ pub enum Endpoint {
         session: Option<String>,
         context: serde_json::Value,
     },
+    CurrentApplication,
+    GetChannel {
+        channel: ChannelId,
+    },
+    GetSettingsProto {
+        kind: u8,
+    },
     UpdateSettingsProto {
+        kind: u8,
         settings: String,
     },
     SearchGuild {
@@ -276,6 +284,9 @@ impl Endpoint {
     pub const fn method(&self, caller: Caller) -> Method {
         match self {
             Self::CurrentUser
+            | Self::CurrentApplication
+            | Self::GetChannel { .. }
+            | Self::GetSettingsProto { .. }
             | Self::GetMessages { .. }
             | Self::GetGuildChannels { .. }
             | Self::GetInvite { .. }
@@ -330,6 +341,8 @@ impl Endpoint {
     pub fn path(&self, caller: Caller) -> String {
         match self {
             Self::CurrentUser => "/users/@me".to_owned(),
+            Self::CurrentApplication => "/applications/@me".to_owned(),
+            Self::GetChannel { channel } => format!("/channels/{channel}"),
             Self::GetMessages {
                 channel,
                 before,
@@ -389,7 +402,9 @@ impl Endpoint {
                 percent_encode(code)
             ),
             Self::JoinInvite { code, .. } => format!("/invites/{}", percent_encode(code)),
-            Self::UpdateSettingsProto { .. } => "/users/@me/settings-proto/1".to_owned(),
+            Self::GetSettingsProto { kind } | Self::UpdateSettingsProto { kind, .. } => {
+                format!("/users/@me/settings-proto/{kind}")
+            }
             Self::EditMessage {
                 channel, message, ..
             }
@@ -537,7 +552,7 @@ impl Endpoint {
             Self::SelectGif { id, query } => {
                 serde_json::to_string(&serde_json::json!({ "id": id, "q": query })).map(Some)
             }
-            Self::UpdateSettingsProto { settings } => {
+            Self::UpdateSettingsProto { settings, .. } => {
                 serde_json::to_string(&serde_json::json!({ "settings": settings })).map(Some)
             }
 
@@ -581,6 +596,9 @@ impl Endpoint {
                 body: Some(body), ..
             } => serde_json::to_string(body).map(Some),
             Self::CurrentUser
+            | Self::CurrentApplication
+            | Self::GetChannel { .. }
+            | Self::GetSettingsProto { .. }
             | Self::GetMessages { .. }
             | Self::TriggerTyping { .. }
             | Self::DeleteMessage { .. }
@@ -621,6 +639,9 @@ impl Endpoint {
             }
             Self::OpenDm { .. } => Some(serde_json::json!({})),
             Self::CurrentUser
+            | Self::CurrentApplication
+            | Self::GetChannel { .. }
+            | Self::GetSettingsProto { .. }
             | Self::GetMessages { .. }
             | Self::GetMessagesAround { .. }
             | Self::CreateMessage { .. }

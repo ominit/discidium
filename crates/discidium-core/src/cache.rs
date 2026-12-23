@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 use discidium_http::CommandScope;
 use discidium_model::gateway::{Event, ReactionChange, Ready};
 use discidium_model::{
-    Channel, ChannelId, ChannelKind, ClientStatus, Guild, GuildEmoji, GuildId, GuildSticker,
-    Member, Message, MessageId, Permissions, Presence, PresenceUser, Reaction, Role, RoleId,
-    Status, StickerItem, User, UserId, UserSettings, Viewer,
+    Channel, ChannelId, ChannelKind, ClientStatus, FavoriteGifs, Guild, GuildEmoji, GuildId,
+    GuildSticker, Member, Message, MessageId, Permissions, Presence, PresenceUser, Reaction, Role,
+    RoleId, Status, StickerItem, User, UserId, UserSettings, Viewer,
 };
 use serde_json::value::RawValue;
 
@@ -23,6 +23,7 @@ pub struct GuildInfo {
     pub roles: Vec<Role>,
     pub emojis: Vec<GuildEmoji>,
     pub stickers: Vec<GuildSticker>,
+    member_count: Option<u32>,
     my_roles: Option<Vec<RoleId>>,
     channels: Vec<ChannelId>,
 }
@@ -167,6 +168,9 @@ pub struct Cache {
     commands: BTreeMap<CommandScope, Vec<AppCommand>>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
+    favorite_gifs: Option<FavoriteGifs>,
+    bot_access: Option<BotAccess>,
+    asked_members: BTreeSet<GuildId>,
     version: u64,
 }
 
@@ -340,7 +344,7 @@ impl Cache {
                     self.remove_guild(*id);
                 }
             }
-            Event::GuildMemberUpdate(update) => {
+            Event::GuildMemberAdd(update) | Event::GuildMemberUpdate(update) => {
                 self.users.insert(update.user.id, update.user.clone());
                 self.guild_members.insert(
                     (update.guild_id, update.user.id),
@@ -354,17 +358,26 @@ impl Cache {
                 {
                     info.my_roles = Some(update.roles.clone());
                 }
+                self.build_member_list(update.guild_id);
             }
+            Event::GuildMemberRemove(removed) => {
+                self.guild_members
+                    .remove(&(removed.guild_id, removed.user.id));
+                self.build_member_list(removed.guild_id);
+            }
+            Event::GuildMembersChunk(chunk) => self.add_members(chunk),
             Event::GuildRoleCreate(change) | Event::GuildRoleUpdate(change) => {
                 if let Some(info) = self.guilds.get_mut(&change.guild_id) {
                     info.roles.retain(|role| role.id != change.role.id);
                     info.roles.push(change.role.clone());
                 }
+                self.build_member_list(change.guild_id);
             }
             Event::GuildRoleDelete(delete) => {
                 if let Some(info) = self.guilds.get_mut(&delete.guild_id) {
                     info.roles.retain(|role| role.id != delete.role_id);
                 }
+                self.build_member_list(delete.guild_id);
             }
             Event::ChannelCreate(channel) | Event::ChannelUpdate(channel) => {
                 self.insert_channel(channel.as_ref().clone());
@@ -408,7 +421,9 @@ impl Cache {
                 }
             }
             Event::UserSettingsProtoUpdate(update) => {
-                if update.settings.kind == 1
+                if update.settings.kind == favorites::FRECENCY_SETTINGS {
+                    self.update_favorite_gifs(update);
+                } else if update.settings.kind == 1
                     && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
                 {
                     if update.partial {
@@ -502,8 +517,7 @@ impl Cache {
                 typers.push((typing.user_id, Instant::now() + TYPING_TIMEOUT));
             }
             Event::PresenceUpdate(presence) => {
-                self.presences
-                    .insert(presence.user.id, presence.as_ref().clone());
+                self.set_presence(presence);
             }
             Event::PassiveUpdate(update) => self.apply_passive_update(update),
             Event::UserUpdate(user) => {
@@ -713,6 +727,7 @@ impl Cache {
         let version = self.version;
         *self = Self {
             version,
+            bot_access: self.bot_access,
             ..Self::default()
         };
         self.me = Some(ready.user.clone());
@@ -844,6 +859,7 @@ impl Cache {
                 roles: guild.roles.clone(),
                 emojis: guild.emojis.clone(),
                 stickers: guild.stickers.clone(),
+                member_count: guild.member_count,
                 my_roles,
                 channels,
             },
@@ -862,9 +878,13 @@ impl Cache {
             self.channels.insert(channel.id, channel);
         }
         self.reset_voice(guild);
-        if guild.members.len() > 1 && !self.has_lazy_member_list(guild.id) {
-            self.list_from_members(guild.id, &guild.members);
+        for member in &guild.members {
+            self.remember_guild_member(guild.id, member);
         }
+        for presence in &guild.presences {
+            self.presences.insert(presence.user.id, presence.clone());
+        }
+        self.build_member_list(guild.id);
     }
 
     fn remove_guild(&mut self, id: GuildId) {
@@ -926,6 +946,7 @@ impl Cache {
     }
 
     fn insert_message(&mut self, message: Message) {
+        self.open_bot_dm(&message);
         self.remember_author(&message);
         self.note_read_state(&message);
         if let Some(channel) = self.channels.get_mut(&message.channel_id) {
@@ -965,6 +986,9 @@ pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
 use members::GuildMember;
 pub use members::MemberCounts;
+mod favorites;
+mod roster;
+pub use roster::BotAccess;
 mod passive;
 mod profiles;
 mod reactions;

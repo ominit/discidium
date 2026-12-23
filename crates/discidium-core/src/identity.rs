@@ -9,8 +9,31 @@ use serde_json::{Value, json};
 use crate::session::now_ms;
 use crate::{Account, AccountKind, Liveness};
 
+const GUILDS: u64 = 1 << 0;
+const EXPRESSIONS: u64 = 1 << 3;
+const VOICE_STATES: u64 = 1 << 7;
+const MESSAGES: u64 = 1 << 9;
+const REACTIONS: u64 = 1 << 10;
+const TYPING: u64 = 1 << 11;
+const DIRECT_MESSAGES: u64 = 1 << 12;
+const DIRECT_REACTIONS: u64 = 1 << 13;
+const DIRECT_TYPING: u64 = 1 << 14;
+const MESSAGE_CONTENT: u64 = 1 << 15;
+const POLLS: u64 = 1 << 24;
+const DIRECT_POLLS: u64 = 1 << 25;
 const USER_CAPABILITIES: u64 = 30_717;
-const BOT_INTENTS: u64 = (1 << 0) | (1 << 9) | (1 << 11) | (1 << 12) | (1 << 14) | (1 << 15);
+const BOT_INTENTS: u64 = GUILDS
+    | EXPRESSIONS
+    | VOICE_STATES
+    | MESSAGES
+    | REACTIONS
+    | TYPING
+    | DIRECT_MESSAGES
+    | DIRECT_REACTIONS
+    | DIRECT_TYPING
+    | MESSAGE_CONTENT
+    | POLLS
+    | DIRECT_POLLS;
 const FALLBACK_BUILD_NUMBER: u64 = 698_700;
 const BOT_USER_AGENT: &str = "DiscordBot (https://github.com/ominit/discidium, 0.1.0)";
 const CLEAN_LAUNCH_MASK: u128 = 0xff7f_efef_f7ef_f7ff_df7e_ffbf_feff_f7ff;

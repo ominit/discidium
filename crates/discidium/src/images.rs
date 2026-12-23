@@ -12,6 +12,7 @@ use crate::state::{Inbox, Wake};
 
 const PARALLEL_FETCHES: usize = 6;
 pub const AVATAR_PT: f32 = 48.0;
+pub const EMOJI_PT: f32 = 48.0;
 const SCALE: f32 = 2.0;
 const STREAM_OVER: u64 = 1 << 20;
 

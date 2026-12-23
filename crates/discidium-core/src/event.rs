@@ -55,6 +55,10 @@ pub enum ClientEvent {
     UploadFinished {
         channel: ChannelId,
     },
+    FavoriteGifsChanged,
+    ConversationRestored {
+        channel: ChannelId,
+    },
     ReactorsLoaded {
         message: MessageId,
     },

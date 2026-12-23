@@ -7,6 +7,7 @@ fn role(id: u64, bits: u64) -> Role {
         permissions: Permissions(bits),
         position: 0,
         color: 0,
+        hoist: false,
     }
 }
 

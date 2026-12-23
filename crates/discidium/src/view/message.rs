@@ -363,7 +363,7 @@ fn failure(message: &MessageItem, error: &str, p: &Palette) -> El {
             text(format!("Not sent: {error}"))
                 .font(SMALL)
                 .color(p.danger_text)
-                .wrap(),
+                .wrap_anywhere(),
         )
         .child(
             text_button(format!("retry-{id}"), "Try again", p)
@@ -417,11 +417,11 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     }
     if view.compact {
         let mut line = row().gap(8.0).child(author_name(message, p));
-        if !message.content.is_empty() {
+        if !message.formatted.text.is_empty() {
             line = line.child(content(message, view, p).grow(1.0).shrink().min_w(0.0));
         }
         body = body.child(line);
-    } else if !message.content.is_empty() {
+    } else if !message.formatted.text.is_empty() {
         body = body.child(content(message, view, p));
     }
     for (name, url) in &message.stickers {
@@ -439,7 +439,8 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
             message
                 .embeds
                 .iter()
-                .map(|embed| embed_card(embed, view.images, p)),
+                .enumerate()
+                .map(|(index, embed)| gif_card(message.id, index, embed, view, p)),
         )
         .children(
             message
@@ -692,6 +693,8 @@ fn code_card(body: &Rendered, index: usize, look: Look<'_>, p: &Palette) -> El {
     )
 }
 
+const JUMBO: TextStyle = TextStyle::new(40.0, 400.0);
+
 fn styled(
     rendered: &Rendered,
     font: TextStyle,
@@ -804,9 +807,9 @@ fn inline(
         })
         .collect();
     let mut element = rich(rendered.text.clone(), spans)
-        .font(font)
+        .font(if look.jumbo { JUMBO } else { font })
         .color(color)
-        .wrap();
+        .wrap_anywhere();
     let size = if look.jumbo { 48.0 } else { 22.0 };
     for (start, end, emoji) in &rendered.emojis {
         if let Some(image) = look.images.and_then(|images| images.get(&emoji.url())) {
@@ -876,12 +879,16 @@ fn syntax_color(kind: Syntax) -> Color {
     rune::oklch(lightness, chroma, hue)
 }
 
-pub(super) fn small_rendered(rendered: &Rendered, p: &Palette) -> El {
-    styled(rendered, SMALL, p.text, None, Look::default(), p)
+pub(super) fn small_rendered(rendered: &Rendered, images: &Images, p: &Palette) -> El {
+    embed_text(rendered, SMALL, images, p)
 }
 
-pub(super) fn embed_text(rendered: &Rendered, font: TextStyle, p: &Palette) -> El {
-    styled(rendered, font, p.text, None, Look::default(), p)
+pub(super) fn embed_text(rendered: &Rendered, font: TextStyle, images: &Images, p: &Palette) -> El {
+    let look = Look {
+        images: Some(images),
+        ..Look::default()
+    };
+    styled(rendered, font, p.text, None, look, p)
 }
 
 fn embed_words(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
@@ -891,7 +898,7 @@ fn embed_words(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
         (&embed.author, SMALL_STRONG, p.text),
     ] {
         if let Some(line) = line {
-            words = words.child(text(line.as_str()).font(font).color(color).wrap());
+            words = words.child(text(line.as_str()).font(font).color(color).wrap_anywhere());
         }
     }
     if let Some(title) = &embed.title {
@@ -902,7 +909,7 @@ fn embed_words(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
             } else {
                 p.heading
             })
-            .wrap();
+            .wrap_anywhere();
         if let Some(url) = &embed.url {
             heading = heading
                 .link(Link::new(0..title.len(), url.clone()))
@@ -910,23 +917,43 @@ fn embed_words(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
         }
         words = words.child(heading);
     }
-    let shown = Look {
-        images: Some(images),
-        ..Look::default()
-    };
     if let Some(description) = &embed.description {
-        words = words.child(styled(description, SMALL, p.text, None, shown, p));
+        words = words.child(small_rendered(description, images, p));
     }
     for (name, value) in &embed.fields {
         words = words.child(
             col()
                 .pt(4.0)
                 .gap(2.0)
-                .child(text(name.as_str()).font(LABEL).color(p.heading).wrap())
-                .child(styled(value, SMALL, p.text, None, shown, p)),
+                .child(
+                    text(name.as_str())
+                        .font(LABEL)
+                        .color(p.heading)
+                        .wrap_anywhere(),
+                )
+                .child(small_rendered(value, images, p)),
         );
     }
     words
+}
+
+fn gif_card(
+    message: MessageId,
+    index: usize,
+    embed: &EmbedItem,
+    view: &RowView<'_>,
+    p: &Palette,
+) -> El {
+    let card = embed_card(embed, view.images, p);
+    match &embed.gif {
+        Some(gif) => card.hover_group().child(super::emoji::favorite_star(
+            format!("star-{message}-{index}"),
+            gif.clone(),
+            embed.favorite,
+            p,
+        )),
+        None => card,
+    }
 }
 
 fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
@@ -974,7 +1001,12 @@ fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
         card = card.child(media(image, images, 1.0, p));
     }
     if let Some(footer) = &embed.footer {
-        card = card.child(text(footer.as_str()).font(TIME).color(p.faint).wrap());
+        card = card.child(
+            text(footer.as_str())
+                .font(TIME)
+                .color(p.faint)
+                .wrap_anywhere(),
+        );
     }
     card
 }

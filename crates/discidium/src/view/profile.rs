@@ -32,7 +32,7 @@ fn block(title: &str, body: El, p: &Palette) -> El {
 }
 
 fn words(value: String, p: &Palette) -> El {
-    text(value).font(SMALL).color(p.text).wrap()
+    text(value).font(SMALL).color(p.text).wrap_anywhere()
 }
 
 fn actions(profile: &ProfileView, p: &Palette) -> El {
@@ -77,10 +77,14 @@ fn picture(profile: &ProfileView, images: &Images, p: &Palette) -> El {
         )
 }
 
-fn details(profile: &ProfileView, p: &Palette) -> El {
+fn details(profile: &ProfileView, images: &Images, p: &Palette) -> El {
     let mut list = col().w_full().gap(14.0);
     if let Some(bio) = &profile.bio {
-        list = list.child(block("About me", super::message::small_rendered(bio, p), p));
+        list = list.child(block(
+            "About me",
+            super::message::small_rendered(bio, images, p),
+            p,
+        ));
     }
     list = list.child(block(
         "On Discord since",
@@ -158,7 +162,12 @@ pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette
         col()
             .w_full()
             .child(name)
-            .child(text(subtitle).font(SMALL_STRONG).color(p.muted).wrap())
+            .child(
+                text(subtitle)
+                    .font(SMALL_STRONG)
+                    .color(p.muted)
+                    .wrap_anywhere(),
+            )
             .children(
                 profile
                     .activity
@@ -190,7 +199,7 @@ pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette
                         .fill(avatar_color(profile.id.get()).mix(p.popover, 0.45)),
                 )
                 .child(el().px(11.0).mt(-45.0).child(picture(profile, images, p)))
-                .child(body.child(divider(p)).child(details(profile, p))),
+                .child(body.child(divider(p)).child(details(profile, images, p))),
         )
         .child(
             icon_button("profile-close", "Close", &icons::CLOSE, 28.0, p)

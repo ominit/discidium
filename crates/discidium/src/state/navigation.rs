@@ -208,6 +208,7 @@ impl State {
             client.leave_channel();
         }
         client.refresh();
+        self.forget_conversation(channel);
     }
 
     pub fn scrolled_to_bottom(&mut self, at_bottom: bool) {

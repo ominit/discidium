@@ -1,8 +1,13 @@
+use std::borrow::Cow;
+
 use discidium_core::model::Poll;
 use serde_json::Value;
 
 use super::media::media_preview;
 use super::*;
+use crate::images::{AVATAR_PT, EMOJI_PT};
+
+const STICKER_PT: f32 = 160.0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ComponentItem {
@@ -276,21 +281,20 @@ fn button_item(button: &Value) -> Option<ButtonItem> {
 }
 
 impl ComponentItem {
-    fn previews<'a>(&'a self, out: &mut Vec<&'a Preview>) {
+    fn contents<'a>(&'a self, texts: &mut Vec<&'a Rendered>, previews: &mut Vec<&'a Preview>) {
         match self {
-            Self::Media(previews) => out.extend(previews),
+            Self::Text(rendered) => texts.push(rendered),
+            Self::Media(media) => previews.extend(media),
             Self::Section {
                 items, thumbnail, ..
             } => {
-                out.extend(thumbnail);
-                items.iter().for_each(|item| item.previews(out));
+                previews.extend(thumbnail);
+                items.iter().for_each(|item| item.contents(texts, previews));
             }
-            Self::Container { items, .. } => items.iter().for_each(|item| item.previews(out)),
-            Self::Text(_)
-            | Self::Buttons(_)
-            | Self::Select { .. }
-            | Self::File { .. }
-            | Self::Divider => {}
+            Self::Container { items, .. } => {
+                items.iter().for_each(|item| item.contents(texts, previews))
+            }
+            Self::Buttons(_) | Self::Select { .. } | Self::File { .. } | Self::Divider => {}
         }
     }
 }
@@ -304,50 +308,56 @@ impl MessageItem {
             && matches!(self.delivery, Delivery::Sent)
     }
 
-    pub fn image_urls(&self) -> impl Iterator<Item = &str> {
-        self.avatar
-            .as_deref()
-            .into_iter()
-            .chain(
-                self.reply
-                    .iter()
-                    .filter_map(|reply| reply.avatar.as_deref()),
-            )
+    pub fn images(&self, reactors: bool) -> impl Iterator<Item = (Cow<'_, str>, f32)> {
+        let people = self
+            .avatar
+            .iter()
+            .chain(self.reply.iter().filter_map(|reply| reply.avatar.as_ref()))
+            .chain(self.author_tag.iter().filter_map(|tag| tag.badge.as_ref()))
             .chain(
                 self.reactions
                     .iter()
-                    .filter_map(|reaction| reaction.image.as_deref()),
-            )
-            .chain(
-                self.reactions
-                    .iter()
+                    .filter(move |_| reactors)
                     .flat_map(|reaction| &reaction.reactors)
-                    .filter_map(|person| person.avatar.as_deref()),
+                    .filter_map(|person| person.avatar.as_ref()),
             )
-            .chain(self.stickers.iter().map(|(_, url)| url.as_str()))
-            .chain(
-                self.attachments
-                    .iter()
-                    .filter_map(|attachment| Some(attachment.preview.as_ref()?.url.as_str())),
-            )
-            .chain(
-                self.embeds
-                    .iter()
-                    .flat_map(|embed| embed.image.iter().chain(&embed.thumbnail))
-                    .map(|preview| preview.url.as_str()),
-            )
-            .chain(
-                self.component_previews()
-                    .map(|preview| preview.url.as_str()),
-            )
-    }
-
-    pub fn component_previews(&self) -> impl Iterator<Item = &Preview> {
-        let mut previews = Vec::new();
-        for item in &self.components {
-            item.previews(&mut previews);
+            .map(|url| (Cow::Borrowed(url.as_str()), AVATAR_PT));
+        let reactions = self
+            .reactions
+            .iter()
+            .filter_map(|reaction| Some((Cow::Borrowed(reaction.image.as_deref()?), EMOJI_PT)));
+        let stickers = self
+            .stickers
+            .iter()
+            .map(|(_, url)| (Cow::Borrowed(url.as_str()), STICKER_PT));
+        let (mut texts, mut previews) = (vec![&self.formatted], Vec::new());
+        previews.extend(
+            self.attachments
+                .iter()
+                .filter_map(|attachment| attachment.preview.as_ref()),
+        );
+        for embed in &self.embeds {
+            previews.extend(embed.image.iter().chain(&embed.thumbnail));
+            texts.extend(embed.description.iter());
+            texts.extend(embed.fields.iter().map(|(_, value)| value));
         }
-        previews.into_iter()
+        for item in &self.components {
+            item.contents(&mut texts, &mut previews);
+        }
+        people
+            .chain(reactions)
+            .chain(stickers)
+            .chain(
+                texts
+                    .into_iter()
+                    .flat_map(Rendered::images)
+                    .map(|(url, size)| (Cow::Owned(url), size)),
+            )
+            .chain(
+                previews
+                    .into_iter()
+                    .map(|preview| (Cow::Borrowed(preview.url.as_str()), preview.longest())),
+            )
     }
 }
 

@@ -12,8 +12,8 @@ mod session;
 
 pub use account::{Account, AccountKind, Capabilities};
 pub use cache::{
-    ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, Cache, ChannelEntry, GuildInfo, MemberCounts,
-    MessageEntry, MessageState, Messages, RailEntry,
+    ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, BotAccess, Cache, ChannelEntry, GuildInfo,
+    MemberCounts, MessageEntry, MessageState, Messages, RailEntry,
 };
 pub use commands::{AppCommand, CommandOption, OptionKind};
 pub use discidium_gateway as gateway;
@@ -28,6 +28,6 @@ pub use login::{CaptchaSolver, Fingerprint, Login, LoginError};
 pub use middleware::{Decision, Middleware, Outbound};
 pub use remote_auth::RemoteAuthStep;
 pub use session::{
-    Endpoints, Error, Gif, GifQuery, GifResults, OutgoingFile, ReplyTo, SearchScope, Session,
-    SessionConfig, SessionId,
+    Endpoints, Error, Gif, GifCategory, GifOverview, GifQuery, GifResults, OutgoingFile, ReplyTo,
+    SearchScope, Session, SessionConfig, SessionId,
 };

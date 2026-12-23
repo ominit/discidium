@@ -1,4 +1,5 @@
 use crate::format::Names;
+use crate::images::EMOJI_PT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
@@ -124,15 +125,28 @@ impl Rendered {
         }
     }
 
+    pub fn images(&self) -> impl Iterator<Item = (String, f32)> {
+        self.emojis
+            .iter()
+            .map(|(_, _, emoji)| (emoji.url(), EMOJI_PT))
+    }
+
     pub fn only_emoji(&self) -> bool {
-        if self.emojis.is_empty() || self.emojis.len() > JUMBO_LIMIT {
+        if self
+            .styles
+            .iter()
+            .any(|(_, _, style)| *style == Style::Code)
+            || !self.blocks.is_empty()
+        {
             return false;
         }
         let mut rest = self.text.clone();
         for &(start, end, _) in self.emojis.iter().rev() {
             rest.replace_range(start..end, "");
         }
-        rest.trim().is_empty()
+        crate::emoji::names::count_if_only(&rest)
+            .map(|standard| standard + self.emojis.len())
+            .is_some_and(|count| (1..=JUMBO_LIMIT).contains(&count))
     }
 }
 

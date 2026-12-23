@@ -1,10 +1,9 @@
-use discidium_core::model::MessageId;
-use discidium_core::{GifQuery, ReplyTo};
+use discidium_core::model::{FavoriteGif, MessageId};
+use discidium_core::{AccountKind, GifQuery, ReplyTo};
 use rune::TextEdit;
 
 use super::{ClientScreen, Draft, Screen, Spot, State};
 use crate::emoji::{Purpose, Tab};
-use crate::gifs::Shown;
 
 impl State {
     pub fn toggle_picker(&mut self, tab: Tab) {
@@ -48,19 +47,38 @@ impl State {
         }
     }
 
+    pub fn browse_favorite_gifs(&mut self) {
+        if let Some(client) = self.client_mut()
+            && let Some(panel) = &mut client.emoji
+        {
+            panel.query.clear();
+            panel.gifs.show_favorites();
+            client.session.load_favorite_gifs();
+        }
+    }
+
+    pub fn toggle_favorite(&mut self, gif: FavoriteGif) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let wanted = !client
+            .session
+            .cache()
+            .favorite_gifs()
+            .is_some_and(|gifs| gifs.contains(&gif.url));
+        client.session.set_gif_favorite(gif, wanted);
+    }
+
     pub fn pick_gif(&mut self, index: usize) {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let picked = client
-            .emoji
-            .as_ref()
-            .and_then(|panel| match &panel.gifs.shown {
-                Shown::Gifs(gifs) => {
-                    Some((gifs.get(index)?.clone(), panel.gifs.query().to_owned()))
-                }
-                Shown::Loading | Shown::Categories | Shown::Failed(_) => None,
-            });
+        let picked = client.emoji.as_ref().and_then(|panel| {
+            Some((
+                panel.gifs.gif(index)?.clone(),
+                panel.gifs.query().to_owned(),
+            ))
+        });
         let (Some((gif, query)), Some(channel)) = (picked, client.channel) else {
             return;
         };
@@ -138,7 +156,7 @@ impl State {
             Some(tag) => panel.choice(tag),
             None => panel.first(),
         };
-        let Some(choice) = picked.cloned() else {
+        let Some(choice) = picked.filter(|choice| !choice.locked).cloned() else {
             client.emoji = Some(panel);
             return;
         };
@@ -182,6 +200,18 @@ impl ClientScreen {
         if tab == Tab::Gifs {
             let query = panel.gifs.open();
             self.session.load_gifs(query);
+            if self.session.kind() == AccountKind::User {
+                self.session.load_favorite_gifs();
+            }
+            self.show_favorite_gifs();
+        }
+    }
+
+    pub(super) fn show_favorite_gifs(&mut self) {
+        if let Some(panel) = &mut self.emoji
+            && let Some(gifs) = self.session.cache().favorite_gifs()
+        {
+            panel.gifs.set_favorites(gifs.newest_first());
         }
     }
 

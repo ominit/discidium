@@ -60,9 +60,15 @@ pub struct Gateway {
 
 impl Gateway {
     pub fn spawn(config: Config) -> (Self, mpsc::UnboundedReceiver<GatewayEvent>) {
+        Self::spawn_when(std::future::ready(config))
+    }
+
+    pub fn spawn_when(
+        config: impl Future<Output = Config> + Send + 'static,
+    ) -> (Self, mpsc::UnboundedReceiver<GatewayEvent>) {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (events, event_rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(config, command_rx, events));
+        tokio::spawn(async move { run(config.await, command_rx, events).await });
         (Self { commands }, event_rx)
     }
 

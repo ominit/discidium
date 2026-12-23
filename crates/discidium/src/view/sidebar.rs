@@ -26,32 +26,39 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .gap(1.0)
         .scroll(ScrollSpec::default());
     if client.place == Place::Home {
-        channels = channels.child(friends_entry(client, p)).child(
-            row()
-                .w_full()
-                .h(34.0)
-                .px(10.0)
-                .pt(10.0)
-                .center_y()
-                .child(text("Direct messages").font(LABEL).color(p.muted).grow(1.0))
-                .children(client.session.capabilities().relationships.then(|| {
-                    icon_button(
-                        "new-conversation",
-                        "New conversation",
-                        &icons::PLUS,
-                        24.0,
-                        p,
-                    )
-                    .on_press(|s: &mut State| s.open_group())
-                })),
-        );
+        let has_friends = client.session.capabilities().relationships;
+        channels = channels
+            .children(has_friends.then(|| friends_entry(client, p)))
+            .child(
+                row()
+                    .w_full()
+                    .h(34.0)
+                    .px(10.0)
+                    .pt(10.0)
+                    .center_y()
+                    .child(text("Direct messages").font(LABEL).color(p.muted).grow(1.0))
+                    .children(has_friends.then(|| {
+                        icon_button(
+                            "new-conversation",
+                            "New conversation",
+                            &icons::PLUS,
+                            24.0,
+                            p,
+                        )
+                        .on_press(|s: &mut State| s.open_group())
+                    })),
+            );
         if snapshot.channels.is_empty() {
             channels = channels.child(
-                text("Conversations you start show up here.")
-                    .font(SMALL)
-                    .color(p.faint)
-                    .wrap()
-                    .px(10.0),
+                text(if has_friends {
+                    "Conversations you start show up here."
+                } else {
+                    "People who message this bot show up here."
+                })
+                .font(SMALL)
+                .color(p.faint)
+                .wrap()
+                .px(10.0),
             );
         }
     }

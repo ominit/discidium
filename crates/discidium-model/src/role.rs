@@ -13,6 +13,8 @@ pub struct Role {
     pub position: i32,
     #[serde(default)]
     pub color: u32,
+    #[serde(default)]
+    pub hoist: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

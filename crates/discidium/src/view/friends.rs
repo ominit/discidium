@@ -448,6 +448,20 @@ fn list(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) ->
         )
 }
 
+pub fn bot_home(p: &Palette) -> El {
+    col()
+        .key("bot-home")
+        .grow(1.0)
+        .h_full()
+        .center()
+        .child(empty(
+            &icons::CHAT,
+            "No conversation open",
+            "Pick a server, or message someone from a member list.",
+            p,
+        ))
+}
+
 pub fn view(s: &State, client: &ClientScreen, roomy: bool, p: &Palette) -> El {
     let mut body = row().w_full().grow(1.0).shrink().min_h(0.0);
     body = if client.friends_tab == FriendsTab::Add {

@@ -32,7 +32,7 @@ pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
         );
     }
     card = card.child(
-        text("Using your account in a third-party client breaks Discord's terms of service. Try it on an alt account, or use a bot.")
+        text("Third-party clients break Discord's TOS.")
             .font(SMALL)
             .color(p.faint)
             .wrap(),

@@ -90,7 +90,7 @@ pub(super) fn notices(client: &ClientScreen, p: &Palette) -> Vec<El> {
                     text(notice.as_str())
                         .font(SMALL_STRONG)
                         .color(Color::WHITE)
-                        .wrap()
+                        .wrap_anywhere()
                         .grow(1.0)
                         .shrink()
                         .min_w(0.0),
@@ -137,8 +137,8 @@ fn row_at(s: &State, index: usize) -> El {
         images: &s.images,
     };
     let loaded = message
-        .image_urls()
-        .filter(|url| s.images.get(url).is_some())
+        .images(view.show_reactors)
+        .filter(|(url, _)| s.images.get(url).is_some())
         .count();
     memo(
         message.key.as_str(),
@@ -321,6 +321,6 @@ fn top_row(channel: &ChannelView, images: &Images, p: &Palette) -> El {
         .pb(8.0)
         .gap(6.0)
         .child(picture.mb(6.0))
-        .child(text(title).font(HEADLINE).color(p.heading).wrap())
-        .child(text(detail).font(BODY).color(p.muted).wrap())
+        .child(text(title).font(HEADLINE).color(p.heading).wrap_anywhere())
+        .child(text(detail).font(BODY).color(p.muted).wrap_anywhere())
 }

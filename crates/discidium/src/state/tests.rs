@@ -4,6 +4,8 @@ use serde_json::json;
 
 use super::*;
 
+mod bots;
+mod images;
 mod pickers;
 mod preferences;
 mod screens;

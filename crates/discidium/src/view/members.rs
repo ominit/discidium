@@ -1,23 +1,42 @@
+use std::borrow::Cow;
+
 use discidium_core::MemberCounts;
 use discidium_core::model::Status;
-use rune::{Cursor, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{self, Face, face, server_tag};
+use super::palette;
 use crate::icons;
-use crate::images::Images;
-use crate::palette::{CHANNEL, LABEL, Palette, SMALL_STRONG, TIME};
+use crate::images::{AVATAR_PT, Images};
+use crate::palette::{CHANNEL, LABEL, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::{MemberRow, Snapshot};
 use crate::state::{Spot, State};
 
+const LIST: &str = "member-rows";
+
+fn key(member: &MemberRow) -> String {
+    match member {
+        MemberRow::Note(_) => "member-note".to_owned(),
+        MemberRow::Group { key, .. } => key.clone(),
+        MemberRow::Member { id, .. } => format!("member-{id}"),
+    }
+}
+
 fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -> El {
     let (id, name, initials, status, avatar, color, tag, activity, owner, bot) = match member {
-        MemberRow::Group { key, label, color } => {
+        MemberRow::Note(note) => {
+            return row()
+                .w_full()
+                .pt(16.0)
+                .px(8.0)
+                .child(text(*note).font(SMALL).color(p.muted).wrap());
+        }
+        MemberRow::Group { label, color, .. } => {
             let color = color
                 .filter(|_| role_colors)
                 .and_then(super::discord_color)
                 .unwrap_or(p.muted);
             return row()
-                .key(key.as_str())
                 .w_full()
                 .pt(16.0)
                 .pb(4.0)
@@ -57,8 +76,19 @@ fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -
     if owner {
         heading = heading.child(icon(&icons::CROWN, 13.0).color(p.idle).help("Server owner"));
     }
+    let pictures: Vec<String> = avatar
+        .iter()
+        .cloned()
+        .chain(tag.as_ref().and_then(|tag| tag.badge.clone()))
+        .collect();
     row()
-        .key(format!("member-{id}"))
+        .on_visible(move |s: &mut State, visible, _tx| {
+            if visible {
+                for url in &pictures {
+                    s.images.request(url, AVATAR_PT);
+                }
+            }
+        })
         .w_full()
         .h(44.0)
         .px(8.0)
@@ -125,6 +155,23 @@ fn counts(counts: MemberCounts, p: &Palette) -> El {
         ))
 }
 
+fn row_key(s: &State, index: usize) -> Cow<'_, str> {
+    s.client()
+        .and_then(|client| client.snapshot.members.get(index))
+        .map_or(Cow::Borrowed(""), |member| Cow::Owned(key(member)))
+}
+
+fn row_at(s: &State, index: usize) -> El {
+    s.client()
+        .and_then(|client| client.snapshot.members.get(index))
+        .map_or_else(el, |item| {
+            col()
+                .w_full()
+                .pb(1.0)
+                .child(member(item, s.settings.role_colors, &s.images, palette()))
+        })
+}
+
 pub fn view(s: &State, snapshot: &Snapshot, p: &Palette) -> El {
     col()
         .key("members")
@@ -142,10 +189,11 @@ pub fn view(s: &State, snapshot: &Snapshot, p: &Palette) -> El {
                 .filter(|_| s.settings.member_counts)
                 .map(|found| counts(found, p)),
         )
-        .children(
-            snapshot
-                .members
-                .iter()
-                .map(|item| member(item, s.settings.role_colors, &s.images, p)),
+        .child(
+            col()
+                .key(LIST)
+                .w_full()
+                .growth(GrowthSpec::default())
+                .virtual_rows(snapshot.members.len(), 45.0, row_key, row_at),
         )
 }

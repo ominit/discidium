@@ -1,11 +1,13 @@
-use discidium_core::Cache;
-use discidium_core::model::{GuildId, MessageId, ReactionEmoji, StickerItem};
+use discidium_core::model::{GuildEmoji, GuildId, MessageId, ReactionEmoji, StickerItem};
+use discidium_core::{Cache, GuildInfo};
 use rune::TextEdit;
 
 use crate::gifs::Gifs;
 
+pub mod names;
+
 pub const COLUMNS: usize = 9;
-const NEWEST_UNICODE: u32 = 16;
+const NEWEST_UNICODE: u32 = 17;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -26,6 +28,7 @@ pub struct Choice {
     pub tag: String,
     pub image: Option<String>,
     pub emoji: ReactionEmoji,
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,7 +88,7 @@ impl Panel {
 
     pub fn first(&self) -> Option<&Choice> {
         self.rows.iter().find_map(|row| match row {
-            Row::Choices(choices) => choices.first(),
+            Row::Choices(choices) => choices.iter().find(|choice| !choice.locked),
             Row::Heading(_) => None,
         })
     }
@@ -104,9 +107,9 @@ impl Panel {
 
 pub fn standard(emoji: &'static emojis::Emoji) -> Choice {
     Choice {
-        name: emoji
-            .shortcode()
-            .map_or_else(|| emoji.name().replace(' ', "_"), str::to_owned),
+        name: names::of(emoji.as_str())
+            .first()
+            .map_or_else(|| emoji.name().replace(' ', "_"), |name| (*name).to_owned()),
         tag: emoji.as_str().to_owned(),
         image: None,
         emoji: ReactionEmoji {
@@ -114,6 +117,7 @@ pub fn standard(emoji: &'static emojis::Emoji) -> Choice {
             name: Some(emoji.as_str().to_owned()),
             animated: false,
         },
+        locked: false,
     }
 }
 
@@ -126,11 +130,12 @@ fn is_common(emoji: &emojis::Emoji) -> bool {
 }
 
 pub fn matches(emoji: &emojis::Emoji, query: &str) -> Option<u8> {
+    let spoken = emoji.name().replace(' ', "_");
     let names = || {
-        emoji
-            .shortcodes()
-            .chain(std::iter::once(emoji.name()))
-            .map(|name| name.replace(' ', "_"))
+        names::of(emoji.as_str())
+            .iter()
+            .copied()
+            .chain(std::iter::once(spoken.as_str()))
     };
     if names().any(|name| name == query) {
         Some(0)
@@ -147,6 +152,22 @@ pub fn can_use_everywhere(cache: &Cache) -> bool {
     cache
         .me()
         .is_some_and(|me| me.bot || me.premium_type.is_some_and(|kind| kind > 0))
+}
+
+pub fn usable(
+    cache: &Cache,
+    here: Option<GuildId>,
+) -> impl Iterator<Item = (&GuildInfo, &GuildEmoji)> {
+    let everywhere = can_use_everywhere(cache);
+    let mut guilds: Vec<&GuildInfo> = cache
+        .guilds()
+        .filter(|guild| everywhere || Some(guild.id) == here)
+        .collect();
+    guilds.sort_by_key(|guild| Some(guild.id) != here);
+    guilds
+        .into_iter()
+        .flat_map(|guild| guild.emojis.iter().map(move |emoji| (guild, emoji)))
+        .filter(move |(_, emoji)| emoji.available && (everywhere || !emoji.animated))
 }
 
 fn stickers(cache: &Cache, here: Option<GuildId>, query: &str) -> Vec<StickerItem> {
@@ -177,10 +198,7 @@ fn rows(cache: &Cache, here: Option<GuildId>, query: &str) -> Vec<Row> {
         .to_lowercase()
         .replace(' ', "_");
     let everywhere = can_use_everywhere(cache);
-    let mut guilds: Vec<_> = cache
-        .guilds()
-        .filter(|guild| everywhere || Some(guild.id) == here)
-        .collect();
+    let mut guilds: Vec<_> = cache.guilds().collect();
     guilds.sort_by_key(|guild| Some(guild.id) != here);
     let custom = guilds.into_iter().map(|guild| {
         let choices: Vec<Choice> = guild
@@ -199,6 +217,7 @@ fn rows(cache: &Cache, here: Option<GuildId>, query: &str) -> Vec<Row> {
                     name: Some(emoji.name.clone()),
                     animated: emoji.animated,
                 },
+                locked: !everywhere && (emoji.animated || Some(guild.id) != here),
             })
             .collect();
         (guild.name.clone().unwrap_or_default(), choices)

@@ -545,7 +545,10 @@ impl Connection<'_> {
             Event::GuildCreate(_)
             | Event::GuildUpdate(_)
             | Event::GuildDelete { .. }
+            | Event::GuildMemberAdd(_)
             | Event::GuildMemberUpdate(_)
+            | Event::GuildMemberRemove(_)
+            | Event::GuildMembersChunk(_)
             | Event::GuildRoleCreate(_)
             | Event::GuildRoleUpdate(_)
             | Event::GuildRoleDelete(_)

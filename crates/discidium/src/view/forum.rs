@@ -50,7 +50,7 @@ fn post(item: &PostItem, p: &Palette) -> El {
                     text(item.title.as_str())
                         .font(TITLE)
                         .color(if item.unread { p.heading } else { p.muted })
-                        .wrap(),
+                        .wrap_anywhere(),
                 )
                 .child(details),
         )

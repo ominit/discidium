@@ -1,9 +1,9 @@
+use discidium_core::SearchScope;
 use discidium_core::model::Message;
-use discidium_core::{Cache, SearchScope};
 
 use super::*;
 use crate::format::{parse_timestamp_ms, time_label};
-use crate::markdown::{self, Rendered};
+use crate::markdown;
 use crate::snapshot::CacheNames;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +22,15 @@ pub enum SearchResults {
     Loading,
     Found { total: u32, hits: Vec<SearchHit> },
     Failed(String),
+}
+
+impl SearchResults {
+    pub fn hits(&self) -> &[SearchHit] {
+        match self {
+            Self::Found { hits, .. } => hits,
+            Self::Loading | Self::Failed(_) => &[],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +132,8 @@ impl ClientScreen {
             | ClientEvent::ProfileLoaded { .. }
             | ClientEvent::ForumLoaded { .. }
             | ClientEvent::GifsLoaded { .. }
+            | ClientEvent::FavoriteGifsChanged
+            | ClientEvent::ConversationRestored { .. }
             | ClientEvent::ReactorsLoaded { .. }
             | ClientEvent::UploadFinished { .. }
             | ClientEvent::SearchResults { .. }

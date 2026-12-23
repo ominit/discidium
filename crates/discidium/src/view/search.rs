@@ -4,11 +4,12 @@ use rune::{Cursor, El, ScrollSpec, col, row, text};
 use super::controls::{empty, panel_header, section, spinner};
 use super::message::small_rendered;
 use crate::icons;
+use crate::images::Images;
 use crate::palette::{NAME, Palette, TIME};
 use crate::state::State;
 use crate::state::search::{Search, SearchHit, SearchResults};
 
-fn hit(item: &SearchHit, p: &Palette) -> El {
+fn hit(item: &SearchHit, images: &Images, p: &Palette) -> El {
     let (id, channel) = (item.id, item.channel);
     col()
         .key(format!("search-hit-{id}"))
@@ -37,10 +38,10 @@ fn hit(item: &SearchHit, p: &Palette) -> El {
                 )
                 .child(text(item.time.as_str()).font(TIME).color(p.faint)),
         )
-        .child(small_rendered(&item.content, p))
+        .child(small_rendered(&item.content, images, p))
 }
 
-pub fn view(search: &Search, p: &Palette) -> El {
+pub fn view(search: &Search, images: &Images, p: &Palette) -> El {
     let mentions = search.scope == SearchScope::Mentions;
     let title = match &search.results {
         _ if mentions => "Recent mentions".to_owned(),
@@ -92,6 +93,6 @@ pub fn view(search: &Search, p: &Palette) -> El {
             .padding(12.0)
             .gap(8.0)
             .scroll(ScrollSpec::default())
-            .children(hits.iter().map(|item| hit(item, p))),
+            .children(hits.iter().map(|item| hit(item, images, p))),
     })
 }

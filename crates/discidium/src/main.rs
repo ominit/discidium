@@ -18,6 +18,7 @@ mod options;
 mod palette;
 mod private_file;
 mod settings;
+mod shortcodes;
 mod snapshot;
 mod state;
 mod switcher;
@@ -81,9 +82,11 @@ fn start() -> Result<(), String> {
         })
         .transpose()?;
 
+    rune::text::add_font(include_bytes!("../assets/emoji/TwitterColorEmoji.ttf").as_slice());
     let web_app = replay.is_none().then(WebApp::default);
     let app = App::new(spec())
         .app_id("discidium")
+        .emoji_family("Twitter Color Emoji")
         .color_scheme(ColorScheme::Dark);
     let handle = app.handle();
     let wake: Wake = Arc::new(move || handle.wake());

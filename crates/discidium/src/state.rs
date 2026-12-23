@@ -8,8 +8,8 @@ use discidium_core::model::gateway::Event;
 use discidium_core::model::{ChannelId, GuildId, MessageId};
 use discidium_core::net::Transport;
 use discidium_core::{
-    Account, AccountKind, ClientEvent, ClientProperties, ConnectionState, Fingerprint, Liveness,
-    Session, SessionConfig, SessionId,
+    Account, AccountKind, Cache, ClientEvent, ClientProperties, ConnectionState, Fingerprint,
+    Liveness, Session, SessionConfig, SessionId,
 };
 use discidium_dnd_idle::DndIdle;
 use discidium_replay::{FakeDiscord, Recorder};
@@ -22,6 +22,7 @@ use crate::activity::Activity;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
 use crate::links::{self, Links};
+use crate::markdown::Rendered;
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Place, Snapshot};
 use crate::switcher::Switcher;
@@ -308,6 +309,7 @@ pub struct State {
     transport: Option<Transport>,
     liveness: Arc<Liveness>,
     last_input: Option<Instant>,
+    conversations: conversations::Saved,
     awaiting_properties: Option<Vec<PendingSession>>,
 }
 
@@ -333,6 +335,12 @@ impl State {
             transport.clone().filter(|_| backend.fetch_images),
         );
         let settings = backend.settings.load();
+        let conversations = conversations::Saved::load(
+            backend
+                .data_dir
+                .as_ref()
+                .map(|dir| dir.join("bot-conversations.json")),
+        );
         let mut state = Self {
             backend,
             inbox_tx,
@@ -354,6 +362,7 @@ impl State {
             liveness: Arc::default(),
             last_input: None,
             awaiting_properties: None,
+            conversations,
         };
         if let Some(app) = state.backend.web_app.clone()
             && let Some(transport) = transport
@@ -602,142 +611,99 @@ impl State {
             return;
         };
         let snapshot = &client.snapshot;
-        let messages = snapshot
-            .channel
+        let pinned = snapshot
+            .pins
             .iter()
-            .flat_map(|channel| &channel.messages);
-        let wanted: Vec<(String, f32)> =
-            snapshot
-                .me
-                .iter()
-                .filter_map(|me| me.avatar.clone())
-                .chain(
-                    client
-                        .completion
-                        .iter()
-                        .flat_map(|completion| &completion.items)
-                        .filter_map(|item| item.avatar.clone()),
-                )
-                .chain(
-                    snapshot
-                        .friends
-                        .iter()
-                        .filter_map(|item| item.playing.as_ref()?.image.clone()),
-                )
-                .chain(
-                    snapshot
-                        .friends
-                        .iter()
-                        .filter_map(|item| item.tag.as_ref())
-                        .chain(
-                            snapshot
-                                .channels
-                                .iter()
-                                .filter_map(|item| item.tag.as_ref()),
-                        )
-                        .chain(snapshot.profile.iter().filter_map(|item| item.tag.as_ref()))
-                        .chain(messages.clone().filter_map(|item| item.author_tag.as_ref()))
-                        .chain(snapshot.members.iter().filter_map(|row| match row {
-                            crate::snapshot::MemberRow::Member { tag, .. } => tag.as_ref(),
-                            crate::snapshot::MemberRow::Group { .. } => None,
-                        }))
-                        .filter_map(|tag| tag.badge.clone()),
-                )
-                .chain(client.composer.pills().filter_map(|(_, tag)| {
-                    let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
-                    crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
-                }))
-                .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
-                .chain(snapshot.members.iter().filter_map(|row| match row {
-                    crate::snapshot::MemberRow::Member { avatar, .. } => avatar.clone(),
-                    crate::snapshot::MemberRow::Group { .. } => None,
-                }))
-                .chain(
-                    snapshot
-                        .channels
-                        .iter()
-                        .filter_map(|item| item.avatar.clone()),
-                )
-                .chain(
-                    snapshot
-                        .friends
-                        .iter()
-                        .filter_map(|item| item.avatar.clone()),
-                )
-                .chain(
-                    snapshot
-                        .direct
-                        .iter()
-                        .filter_map(|item| item.avatar.clone()),
-                )
-                .chain(
-                    messages
-                        .clone()
-                        .filter_map(|message| message.reply.as_ref()?.avatar.clone()),
-                )
-                .chain(
-                    snapshot
-                        .channels
-                        .iter()
-                        .flat_map(|item| &item.voice)
-                        .filter_map(|user| user.avatar.clone()),
-                )
-                .chain(
-                    messages
-                        .clone()
-                        .filter_map(|message| message.avatar.clone()),
-                )
-                .map(|url| (url, AVATAR_PT))
-                .chain(
-                    messages
-                        .clone()
-                        .flat_map(|message| &message.formatted.emojis)
-                        .map(|(_, _, emoji)| (emoji.url(), 48.0)),
-                )
-                .chain(
-                    messages
-                        .clone()
-                        .flat_map(|message| &message.stickers)
-                        .map(|(_, url)| (url.clone(), 160.0)),
-                )
-                .chain(
-                    messages
-                        .clone()
-                        .flat_map(|message| &message.reactions)
-                        .filter_map(|reaction| reaction.image.clone())
-                        .map(|url| (url, 48.0)),
-                )
-                .chain(
-                    messages
-                        .clone()
-                        .filter(|_| self.settings.who_reacted)
-                        .flat_map(|message| &message.reactions)
-                        .flat_map(|reaction| &reaction.reactors)
-                        .filter_map(|person| person.avatar.clone())
-                        .map(|url| (url, AVATAR_PT)),
-                )
-                .chain(
-                    messages
-                        .flat_map(|message| {
-                            message
-                                .attachments
-                                .iter()
-                                .filter_map(|attachment| attachment.preview.as_ref())
-                                .chain(message.embeds.iter().flat_map(|embed| {
-                                    embed.image.iter().chain(embed.thumbnail.iter())
-                                }))
-                                .chain(message.component_previews())
-                        })
-                        .chain(client.lightbox.iter().map(|lightbox| &lightbox.image))
-                        .map(|preview| {
-                            let longest = preview.width.max(preview.height);
-                            (
-                                preview.url.clone(),
-                                f32::from(u16::try_from(longest).unwrap_or(u16::MAX)),
-                            )
-                        }),
-                )
-                .collect();
+            .flatten()
+            .flatten()
+            .map(|pin| &pin.content);
+        let found = client
+            .search
+            .iter()
+            .flat_map(|search| search.results.hits())
+            .map(|hit| &hit.content);
+        let bio = snapshot
+            .profile
+            .iter()
+            .filter_map(|profile| profile.bio.as_ref());
+        let wanted: Vec<(String, f32)> = snapshot
+            .me
+            .iter()
+            .filter_map(|me| me.avatar.clone())
+            .chain(
+                client
+                    .completion
+                    .iter()
+                    .flat_map(|completion| &completion.items)
+                    .filter_map(|item| item.avatar.clone()),
+            )
+            .chain(
+                snapshot
+                    .friends
+                    .iter()
+                    .filter_map(|item| item.playing.as_ref()?.image.clone()),
+            )
+            .chain(
+                snapshot
+                    .friends
+                    .iter()
+                    .filter_map(|item| item.tag.as_ref())
+                    .chain(
+                        snapshot
+                            .channels
+                            .iter()
+                            .filter_map(|item| item.tag.as_ref()),
+                    )
+                    .chain(snapshot.profile.iter().filter_map(|item| item.tag.as_ref()))
+                    .filter_map(|tag| tag.badge.clone()),
+            )
+            .chain(client.composer.pills().filter_map(|(_, tag)| {
+                let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+                crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
+            }))
+            .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
+            .chain(
+                snapshot
+                    .channels
+                    .iter()
+                    .filter_map(|item| item.avatar.clone()),
+            )
+            .chain(
+                snapshot
+                    .friends
+                    .iter()
+                    .filter_map(|item| item.avatar.clone()),
+            )
+            .chain(
+                snapshot
+                    .direct
+                    .iter()
+                    .filter_map(|item| item.avatar.clone()),
+            )
+            .chain(
+                snapshot
+                    .channels
+                    .iter()
+                    .flat_map(|item| &item.voice)
+                    .filter_map(|user| user.avatar.clone()),
+            )
+            .map(|url| (url, AVATAR_PT))
+            .chain(
+                snapshot
+                    .channel
+                    .iter()
+                    .flat_map(|channel| &channel.messages)
+                    .flat_map(|message| message.images(self.settings.who_reacted))
+                    .map(|(url, size)| (url.into_owned(), size)),
+            )
+            .chain(pinned.chain(found).chain(bio).flat_map(Rendered::images))
+            .chain(
+                client
+                    .lightbox
+                    .iter()
+                    .map(|lightbox| (lightbox.image.url.clone(), lightbox.image.longest())),
+            )
+            .collect();
         for (url, size_pt) in wanted {
             self.images.request(&url, size_pt);
         }
@@ -788,6 +754,7 @@ impl State {
         let notifications = self.backend.notifications
             && self.settings.desktop_notifications
             && !self.dnd_idle.suppresses_notifications();
+        self.remember_conversations(session, &event);
         let dnd_idle = Arc::clone(&self.dnd_idle);
         if let ClientEvent::Gateway(gateway) = &event
             && matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_))
@@ -837,6 +804,11 @@ impl State {
             && let Some(panel) = &mut client.emoji
         {
             panel.gifs.receive(query, results);
+        }
+        if matches!(&event, ClientEvent::FavoriteGifsChanged)
+            || matches!(&event, ClientEvent::Gateway(gateway) if matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_)))
+        {
+            client.show_favorite_gifs();
         }
         if let ClientEvent::FormOpened(form) = &event {
             client.open_modal(Arc::clone(form));
@@ -1396,10 +1368,7 @@ impl ClientScreen {
 
     fn open_emoji(&mut self, purpose: crate::emoji::Purpose, tab: crate::emoji::Tab) {
         let cache = self.session.cache();
-        let guild = self
-            .channel
-            .and_then(|channel| cache.channel(channel))
-            .and_then(|channel| channel.guild_id);
+        let guild = self.guild_here(&cache);
         let panel = crate::emoji::Panel::new(purpose, tab, guild, &cache);
         drop(cache);
         self.composer.focused = false;
@@ -1460,7 +1429,24 @@ impl ClientScreen {
         self.composer.focused = true;
     }
 
+    fn guild_here(&self, cache: &Cache) -> Option<GuildId> {
+        cache.channel(self.channel?)?.guild_id
+    }
+
+    fn finish_emoji_name(&mut self) {
+        if self.composer.text.len() != self.last_draft.len() + 1 {
+            return;
+        }
+        let cache = self.session.cache();
+        let here = self.guild_here(&cache);
+        crate::shortcodes::finish_typed(&mut self.composer, |name| {
+            crate::shortcodes::find(&cache, here, name)
+        });
+        drop(cache);
+    }
+
     fn notice_draft(&mut self, silent: bool) {
+        self.finish_emoji_name();
         self.update_completion();
         if self.composer.text == self.last_draft {
             return;
@@ -1497,6 +1483,7 @@ pub fn unix_ms() -> u64 {
 
 mod code_login;
 pub mod completion;
+mod conversations;
 mod emoji;
 pub mod files;
 mod forms;

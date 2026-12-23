@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{Channel, GuildId, Member, Role, StickerItem, UserId, VoiceState};
+use crate::{Channel, GuildId, Member, Presence, Role, StickerItem, UserId, VoiceState};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Guild {
@@ -15,6 +15,8 @@ pub struct Guild {
     pub emojis: Vec<GuildEmoji>,
     pub stickers: Vec<GuildSticker>,
     pub voice_states: Vec<VoiceState>,
+    pub presences: Vec<Presence>,
+    pub member_count: Option<u32>,
     pub unavailable: bool,
 }
 
@@ -95,6 +97,10 @@ struct Wire {
     stickers: Vec<GuildSticker>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     voice_states: Vec<VoiceState>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    presences: Vec<Presence>,
+    #[serde(default)]
+    member_count: Option<u32>,
     #[serde(default)]
     unavailable: bool,
 }
@@ -127,6 +133,8 @@ impl<'de> Deserialize<'de> for Guild {
             emojis: wire.emojis,
             stickers: wire.stickers,
             voice_states: wire.voice_states,
+            presences: wire.presences,
+            member_count: wire.member_count,
             unavailable: wire.unavailable,
         })
     }
