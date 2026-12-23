@@ -1,0 +1,86 @@
+# Discidium
+
+Discidium is a plugin-first Discord client written in Rust.
+
+It aims to do everything the official client does, with every feature as a plugin you can turn off or replace.
+
+## Motivation
+
+I've been using modded Discord clients since around 2019. I started with [BetterDiscord](https://github.com/BetterDiscord/BetterDiscord) and held out on it until September 2022, when a Discord update broke it and a lot of other client mods shut down. When [Vencord](https://github.com/Vendicated/Vencord) came out, I swapped to it and have used it ever since. On mobile, I used [Enmity](https://github.com/enmity-mod/enmity) on iOS at one point, and [Aliucord](https://github.com/Aliucord/Aliucord) on Android until I swapped to [Kettu](https://codeberg.org/cocobo1/Kettu). I've also kept up with the rest of the scene, like [shelter](https://github.com/uwu/shelter) from [uwu.network](https://uwu.network/).
+
+I first had the idea for Discidium in 2024, but the Rust UI libraries back then burned me out. Each one was either missing features I needed or terrible to work with, so I stopped.
+
+What got me back into it is Phoenix, Discord's new native client written in Rust. Mods like Vencord patch the JavaScript in Discord's Electron app. Once Phoenix fully replaces that app, there won't be any JavaScript to patch. Modding a compiled binary is possible, but it isn't practical. Anything beyond small changes takes a lot of work, and the next Discord update can break it. A custom client avoids that because it doesn't depend on Discord's app at all.
+
+It's also a better time to build one. UI in Rust isn't solved, but it's much better than it was, and Discidium uses [Rune](https://github.com/anomalyco/rune) for it. AI is good enough now that, with the setup I have, agents can build most of Discidium on their own.
+
+I want everything to be a plugin, even the default client. The core is a library that logs in, stays connected and sends requests to Discord. Everything you see and click on is a plugin that uses the library, so if you don't like how the default client does something, you can swap that part for your own.
+
+Only the plugins that recreate the official client will be on by default. The rest stay off until you turn them on.
+
+---
+
+Below is LLM generated
+
+## Status
+
+Discidium is early, and you will run into bugs. It only runs on x86_64 Linux for now, and NixOS is the only system it's been tested on.
+
+The plugin system isn't built yet. For now every feature is compiled in, and you can turn some of them on or off in the settings.
+
+What works:
+
+- Servers, channels, threads, forums, direct messages and group chats
+- Replies, edits, reactions, forwarding, pins, search, attachments and voting in polls
+- GIFs, stickers, custom emoji and slash commands
+- Friends, profiles, statuses and member lists
+- Voice channels with end-to-end encryption, so far only tried from a bot account
+- Showing the game you're playing
+- Several accounts at once, including bot accounts
+
+What doesn't work yet:
+
+- Calls in direct messages and groups
+- Video, screen sharing and watching streams
+- Push to talk
+- Creating polls
+- Managing a server's channels, roles and settings
+- Windows and macOS
+
+## Before you log in
+
+Third-party clients break Discord's terms of service, and Discord can ban accounts that use them. By default, Discidium tries to send the same requests as Discord's web client, and it follows Discord's rate limits. That doesn't make it safe. Don't log in with an account you'd mind losing.
+
+Discidium keeps your login in the system keychain. On Linux that means a Secret Service provider such as GNOME Keyring or KWallet. Without one, you have to log in every time you open it.
+
+## Try it
+
+Discidium builds with Nix and needs a few of its experimental features. On NixOS, add them to your configuration and rebuild:
+
+```nix
+nix.settings.experimental-features = [
+  "nix-command"
+  "flakes"
+  "ca-derivations"
+  "dynamic-derivations"
+  "recursive-nix"
+];
+```
+
+To look around without an account, open the demo. It has made-up servers and messages, and it doesn't contact Discord.
+
+```sh
+nix run github:ominit/discidium -- --replay demo
+```
+
+To log in with your own account:
+
+```sh
+nix run github:ominit/discidium
+```
+
+The first run compiles everything, so it takes a while.
+
+## License
+
+Discidium is licensed under [Apache-2.0](LICENSE). The [emoji](crates/discidium/assets/emoji/LICENSE) and [icons](crates/discidium/src/icons/LICENSE) come from other projects and keep their own licenses.
