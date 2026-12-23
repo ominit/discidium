@@ -12,13 +12,18 @@ workspace = true
 [dependencies]
 axum = { workspace = true }
 discidium-model = { workspace = true }
+fastrand = { workspace = true }
+futures-util = { workspace = true }
+openmls = { workspace = true }
+openmls_basic_credential = { workspace = true }
+openmls_rust_crypto = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+str0m = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-futures-util = { workspace = true }
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }

@@ -139,6 +139,8 @@ pub struct ChannelItem {
     pub muted: bool,
     pub typing: bool,
     pub voice: Vec<VoiceUser>,
+    pub joinable: bool,
+    pub capacity: Option<u32>,
     pub collapsed: bool,
     pub private: bool,
     pub tag: Option<ServerTag>,
@@ -290,31 +292,9 @@ pub struct ChannelPerson {
     pub status: Status,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MemberRow {
-    Note(&'static str),
-    Group {
-        key: String,
-        label: String,
-        color: Option<u32>,
-    },
-    Member {
-        id: UserId,
-        name: String,
-        initials: String,
-        status: Status,
-        avatar: Option<String>,
-        color: Option<u32>,
-        tag: Option<ServerTag>,
-        activity: Option<String>,
-        owner: bool,
-        bot: bool,
-    },
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    pub members: Vec<MemberRow>,
+    pub members: MemberRows,
     pub member_counts: Option<MemberCounts>,
     pub me: Option<Person>,
     pub home_selected: bool,
@@ -465,7 +445,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         .map(|channel| channel_view(cache, channel, now, today, unread_from, show_blocked));
     let members = match place {
         Place::Guild(guild) => member_rows(cache, guild),
-        Place::Home => Vec::new(),
+        Place::Home => MemberRows::default(),
     };
     let member_counts = guild_of.and_then(|guild| cache.member_counts(guild));
     let direct: Vec<DirectItem> = cache
@@ -632,6 +612,8 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         muted: cache.is_channel_muted(channel.id),
         typing: !cache.typing(channel.id, Instant::now()).is_empty(),
         voice: Vec::new(),
+        joinable: false,
+        capacity: None,
         collapsed: false,
         tag: match recipients.as_slice() {
             [only] => only.server_tag(),
@@ -673,6 +655,9 @@ fn guild_item(
         private: is_private(channel),
         tag: None,
         detail: None,
+        joinable: matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage)
+            && cache.permissions(channel).contains(Permissions::CONNECT),
+        capacity: channel.user_limit.filter(|limit| *limit > 0),
         voice: cache
             .voice_members(channel)
             .into_iter()
@@ -713,65 +698,10 @@ pub const fn channel_look(channel: &Channel) -> ChannelLook {
     }
 }
 
-const MEMBERS_HIDDEN: &str = "This bot can't see who's in the server. Turn on Server Members Intent for it in the Discord developer portal, then log in again.";
-
-fn member_rows(cache: &Cache, guild: GuildId) -> Vec<MemberRow> {
-    let roles = cache
-        .guild(guild)
-        .map(|info| info.roles.as_slice())
-        .unwrap_or_default();
-    let owner = cache.guild(guild).and_then(|info| info.owner_id);
-    let access = cache.bot_access();
-    let unknown_status = if access.is_some_and(|access| !access.presences) {
-        Status::Unknown
-    } else {
-        Status::Offline
-    };
-    let rows = cache.member_list(guild).into_iter().map(|item| match item {
-        discidium_core::model::ListItem::Group(group) => {
-            let role = roles.iter().find(|role| role.id.to_string() == group.id);
-            let name = match group.id.as_str() {
-                "online" => "Online".to_owned(),
-                "offline" => "Offline".to_owned(),
-                _ => role.map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
-            };
-            MemberRow::Group {
-                color: role.map(|role| role.color).filter(|color| *color != 0),
-                key: format!("group-{}", group.id),
-                label: format!("{name} ({})", group.count),
-            }
-        }
-        discidium_core::model::ListItem::Member(member) => {
-            let name = member
-                .nick
-                .clone()
-                .unwrap_or_else(|| member.user.display_name().to_owned());
-            MemberRow::Member {
-                color: cache.role_color(guild, member.user.id),
-                id: member.user.id,
-
-                initials: initials(&name),
-                name,
-                status: cache
-                    .presence(member.user.id)
-                    .map_or(unknown_status, |presence| presence.status),
-                avatar: member.user.avatar_url(AVATAR_SIZE),
-                tag: member.user.server_tag(),
-                activity: activity_line(cache, member.user.id),
-                owner: owner == Some(member.user.id),
-                bot: member.user.bot,
-            }
-        }
-    });
-    let note = access
-        .filter(|access| !access.members)
-        .map(|_| MemberRow::Note(MEMBERS_HIDDEN));
-    note.into_iter().chain(rows).collect()
-}
-
 mod activity;
 mod components;
 mod media;
+mod members;
 mod messages;
 mod panels;
 #[cfg(test)]
@@ -784,6 +714,8 @@ use components::{component_items, deactivate, poll_item};
 use media::fit_preview;
 pub use media::{AttachmentItem, EmbedItem, Preview};
 use media::{attachment_item, embed_item};
+use members::member_rows;
+pub use members::{MemberRow, MemberRows};
 pub use messages::ReactionChoice;
 use messages::{author_name, channel_view};
 pub use panels::{Forum, FriendItem, FriendsTab, PinItem, PostItem, ProfileView};

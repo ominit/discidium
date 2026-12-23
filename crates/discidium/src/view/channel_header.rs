@@ -112,7 +112,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         icon_button("pins-button", "Pinned messages", &icons::PIN, 32.0, p)
             .on_press(|s: &mut State| s.toggle_pins()),
     );
-    if !client.snapshot.members.is_empty() {
+    if client.snapshot.members.count() > 0 {
         let shown =
             s.settings.show_members && client.search.is_none() && client.snapshot.pins.is_none();
         header = header.child(

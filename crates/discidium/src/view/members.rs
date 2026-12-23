@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use discidium_core::MemberCounts;
-use discidium_core::model::Status;
+use discidium_core::model::{ChannelId, Status};
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{self, Face, face, server_tag};
@@ -9,17 +9,25 @@ use super::palette;
 use crate::icons;
 use crate::images::{AVATAR_PT, Images};
 use crate::palette::{CHANNEL, LABEL, Palette, SMALL, SMALL_STRONG, TIME};
-use crate::snapshot::{MemberRow, Snapshot};
-use crate::state::{Spot, State};
+use crate::snapshot::MemberRow;
+use crate::state::{ClientScreen, Spot, State};
 
 const LIST: &str = "member-rows";
+const ROW: f32 = 45.0;
 
-fn key(member: &MemberRow) -> String {
-    match member {
-        MemberRow::Note(_) => "member-note".to_owned(),
-        MemberRow::Group { key, .. } => key.clone(),
-        MemberRow::Member { id, .. } => format!("member-{id}"),
-    }
+fn loading(index: usize, p: &Palette) -> El {
+    let width = [96.0, 128.0, 80.0, 112.0]
+        .get(index % 4)
+        .copied()
+        .unwrap_or(96.0);
+    row()
+        .w_full()
+        .h(ROW)
+        .px(8.0)
+        .gap(12.0)
+        .center_y()
+        .child(el().size(32.0, 32.0).radius(16.0).fill(p.selected))
+        .child(el().size(width, 12.0).radius(6.0).fill(p.selected))
 }
 
 fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -> El {
@@ -158,42 +166,62 @@ fn counts(counts: MemberCounts, p: &Palette) -> El {
 fn row_key(s: &State, index: usize) -> Cow<'_, str> {
     s.client()
         .and_then(|client| client.snapshot.members.get(index))
-        .map_or(Cow::Borrowed(""), |member| Cow::Owned(key(member)))
+        .map_or_else(|| format!("member-row-{index}"), MemberRow::key)
+        .into()
 }
 
 fn row_at(s: &State, index: usize) -> El {
     s.client()
         .and_then(|client| client.snapshot.members.get(index))
-        .map_or_else(el, |item| {
-            col()
-                .w_full()
-                .pb(1.0)
-                .child(member(item, s.settings.role_colors, &s.images, palette()))
-        })
+        .map_or_else(
+            || loading(index, palette()),
+            |item| {
+                col().w_full().pb(1.0).child(member(
+                    item,
+                    s.settings.role_colors,
+                    &s.images,
+                    palette(),
+                ))
+            },
+        )
 }
 
-pub fn view(s: &State, snapshot: &Snapshot, p: &Palette) -> El {
+pub fn view(s: &State, client: &ClientScreen, channel: ChannelId, p: &Palette) -> El {
+    let snapshot = &client.snapshot;
     col()
         .key("members")
         .w(248.0)
         .h_full()
         .min_h(0.0)
-        .px(8.0)
-        .pb(16.0)
-        .gap(1.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.separator)
-        .scroll(ScrollSpec::default())
-        .children(
-            snapshot
-                .member_counts
-                .filter(|_| s.settings.member_counts)
-                .map(|found| counts(found, p)),
-        )
         .child(
             col()
-                .key(LIST)
+                .key(format!("members-{channel}"))
                 .w_full()
-                .growth(GrowthSpec::default())
-                .virtual_rows(snapshot.members.len(), 45.0, row_key, row_at),
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .px(8.0)
+                .pb(16.0)
+                .gap(1.0)
+                .scroll(ScrollSpec::default())
+                .children(
+                    snapshot
+                        .member_counts
+                        .filter(|_| s.settings.member_counts)
+                        .map(|found| counts(found, p)),
+                )
+                .child(
+                    col()
+                        .key(LIST)
+                        .w_full()
+                        .growth(GrowthSpec::default())
+                        .virtual_rows(snapshot.members.count(), ROW, row_key, row_at)
+                        .virtual_rows_version(snapshot.members.version())
+                        .on_visible_rows(|s: &mut State, rows| {
+                            s.show_members(&rows);
+                            false
+                        }),
+                ),
         )
 }

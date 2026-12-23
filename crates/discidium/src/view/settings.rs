@@ -1,5 +1,7 @@
 use rune::{Color, Cursor, El, Icon, ScrollSpec, col, el, icon, row, text};
 
+mod voice;
+
 use super::controls::{Face, Tone, button, dialog, divider, face, icon_button, strong, switch};
 use crate::format::masked;
 use crate::icons;
@@ -7,7 +9,7 @@ use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TITLE};
 use crate::settings::Settings;
 use crate::state::{ClientScreen, SettingsPage, State};
 
-const PAGES: [(SettingsPage, &str, &str, &Icon); 6] = [
+const PAGES: [(SettingsPage, &str, &str, &Icon); 7] = [
     (
         SettingsPage::Account,
         "settings-account",
@@ -25,6 +27,12 @@ const PAGES: [(SettingsPage, &str, &str, &Icon); 6] = [
         "settings-messages",
         "Messages",
         &icons::CHAT,
+    ),
+    (
+        SettingsPage::Voice,
+        "settings-voice",
+        "Voice",
+        &icons::MICROPHONE,
     ),
     (
         SettingsPage::Activity,
@@ -445,6 +453,7 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         SettingsPage::Account => account(client, p),
         SettingsPage::Appearance => toggles(s, &APPEARANCE, p),
         SettingsPage::Messages => toggles(s, &MESSAGES, p),
+        SettingsPage::Voice => voice::view(s, p),
         SettingsPage::Activity => toggles(s, &ACTIVITY, p),
         SettingsPage::Notifications => toggles(s, &NOTIFICATIONS, p),
         SettingsPage::Plugins => plugins(s, client, p),

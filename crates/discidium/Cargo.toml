@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 axum = { workspace = true }
 directories = { workspace = true }
+discidium-audio = { workspace = true }
 discidium-core = { workspace = true }
 discidium-dnd-idle = { workspace = true }
 discidium-replay = { workspace = true }

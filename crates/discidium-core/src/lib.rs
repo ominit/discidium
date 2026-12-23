@@ -20,6 +20,7 @@ pub use discidium_gateway as gateway;
 pub use discidium_http as http;
 pub use discidium_model as model;
 pub use discidium_net as net;
+pub use discidium_voice as voice;
 pub use event::{ClientEvent, ConnectionState};
 pub use games::{GAME_LIST_URL, Game, game_list, running_game};
 pub use identity::ClientProperties;
@@ -28,6 +29,7 @@ pub use login::{CaptchaSolver, Fingerprint, Login, LoginError};
 pub use middleware::{Decision, Middleware, Outbound};
 pub use remote_auth::RemoteAuthStep;
 pub use session::{
-    Endpoints, Error, Gif, GifCategory, GifOverview, GifQuery, GifResults, OutgoingFile, ReplyTo,
-    SearchScope, Session, SessionConfig, SessionId,
+    CallAudio, CallEnd, CallState, Endpoints, Error, Gif, GifCategory, GifOverview, GifQuery,
+    GifResults, OutgoingFile, PeopleSearch, ReplyTo, SearchScope, Session, SessionConfig,
+    SessionId,
 };

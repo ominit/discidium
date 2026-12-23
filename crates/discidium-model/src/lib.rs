@@ -37,4 +37,4 @@ pub use role::{Member, Role};
 
 pub use settings::{GuildFolder, LegacyUserSettings, UserSettings};
 pub use user::{PrimaryGuild, ServerTag, User};
-pub use voice::VoiceState;
+pub use voice::{VoiceServer, VoiceState};

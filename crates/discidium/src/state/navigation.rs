@@ -1,6 +1,15 @@
 use super::*;
+use crate::snapshot::RailItem;
 
 impl State {
+    pub fn show_members(&self, rows: &std::ops::Range<usize>) {
+        if let Some(client) = self.client()
+            && let (Place::Guild(guild), Some(channel)) = (client.place, client.channel)
+        {
+            client.session.show_members(guild, channel, rows);
+        }
+    }
+
     pub fn select_home(&mut self) {
         if let Some(client) = self.client_mut() {
             client.place = Place::Home;
@@ -363,11 +372,34 @@ impl State {
         client.refresh();
     }
 
+    pub fn rail_item_seen(&mut self, key: &str, visible: bool) {
+        if let Some(client) = self.client_mut() {
+            if visible {
+                client.rail_seen.insert(key.to_owned());
+            } else {
+                client.rail_seen.remove(key);
+            }
+        }
+    }
+
     pub fn toggle_folder(&mut self, folder: i64) {
-        if let Some(client) = self.client_mut()
-            && !client.open_folders.remove(&folder)
-        {
-            client.open_folders.insert(folder);
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        if client.open_folders.insert(folder) {
+            return;
+        }
+        client.open_folders.remove(&folder);
+        for item in &client.snapshot.rail {
+            if let RailItem::Folder(closed) = item
+                && closed.id == folder
+            {
+                for guild in &closed.guilds {
+                    client
+                        .rail_seen
+                        .remove(&crate::view::rail::guild_key(guild.id));
+                }
+            }
         }
     }
 
@@ -427,16 +459,33 @@ impl State {
     }
 
     pub fn toggle_switcher(&mut self) {
+        if self
+            .client()
+            .is_some_and(|client| client.switcher.is_some())
+        {
+            self.close_switcher();
+        } else {
+            self.open_switcher("");
+        }
+    }
+
+    pub fn find_someone(&mut self) {
+        self.open_switcher("@");
+    }
+
+    fn close_switcher(&mut self) {
         if let Some(client) = self.client_mut() {
             client.forwarding = None;
-            client.switcher = match client.switcher.take() {
-                Some(_) => None,
-                None => {
-                    let mut switcher = Switcher::new();
-                    switcher.refresh(&client.session.cache());
-                    Some(switcher)
-                }
-            };
+            client.switcher = None;
+        }
+    }
+
+    fn open_switcher(&mut self, typed: &str) {
+        if let Some(client) = self.client_mut() {
+            client.forwarding = None;
+            let mut switcher = Switcher::new(Scope::Everything, typed);
+            switcher.refresh(&client.session.cache());
+            client.switcher = Some(switcher);
         }
     }
 
@@ -459,14 +508,21 @@ impl State {
         }
     }
 
-    pub fn pick(&mut self, channel: Option<ChannelId>) {
+    pub fn pick(&mut self, target: Option<Target>) {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let Some(channel) = channel.or_else(|| client.switcher.as_ref()?.chosen()) else {
+        let Some(target) = target.or_else(|| client.switcher.as_ref()?.chosen()) else {
             return;
         };
         client.switcher = None;
+        let channel = match target {
+            Target::Channel(channel) => channel,
+            Target::Person(user) => {
+                client.session.open_dm(user);
+                return;
+            }
+        };
         if let Some((source, message)) = client.forwarding.take() {
             client.session.forward(source, message, channel);
             return;
@@ -477,6 +533,14 @@ impl State {
     pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {
         if event.key == rune::Key::Command('k') {
             self.toggle_switcher();
+            return true;
+        }
+        if event.mods.shift && event.key == rune::Key::Command('m') {
+            self.toggle_microphone();
+            return true;
+        }
+        if event.mods.shift && event.key == rune::Key::Command('d') {
+            self.toggle_deafen();
             return true;
         }
         if event.key == rune::Key::Escape {
@@ -557,6 +621,9 @@ impl State {
     }
 
     pub fn show_settings(&mut self, page: Option<SettingsPage>) {
+        if page == Some(SettingsPage::Voice) {
+            self.list_devices();
+        }
         if let Some(client) = self.client_mut() {
             client.settings = page;
             client.revealed_account = false;
@@ -590,7 +657,7 @@ impl State {
         true
     }
 
-    pub(super) fn reveal_channel(&mut self, channel: ChannelId) {
+    pub fn reveal_channel(&mut self, channel: ChannelId) {
         let elsewhere = self
             .client()
             .is_none_or(|client| client.session.cache().channel(channel).is_none());

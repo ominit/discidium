@@ -136,6 +136,10 @@ pub struct Channel {
     pub member: Option<ThreadMember>,
     #[serde(default)]
     pub rate_limit_per_user: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bitrate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u32>,
 }
 
 impl Channel {
@@ -157,6 +161,8 @@ impl Channel {
             thread_metadata: None,
             member: None,
             rate_limit_per_user: None,
+            bitrate: None,
+            user_limit: None,
         }
     }
 

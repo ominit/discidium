@@ -55,6 +55,8 @@ pub enum ClientEvent {
     UploadFinished {
         channel: ChannelId,
     },
+    CallChanged,
+    CallEnded(crate::CallEnd),
     FavoriteGifsChanged,
     ConversationRestored {
         channel: ChannelId,

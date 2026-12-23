@@ -1,0 +1,261 @@
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::time::Instant;
+
+use discidium_model::UserId;
+use str0m::config::Fingerprint;
+use str0m::media::{MediaKind, Mid, Pt};
+use str0m::net::{Protocol, Receive};
+use str0m::rtp::{Extension, ExtensionMap, ExtensionValues, RtpWrite, SeqNo, Ssrc};
+use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
+use tracing::debug;
+
+use crate::{Frame, Heard};
+
+pub const OPUS: u8 = 111;
+pub const VP8: u8 = 96;
+pub const VP8_RTX: u8 = 97;
+pub const H264: u8 = 102;
+pub const H264_RTX: u8 = 103;
+
+const UFRAG: usize = 4;
+const FIRST_SEQUENCE: u16 = 1 << 15;
+const AUDIO_LEVEL: u8 = 1;
+const TRANSPORT_SEQUENCE: u8 = 3;
+
+const EXTENSIONS: &str = "a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level
+a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time
+a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=rtpmap:111 opus/48000/2
+a=extmap:14 urn:ietf:params:rtp-hdrext:toffset
+a=extmap:13 urn:3gpp:video-orientation
+a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay
+a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type
+a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing
+a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space
+a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id
+a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id
+a=rtpmap:96 VP8/90000
+a=rtpmap:97 rtx/90000";
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Rtc(#[from] str0m::RtcError),
+    #[error(transparent)]
+    Packet(#[from] str0m::error::NetError),
+    #[error(transparent)]
+    Ice(#[from] str0m::error::IceError),
+    #[error("the voice server's answer has no {0}")]
+    Answer(&'static str),
+}
+
+pub struct Answer {
+    credentials: IceCreds,
+    fingerprint: Fingerprint,
+    candidate: Candidate,
+}
+
+impl Answer {
+    pub fn parse(sdp: &str) -> Result<Self, Error> {
+        let find = |name: &'static str| {
+            sdp.lines()
+                .find_map(|line| {
+                    let rest = line.trim().strip_prefix("a=")?.strip_prefix(name)?;
+                    rest.strip_prefix(':')
+                })
+                .ok_or(Error::Answer(name))
+        };
+        let (hash, digest) = find("fingerprint")?
+            .split_once(' ')
+            .ok_or(Error::Answer("fingerprint"))?;
+        let bytes = digest
+            .split(':')
+            .map(|byte| u8::from_str_radix(byte, 16).ok())
+            .collect::<Option<Vec<u8>>>()
+            .ok_or(Error::Answer("fingerprint"))?;
+        Ok(Self {
+            credentials: IceCreds {
+                ufrag: find("ice-ufrag")?.to_owned(),
+                pass: find("ice-pwd")?.to_owned(),
+            },
+            fingerprint: Fingerprint {
+                hash_func: hash.to_lowercase(),
+                bytes,
+            },
+            candidate: Candidate::from_sdp_string(&format!("candidate:{}", find("candidate")?))?,
+        })
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.candidate.addr()
+    }
+}
+
+pub enum Step {
+    Send { to: SocketAddr, packet: Vec<u8> },
+    Connected,
+    Disconnected,
+    Heard(Heard),
+    Wait(Instant),
+}
+
+pub struct Peer {
+    rtc: Rtc,
+    ssrc: Ssrc,
+    sequence: SeqNo,
+    listeners: u32,
+    users: BTreeMap<u32, (UserId, Mid)>,
+}
+
+impl Peer {
+    pub fn new(now: Instant) -> Self {
+        let mut extensions = ExtensionMap::empty();
+        extensions.set(AUDIO_LEVEL, Extension::AudioLevel);
+        extensions.set(TRANSPORT_SEQUENCE, Extension::TransportSequenceNumber);
+        let mut rtc = Rtc::builder()
+            .set_rtp_mode(true)
+            .clear_codecs()
+            .enable_opus(true, false)
+            .set_extension_map(extensions)
+            .build(now);
+        let mid = Mid::from("0");
+        let mut api = rtc.direct_api();
+        let mut credentials = api.local_ice_credentials();
+        credentials.ufrag.truncate(UFRAG);
+        api.set_local_ice_credentials(credentials);
+        api.set_ice_controlling(true);
+        api.declare_media(mid, MediaKind::Audio);
+        let ssrc = api.new_ssrc();
+        api.declare_stream_tx(ssrc, None, mid, None);
+        Self {
+            rtc,
+            ssrc,
+            sequence: u64::from(fastrand::u16(..FIRST_SEQUENCE)).into(),
+            listeners: 0,
+            users: BTreeMap::new(),
+        }
+    }
+
+    pub fn ssrc(&self) -> u32 {
+        *self.ssrc
+    }
+
+    pub fn offer(&mut self) -> String {
+        let api = self.rtc.direct_api();
+        let IceCreds { ufrag, pass } = api.local_ice_credentials();
+        let fingerprint = api.local_dtls_fingerprint();
+        format!(
+            "a=extmap-allow-mixed\na=ice-ufrag:{ufrag}\na=ice-pwd:{pass}\na=ice-options:trickle\na=fingerprint:{fingerprint}\n{EXTENSIONS}"
+        )
+    }
+
+    pub fn accept(&mut self, answer: Answer, local: SocketAddr) -> Result<(), Error> {
+        self.rtc
+            .add_local_candidate(Candidate::host(local, Protocol::Udp)?);
+        self.rtc.add_remote_candidate(answer.candidate);
+        let mut api = self.rtc.direct_api();
+        api.set_remote_ice_credentials(answer.credentials);
+        api.set_remote_fingerprint(answer.fingerprint);
+        api.start_dtls(true)?;
+        Ok(())
+    }
+
+    pub fn listen(&mut self, user: UserId, ssrc: u32) {
+        let known = self
+            .users
+            .get(&ssrc)
+            .is_some_and(|(known, _)| *known == user);
+        if ssrc == 0 || known {
+            return;
+        }
+        debug!(%user, ssrc, "listening to someone");
+        self.forget(user);
+        self.listeners += 1;
+        let mid = Mid::from(self.listeners.to_string().as_str());
+        self.users.insert(ssrc, (user, mid));
+        let mut api = self.rtc.direct_api();
+        api.declare_media(mid, MediaKind::Audio);
+        api.expect_stream_rx(ssrc.into(), None, mid, None);
+    }
+
+    pub fn forget(&mut self, user: UserId) {
+        let gone: Vec<Mid> = self
+            .users
+            .extract_if(.., |_, (known, _)| *known == user)
+            .map(|(_, (_, mid))| mid)
+            .collect();
+        for mid in gone {
+            self.rtc.direct_api().remove_media(mid);
+        }
+    }
+
+    pub fn send(&mut self, now: Instant, frame: &Frame, payload: Vec<u8>) {
+        let mut api = self.rtc.direct_api();
+        let Some(stream) = api.stream_tx(&self.ssrc) else {
+            return;
+        };
+        let extensions = ExtensionValues {
+            audio_level: Some(frame.level),
+            voice_activity: Some(frame.voice),
+            ..ExtensionValues::default()
+        };
+        let sequence = self.sequence.inc();
+        stream.write_rtp(
+            RtpWrite::new(Pt::from(OPUS), sequence, frame.time, now, payload).ext_vals(extensions),
+        );
+    }
+
+    pub fn receive(
+        &mut self,
+        now: Instant,
+        source: SocketAddr,
+        destination: SocketAddr,
+        packet: &[u8],
+    ) -> Result<(), Error> {
+        let received = Receive::new(Protocol::Udp, source, destination, packet)?;
+        Ok(self.rtc.handle_input(Input::Receive(now, received))?)
+    }
+
+    pub fn advance(&mut self, now: Instant) -> Result<(), Error> {
+        Ok(self.rtc.handle_input(Input::Timeout(now))?)
+    }
+
+    pub fn poll(&mut self) -> Result<Step, Error> {
+        loop {
+            let event = match self.rtc.poll_output()? {
+                Output::Timeout(at) => return Ok(Step::Wait(at)),
+                Output::Transmit(transmit) => {
+                    return Ok(Step::Send {
+                        to: transmit.destination,
+                        packet: transmit.contents.to_vec(),
+                    });
+                }
+                Output::Event(event) => event,
+            };
+            if let Event::Connected = event {
+                return Ok(Step::Connected);
+            }
+            if let Event::IceConnectionStateChange(IceConnectionState::Disconnected) = event {
+                return Ok(Step::Disconnected);
+            }
+            if let Event::RtpPacket(packet) = event
+                && let Some((user, _)) = self.users.get(&*packet.header.ssrc)
+                && *packet.header.payload_type == OPUS
+                && !packet.payload.is_empty()
+            {
+                return Ok(Step::Heard(Heard {
+                    user: *user,
+                    sequence: *packet.seq_no,
+                    time: packet.time.numer(),
+                    level: packet.header.ext_vals.audio_level,
+                    opus: packet.payload.to_vec(),
+                }));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

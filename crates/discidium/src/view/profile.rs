@@ -2,7 +2,8 @@ use discidium_core::model::RelationshipKind;
 use rune::{El, ScrollSpec, Side, col, el, row, text};
 
 use super::controls::{
-    Tone, at_spot, button, divider, icon_button, popover, section, server_tag, status_dot, tag,
+    Tone, at_spot, button, divider, icon_button, popover, section, server_tag, slider, status_dot,
+    tag,
 };
 use super::{avatar, avatar_color, discord_color};
 use crate::icons;
@@ -136,7 +137,13 @@ fn details(profile: &ProfileView, images: &Images, p: &Palette) -> El {
     list
 }
 
-pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette) -> El {
+pub fn view(
+    profile: &ProfileView,
+    platforms: bool,
+    volume: Option<u16>,
+    images: &Images,
+    p: &Palette,
+) -> El {
     let mut name = row().w_full().gap(8.0).center_y().child(
         text(profile.name.as_str())
             .font(HEADLINE)
@@ -177,6 +184,21 @@ pub fn view(profile: &ProfileView, platforms: bool, images: &Images, p: &Palette
     );
     if !profile.own {
         body = body.child(actions(profile, p));
+    }
+    if let Some(volume) = volume {
+        let id = profile.id;
+        body = body.child(block(
+            "Call volume",
+            slider(
+                "profile-volume".to_owned(),
+                "Call volume",
+                volume,
+                200,
+                p,
+                move |s: &mut State, volume| s.set_volume(id, volume),
+            ),
+            p,
+        ));
     }
     let card = popover("profile", p)
         .w(320.0)

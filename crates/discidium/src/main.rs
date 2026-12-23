@@ -96,6 +96,7 @@ fn start() -> Result<(), String> {
         keychain: replay.is_none(),
         notifications: true,
         activity: Activity::system(),
+        audio: true,
         fetch_images: !demo,
         settings: crate::settings::Store::system(),
         data_dir: ProjectDirs::from("", "", "discidium")
@@ -105,7 +106,9 @@ fn start() -> Result<(), String> {
         web_app,
         recorder,
     };
-    let app = app.on_focus(|state: &mut State, focused, _tx| state.window_focus(focused));
+    let app = app
+        .on_focus(|state: &mut State, focused, _tx| state.window_focus(focused))
+        .on_quit(|state, _tx| state.quit());
     app.init(move || State::new(backend)).run();
     drop(runtime);
     Ok(())

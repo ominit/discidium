@@ -15,6 +15,7 @@ discidium-gateway = { workspace = true }
 discidium-http = { workspace = true }
 discidium-model = { workspace = true }
 discidium-net = { workspace = true }
+discidium-voice = { workspace = true }
 fastrand = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }

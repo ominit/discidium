@@ -24,10 +24,13 @@ impl Cache {
         if !self.bot_access.is_some_and(|access| access.members) {
             return false;
         }
+        !self.knows_everyone_in(guild) && self.asked_members.insert(guild)
+    }
+
+    pub(crate) fn knows_everyone_in(&self, guild: GuildId) -> bool {
         let total = self.guild(guild).and_then(|info| info.member_count);
         let known = self.members_of(guild).count();
-        let complete = total.is_some_and(|total| u32::try_from(known).unwrap_or(u32::MAX) >= total);
-        !complete && self.asked_members.insert(guild)
+        total.is_some_and(|total| u32::try_from(known).unwrap_or(u32::MAX) >= total)
     }
 
     fn members_of(&self, guild: GuildId) -> impl Iterator<Item = (UserId, &GuildMember)> {

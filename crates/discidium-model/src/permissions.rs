@@ -16,6 +16,8 @@ impl Permissions {
     pub const MANAGE_MESSAGES: Self = Self(1 << 13);
     pub const READ_MESSAGE_HISTORY: Self = Self(1 << 16);
     pub const PIN_MESSAGES: Self = Self(1 << 51);
+    pub const CONNECT: Self = Self(1 << 20);
+    pub const SPEAK: Self = Self(1 << 21);
     pub const BYPASS_SLOWMODE: Self = Self(1 << 52);
     pub const ALL: Self = Self(u64::MAX);
 

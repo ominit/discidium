@@ -405,6 +405,7 @@ impl Cache {
             Event::ChannelPinsUpdate(update) => {
                 self.pins.remove(&update.channel_id);
             }
+            Event::VoiceServerUpdate(_) => {}
             Event::VoiceStateUpdate(state) => {
                 if let Some(guild) = state.guild_id {
                     self.set_voice_state(guild, state);
@@ -990,6 +991,7 @@ mod favorites;
 mod roster;
 pub use roster::BotAccess;
 mod passive;
+mod people;
 mod profiles;
 mod reactions;
 pub(crate) use reactions::ReactorQuery;

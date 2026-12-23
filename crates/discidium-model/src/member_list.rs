@@ -61,6 +61,8 @@ pub struct MemberListUpdate {
     pub online_count: Option<u32>,
     #[serde(default)]
     pub member_count: Option<u32>,
+    #[serde(default)]
+    pub groups: Option<Vec<ListGroup>>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub ops: Vec<ListOp>,
 }

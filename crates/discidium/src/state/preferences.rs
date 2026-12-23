@@ -4,12 +4,12 @@ const IDLE_CHOICES: [u64; 5] = [1, 5, 10, 15, 30];
 
 impl State {
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
-        let before = self.settings;
+        let before = self.settings.clone();
         change(&mut self.settings);
         if !self.settings.typing_button {
             self.settings.silent_typing = false;
         }
-        let now = self.settings;
+        let now = self.settings.clone();
         if now == before {
             return;
         }
@@ -23,6 +23,9 @@ impl State {
         }
         if now.share_games != before.share_games {
             self.report_game();
+        }
+        if now.voice != before.voice {
+            self.voice_settings_changed(&before.voice);
         }
         if let Some(client) = self.client() {
             client.load_reactors(now.who_reacted);

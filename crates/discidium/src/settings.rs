@@ -1,12 +1,76 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use directories::ProjectDirs;
+use discidium_audio::Settings as AudioSettings;
+use discidium_core::model::UserId;
 use discidium_dnd_idle::Settings as DndIdleSettings;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceSettings {
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub input_volume: u16,
+    pub output_volume: u16,
+    pub sensitivity: Option<i8>,
+    pub echo_cancellation: bool,
+    pub noise_suppression: bool,
+    pub automatic_gain: bool,
+    pub sounds: bool,
+    pub muted: bool,
+    pub deafened: bool,
+    pub volumes: BTreeMap<UserId, u16>,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            input: None,
+            output: None,
+            input_volume: 100,
+            output_volume: 100,
+            sensitivity: None,
+            echo_cancellation: true,
+            noise_suppression: true,
+            automatic_gain: true,
+            sounds: true,
+            muted: false,
+            deafened: false,
+            volumes: BTreeMap::new(),
+        }
+    }
+}
+
+impl VoiceSettings {
+    pub fn audio(&self, bitrate: i32, meter: bool) -> AudioSettings {
+        let share = |percent: u16| f32::from(percent) / 100.0;
+        AudioSettings {
+            input: self.input.clone(),
+            output: self.output.clone(),
+            input_volume: share(self.input_volume),
+            output_volume: share(self.output_volume),
+            threshold: self.sensitivity.map(f32::from),
+            echo_cancellation: self.echo_cancellation,
+            noise_suppression: self.noise_suppression,
+            automatic_gain: self.automatic_gain,
+            muted: self.muted,
+            deafened: self.deafened,
+            volumes: self
+                .volumes
+                .iter()
+                .map(|(user, percent)| (*user, share(*percent)))
+                .collect(),
+            bitrate,
+            meter,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub compact: bool,
@@ -26,6 +90,7 @@ pub struct Settings {
     pub dnd_idle: bool,
     pub idle_minutes: u64,
     pub push_while_idle: bool,
+    pub voice: VoiceSettings,
 }
 
 impl Default for Settings {
@@ -48,17 +113,18 @@ impl Default for Settings {
             dnd_idle: false,
             idle_minutes: 10,
             push_while_idle: true,
+            voice: VoiceSettings::default(),
         }
     }
 }
 
 impl Settings {
-    const fn tidied(mut self) -> Self {
+    fn tidied(mut self) -> Self {
         self.typing_button |= self.silent_typing;
         self
     }
 
-    pub fn dnd_idle(self) -> DndIdleSettings {
+    pub fn dnd_idle(&self) -> DndIdleSettings {
         DndIdleSettings {
             enabled: self.dnd_idle,
             idle_after: Duration::from_mins(self.idle_minutes.max(1)),

@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -16,6 +17,7 @@ use discidium_replay::{FakeDiscord, Recorder};
 use jiff::ZonedDateTime;
 use rune::{TextEdit, Tx};
 use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::activity::Activity;
@@ -25,7 +27,7 @@ use crate::links::{self, Links};
 use crate::markdown::Rendered;
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Place, Snapshot};
-use crate::switcher::Switcher;
+use crate::switcher::{Scope, Switcher, Target};
 use crate::{cookies, keychain, notify, web_app};
 
 pub use code_login::{CodeLogin, CodeStage, CodeUpdate};
@@ -34,6 +36,7 @@ pub use password_login::{CaptchaPage, PasswordUpdate, SecondStep, SignIn};
 const NITRO: u8 = 2;
 const COUNT_FROM_LEFT: usize = 200;
 const WATCHING: Duration = Duration::from_mins(2);
+const GOODBYE_WITHIN: Duration = Duration::from_secs(1);
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -64,6 +67,8 @@ pub enum Inbox {
     GameList(Vec<discidium_core::Game>),
     RunningGame(Option<discidium_core::Game>),
     LinkRules(Vec<links::Provider>),
+    Audio(discidium_audio::AudioEvent),
+    AudioDevices(discidium_audio::Devices),
 }
 
 pub struct LoginForm {
@@ -161,6 +166,7 @@ pub enum SettingsPage {
     Appearance,
     Messages,
     Activity,
+    Voice,
     Notifications,
     Plugins,
 }
@@ -187,6 +193,7 @@ pub struct ClientScreen {
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
+    pub rail_seen: std::collections::BTreeSet<String>,
     drafts: std::collections::BTreeMap<ChannelId, TextEdit>,
     pub join: Option<JoinDialog>,
     hold_ack: Option<ChannelId>,
@@ -275,6 +282,7 @@ pub struct Backend {
     pub keychain: bool,
     pub notifications: bool,
     pub activity: Activity,
+    pub audio: bool,
     pub fetch_images: bool,
     pub settings: Store,
     pub data_dir: Option<PathBuf>,
@@ -311,6 +319,9 @@ pub struct State {
     last_input: Option<Instant>,
     conversations: conversations::Saved,
     awaiting_properties: Option<Vec<PendingSession>>,
+    pub voice: voice::Desk,
+    goodbye: Option<mpsc::Sender<Infallible>>,
+    goodbyes: mpsc::Receiver<Infallible>,
 }
 
 impl State {
@@ -341,13 +352,14 @@ impl State {
                 .as_ref()
                 .map(|dir| dir.join("bot-conversations.json")),
         );
+        let (goodbye, goodbyes) = mpsc::channel(1);
         let mut state = Self {
             backend,
             inbox_tx,
             inbox,
             screen: Screen::Starting,
-            settings,
             dnd_idle: Arc::new(DndIdle::new(settings.dnd_idle())),
+            settings,
             links: Links::default(),
             staged_files: 0,
             images,
@@ -362,6 +374,9 @@ impl State {
             liveness: Arc::default(),
             last_input: None,
             awaiting_properties: None,
+            voice: voice::Desk::default(),
+            goodbye: Some(goodbye),
+            goodbyes,
             conversations,
         };
         if let Some(app) = state.backend.web_app.clone()
@@ -384,7 +399,7 @@ impl State {
                 Arc::clone(&state.backend.wake),
             );
         }
-        if settings.clean_links {
+        if state.settings.clean_links {
             state.load_link_rules();
         }
         if state.backend.notifications {
@@ -458,6 +473,7 @@ impl State {
         }
         changed |= self.previews_ready();
         self.open_captcha(tx);
+        self.close_audio_when_due(tx);
         let input = rune::last_input();
         if input != self.last_input {
             self.last_input = input;
@@ -494,6 +510,7 @@ impl State {
         client.notice_draft(silent);
         if let Some(switcher) = client.switcher.as_mut() {
             changed |= switcher.refresh(&client.session.cache());
+            switcher.look_up(&client.session);
         }
         if let Some(panel) = client.emoji.as_mut() {
             changed |= panel.refresh(&client.session.cache());
@@ -687,6 +704,13 @@ impl State {
                     .flat_map(|item| &item.voice)
                     .filter_map(|user| user.avatar.clone()),
             )
+            .chain(
+                client
+                    .switcher
+                    .iter()
+                    .flat_map(|switcher| &switcher.hits)
+                    .filter_map(|hit| hit.avatar.clone()),
+            )
             .map(|url| (url, AVATAR_PT))
             .chain(
                 snapshot
@@ -746,6 +770,8 @@ impl State {
                 }
             }
             Inbox::LinkRules(rules) => self.links.loaded(rules),
+            Inbox::Audio(event) => self.audio_event(event),
+            Inbox::AudioDevices(devices) => self.voice.devices = devices,
         }
     }
 
@@ -755,6 +781,7 @@ impl State {
             && self.settings.desktop_notifications
             && !self.dnd_idle.suppresses_notifications();
         self.remember_conversations(session, &event);
+        self.call_event(session, &event);
         let dnd_idle = Arc::clone(&self.dnd_idle);
         if let ClientEvent::Gateway(gateway) = &event
             && matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_))
@@ -918,6 +945,7 @@ impl State {
             config.transport.clone_from(&self.transport);
         }
         config.liveness = Arc::clone(&self.liveness);
+        config.goodbye.clone_from(&self.goodbye);
         config.middleware.push(Arc::clone(&self.dnd_idle) as _);
         if let Some(recorder) = &self.backend.recorder {
             config.tap = Some(Arc::clone(recorder) as _);
@@ -977,6 +1005,7 @@ impl State {
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             open_folders: std::collections::BTreeSet::new(),
+            rail_seen: std::collections::BTreeSet::new(),
             drafts: std::collections::BTreeMap::new(),
 
             join: None,
@@ -1112,7 +1141,27 @@ impl State {
         self.parked.iter()
     }
 
+    pub fn quit(&mut self) {
+        if let Some((client, _)) = self.call() {
+            client.session.leave_call();
+        }
+        self.goodbye = None;
+        self.parked.clear();
+        self.screen = Screen::Starting;
+        let goodbyes = self.goodbyes.recv();
+        let said = self
+            .backend
+            .runtime
+            .block_on(async { tokio::time::timeout(GOODBYE_WITHIN, goodbyes).await });
+        if said.is_err() {
+            warn!("quit before Discord was told");
+        }
+    }
+
     pub fn logout(&mut self) {
+        if self.call_here().is_some() {
+            self.leave_voice();
+        }
         match self.parked.pop() {
             Some(mut next) => {
                 next.status_menu = false;
@@ -1496,3 +1545,4 @@ pub mod search;
 mod status;
 #[cfg(test)]
 mod tests;
+mod voice;

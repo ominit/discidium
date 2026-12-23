@@ -351,3 +351,88 @@ pub(super) fn open_url(url: &str, tx: &mut Tx) {
         tracing::warn!(%error, "could not open the link");
     }
 }
+
+const KNOB: f32 = 14.0;
+const SLIDER: f32 = 200.0;
+const STEP: u16 = 5;
+
+fn nearest(fraction: f32, most: u16) -> u16 {
+    let wanted = fraction * f32::from(most);
+    (0..=most)
+        .step_by(usize::from(STEP))
+        .min_by(|a, b| {
+            let distance = |value: u16| (f32::from(value) - wanted).abs();
+            distance(*a).total_cmp(&distance(*b))
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn slider(
+    key: String,
+    label: &str,
+    value: u16,
+    most: u16,
+    p: &Palette,
+    change: impl Fn(&mut State, u16) + 'static,
+) -> El {
+    let travel = SLIDER - KNOB;
+    let at = travel * f32::from(value.min(most)) / f32::from(most.max(1));
+    let change = std::rc::Rc::new(change);
+    let by_key = std::rc::Rc::clone(&change);
+    row()
+        .gap(12.0)
+        .center_y()
+        .child(
+            el().key(key)
+                .size(SLIDER, 24.0)
+                .cursor(Cursor::Pointer)
+                .role("slider")
+                .label(label.to_owned())
+                .focusable(true)
+                .on_drag(move |s: &mut State, drag: &mut rune::Drag, _tx: &mut Tx| {
+                    let fraction = (drag.x - KNOB / 2.0) / travel;
+                    change(s, nearest(fraction.clamp(0.0, 1.0), most));
+                })
+                .a11y_value(format!("{value}%"))
+                .on_step(move |s: &mut State, by, _tx: &mut Tx| {
+                    by_key(
+                        s,
+                        if by < 0 {
+                            value.saturating_sub(STEP)
+                        } else {
+                            value.saturating_add(STEP).min(most)
+                        },
+                    );
+                })
+                .child(
+                    el().size(SLIDER, 4.0)
+                        .radius(2.0)
+                        .fill(p.selected)
+                        .absolute(0.0, 10.0),
+                )
+                .child(
+                    el().size(at + KNOB / 2.0, 4.0)
+                        .radius(2.0)
+                        .fill(p.accent)
+                        .absolute(0.0, 10.0),
+                )
+                .child(
+                    el().size(KNOB, KNOB)
+                        .radius(KNOB / 2.0)
+                        .fill(Color::WHITE)
+                        .absolute(at, (24.0 - KNOB) / 2.0),
+                ),
+        )
+        .child(text(format!("{value}%")).font(SMALL).color(p.muted).w(40.0))
+}
+
+pub(super) fn talking_ring(picture: El, size: f32, on: bool, p: &Palette) -> El {
+    let ring = (size / 14.0).max(2.0);
+    let outer = size + 4.0 * ring;
+    el().size(size, size).child(picture).child(
+        el().size(outer, outer)
+            .radius(outer / 2.0)
+            .border(ring, if on { p.online } else { Color::TRANSPARENT })
+            .absolute(-2.0 * ring, -2.0 * ring),
+    )
+}

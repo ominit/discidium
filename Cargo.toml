@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/discidium",
+  "crates/discidium-audio",
   "crates/discidium-core",
   "crates/discidium-dnd-idle",
   "crates/discidium-gateway",
@@ -8,6 +9,7 @@ members = [
   "crates/discidium-model",
   "crates/discidium-net",
   "crates/discidium-replay",
+  "crates/discidium-voice",
 ]
 resolver = "3"
 
@@ -96,6 +98,7 @@ opt-level = 3
 opt-level = 3
 
 [workspace.dependencies]
+discidium-audio = { path = "crates/discidium-audio" }
 discidium-core = { path = "crates/discidium-core" }
 discidium-dnd-idle = { path = "crates/discidium-dnd-idle" }
 discidium-gateway = { path = "crates/discidium-gateway" }
@@ -103,6 +106,7 @@ discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
 discidium-net = { path = "crates/discidium-net" }
 discidium-replay = { path = "crates/discidium-replay" }
+discidium-voice = { path = "crates/discidium-voice" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "45e2375524e64ba4b45ea3f1800056c8a6774f91" }
@@ -125,7 +129,10 @@ wreq = { default-features = false, features = [
 wreq-util = "0.2.1"
 
 base64 = "0.23.1"
+cpal = "0.18.2"
+davey = "0.2.1"
 directories = "6.0.0"
+earshot = "2.0.0"
 emojis = "0.9.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
@@ -133,6 +140,10 @@ futures-util = { features = ["sink"], version = "0.3.34" }
 getrandom = { features = ["sys_rng"], version = "0.4.3" }
 jiff = "1.0.2"
 mime_guess = "2.0.5"
+openmls = "0.8.3"
+openmls_basic_credential = "0.5.0"
+openmls_rust_crypto = "0.5.1"
+opus = "0.4.0"
 prost = { default-features = false, features = [
   "derive",
   "std",
@@ -141,10 +152,15 @@ prost = { default-features = false, features = [
 qrcodegen = "1.8.0"
 regex = "1.13.2"
 rsa = "0.10.0"
+rtrb = "0.4.1"
 rustls-native-certs = "0.8.5"
 serde = { features = ["derive"], version = "1.0.229" }
 serde_json = { features = ["preserve_order", "raw_value"], version = "1.0.157" }
 sha2 = "0.11.3"
+sonora = "0.3.0"
+str0m = { default-features = false, features = [
+  "rust-crypto",
+], version = "0.26.0" }
 sys-locale = "0.3.2"
 sysinfo = { default-features = false, features = [
   "system",

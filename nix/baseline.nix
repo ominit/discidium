@@ -9,6 +9,28 @@
       enable = true;
       dynamicDerivations.enable = true;
       deny.settings = {
+        advisories.ignore = [
+          {
+            id = "RUSTSEC-2026-0207";
+            reason = "davey pulls in libcrux-sha3 for post-quantum keys, which Discord's encryption doesn't use. Remove once davey moves to openmls 0.10.";
+          }
+          {
+            id = "RUSTSEC-2026-0208";
+            reason = "davey pulls in libcrux-sha3 for post-quantum keys, which Discord's encryption doesn't use. Remove once davey moves to openmls 0.10.";
+          }
+          {
+            id = "RUSTSEC-2026-0212";
+            reason = "Only libcrux-sha3 uses libcrux-secrets, and Discord's encryption doesn't use libcrux-sha3. Remove once davey moves to openmls 0.10.";
+          }
+          {
+            id = "RUSTSEC-2026-0387";
+            reason = "Possible timing leak in the P-256 math that Discord's encryption uses. Signing keys are new for every voice session, so there is little to learn from it. Remove once davey moves to p256 0.14 and openmls 0.10.";
+          }
+          {
+            id = "RUSTSEC-2026-0620";
+            reason = "davey pulls in curve25519-dalek for Curve25519 keys, but Discord's encryption uses P-256. Remove once davey moves to openmls 0.10.";
+          }
+        ];
         licenses.allow = [
           "0BSD"
           "Apache-2.0"
@@ -37,6 +59,7 @@
     ...
   }: {
     _module.args.runtimeLibraries = lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [
+      alsa-lib
       fontconfig
       libx11
       libxcb
@@ -53,7 +76,14 @@
     };
 
     baseline.rust.crates = {
-      discidium.buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.libxkbcommon];
+      alsa-sys = {
+        nativeBuildInputs = [pkgs.pkg-config];
+        buildInputs = [pkgs.alsa-lib];
+      };
+      discidium.buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+        pkgs.alsa-lib
+        pkgs.libxkbcommon
+      ];
       btls-sys = {
         nativeBuildInputs = [pkgs.git];
         env = {
@@ -64,6 +94,7 @@
           substituteInPlace deps/boringssl/include/openssl/{err,evp,ssl}.h --replace-fail __FILE__ '"boringssl"'
         '';
       };
+      opusic-sys.env.CMAKE = lib.getExe pkgs.cmake;
       xkbcommon.buildInputs = [pkgs.libxkbcommon];
     };
   };

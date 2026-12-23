@@ -20,42 +20,85 @@ pub struct Attention {
 #[derive(Clone)]
 pub struct AttentionFeed {
     pub updates: watch::Receiver<Attention>,
+    pub in_call: watch::Receiver<bool>,
     pub launch_id: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reasons {
+    pub focused: bool,
+    pub in_call: bool,
+}
+
+impl Reasons {
+    pub const fn active(self) -> bool {
+        self.focused || self.in_call
+    }
+
+    fn names(self) -> Vec<String> {
+        [
+            (self.focused, "foregrounded"),
+            (self.in_call, "rtc_connected"),
+        ]
+        .into_iter()
+        .filter(|(applies, _)| *applies)
+        .map(|(_, name)| name.to_owned())
+        .collect()
+    }
+}
+
+impl AttentionFeed {
+    pub fn reasons(&self) -> Reasons {
+        Reasons {
+            focused: self.updates.borrow().active,
+            in_call: *self.in_call.borrow(),
+        }
+    }
+
+    pub async fn changed(&mut self) {
+        tokio::select! {
+            () = next(&mut self.updates) => {}
+            () = next(&mut self.in_call) => {}
+        }
+    }
+}
+
+async fn next<T: Send + Sync>(feed: &mut watch::Receiver<T>) {
+    if feed.changed().await.is_err() {
+        std::future::pending().await
+    }
+}
+
 pub struct Activity {
-    current: bool,
-    upcoming: Option<bool>,
+    current: Reasons,
+    upcoming: Option<Reasons>,
 }
 
 impl Activity {
-    pub const fn new(active: bool) -> Self {
+    pub const fn new(reasons: Reasons) -> Self {
         Self {
-            current: active,
+            current: reasons,
             upcoming: None,
         }
     }
 
-    pub const fn change(&mut self, active: bool) -> bool {
-        let woke = active && !self.current;
-        self.current |= active;
-        self.upcoming = Some(active);
+    pub const fn change(&mut self, reasons: Reasons) -> bool {
+        let woke = reasons.active() && !self.current.active();
+        self.current.focused |= reasons.focused;
+        self.current.in_call |= reasons.in_call;
+        self.upcoming = Some(reasons);
         woke
     }
 
     pub fn heartbeat(&mut self, seq: u64) -> QosHeartbeat {
-        let active = self.current;
-        self.current = self.upcoming.take().unwrap_or(active);
+        let reasons = self.current;
+        self.current = self.upcoming.take().unwrap_or(reasons);
         QosHeartbeat {
             seq,
             qos: Qos {
-                active,
+                active: reasons.active(),
                 ver: HEARTBEAT_VERSION,
-                reasons: if active {
-                    vec!["foregrounded".to_owned()]
-                } else {
-                    Vec::new()
-                },
+                reasons: reasons.names(),
             },
         }
     }

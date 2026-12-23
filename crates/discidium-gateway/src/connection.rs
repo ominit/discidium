@@ -10,14 +10,13 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use serde_json::value::RawValue;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
-use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tracing::{debug, warn};
 
-use crate::attention::{Activity, Attention, qos_token};
+use crate::attention::{Activity, AttentionFeed, Reasons, qos_token};
 use crate::limiter::Limiter;
 use crate::{Config, GatewayEvent, Inflater};
 
@@ -182,7 +181,8 @@ async fn connect_once(
             config
                 .attention
                 .as_ref()
-                .is_some_and(|feed| feed.updates.borrow().active),
+                .map(AttentionFeed::reasons)
+                .unwrap_or_default(),
         ),
         reported_session,
         derived_qos,
@@ -247,11 +247,7 @@ impl Connection<'_> {
         if let Err(outcome) = self.write(&hello_reply).await {
             return outcome;
         }
-        let mut attention = self
-            .config
-            .attention
-            .as_ref()
-            .map(|feed| feed.updates.clone());
+        let mut attention = self.config.attention.clone();
 
         loop {
             let flush_at = self
@@ -293,7 +289,7 @@ impl Connection<'_> {
                     }
                 }
                 now = next_attention(&mut attention) => {
-                    let woke = self.activity.change(now.active);
+                    let woke = self.activity.change(now);
                     if !self.healthy {
                         continue;
                     }
@@ -330,7 +326,10 @@ impl Connection<'_> {
         let mut identify = self.config.identify.clone();
         if let Some(feed) = &self.config.attention {
             let attention = feed.updates.borrow().clone();
-            identify.qos_token = Some(qos_token(attention.active, self.derived_qos.as_deref()));
+            identify.qos_token = Some(qos_token(
+                feed.reasons().active(),
+                self.derived_qos.as_deref(),
+            ));
             if let Some(properties) = identify.properties.as_object_mut() {
                 properties.insert(
                     "client_app_state".to_owned(),
@@ -568,6 +567,7 @@ impl Connection<'_> {
             | Event::RelationshipUpdate(_)
             | Event::RelationshipRemove(_)
             | Event::VoiceStateUpdate(_)
+            | Event::VoiceServerUpdate(_)
             | Event::GuildSettingsUpdate(_)
             | Event::ChannelPinsUpdate(_)
             | Event::MessageCreate(_)
@@ -631,13 +631,14 @@ impl Connection<'_> {
     }
 }
 
-async fn next_attention(feed: &mut Option<watch::Receiver<Attention>>) -> Attention {
-    if let Some(updates) = feed
-        && updates.changed().await.is_ok()
-    {
-        return updates.borrow_and_update().clone();
+async fn next_attention(feed: &mut Option<AttentionFeed>) -> Reasons {
+    match feed {
+        Some(feed) => {
+            feed.changed().await;
+            feed.reasons()
+        }
+        None => std::future::pending().await,
     }
-    std::future::pending().await
 }
 
 fn close_outcome(frame: Option<&CloseFrame>, healthy: bool) -> Outcome {

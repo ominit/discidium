@@ -1,12 +1,25 @@
 use super::*;
 
+const AWAY: Reasons = Reasons {
+    focused: false,
+    in_call: false,
+};
+const FOCUSED: Reasons = Reasons {
+    focused: true,
+    in_call: false,
+};
+const IN_CALL: Reasons = Reasons {
+    focused: false,
+    in_call: true,
+};
+
 #[test]
 fn a_heartbeat_covers_everything_since_the_last_one() {
-    let mut activity = Activity::new(false);
+    let mut activity = Activity::new(AWAY);
     assert!(!activity.heartbeat(0).qos.active);
-    assert!(activity.change(true));
-    assert!(!activity.change(true));
-    assert!(!activity.change(false));
+    assert!(activity.change(FOCUSED));
+    assert!(!activity.change(FOCUSED));
+    assert!(!activity.change(AWAY));
     let beat = activity.heartbeat(7);
     assert_eq!((beat.seq, beat.qos.active), (7, true));
     assert_eq!(beat.qos.reasons, ["foregrounded"]);
@@ -14,6 +27,17 @@ fn a_heartbeat_covers_everything_since_the_last_one() {
     assert!(!beat.qos.active);
     assert!(beat.qos.reasons.is_empty());
     assert!(!activity.heartbeat(9).qos.active);
+}
+
+#[test]
+fn a_call_keeps_the_connection_active_in_the_background() {
+    let mut activity = Activity::new(FOCUSED);
+    assert!(!activity.change(IN_CALL));
+    let beat = activity.heartbeat(1);
+    assert_eq!(beat.qos.reasons, ["foregrounded", "rtc_connected"]);
+    let beat = activity.heartbeat(2);
+    assert!(beat.qos.active);
+    assert_eq!(beat.qos.reasons, ["rtc_connected"]);
 }
 
 #[test]

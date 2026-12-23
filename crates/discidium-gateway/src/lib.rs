@@ -3,6 +3,7 @@ mod connection;
 mod inflate;
 mod limiter;
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ pub struct Config {
     pub transport: Transport,
     pub attention: Option<AttentionFeed>,
     pub max_backoff: Duration,
+    pub goodbye: Option<mpsc::Sender<Infallible>>,
 }
 
 impl Config {
@@ -42,6 +44,7 @@ impl Config {
             transport,
             attention: None,
             max_backoff: Duration::from_mins(1),
+            goodbye: None,
         }
     }
 }
@@ -80,3 +83,25 @@ impl Gateway {
 #[derive(Debug, thiserror::Error)]
 #[error("the gateway task has stopped")]
 pub struct Closed;
+
+#[derive(Clone)]
+pub struct WeakGateway {
+    commands: mpsc::WeakUnboundedSender<Command>,
+}
+
+impl Gateway {
+    pub fn downgrade(&self) -> WeakGateway {
+        WeakGateway {
+            commands: self.commands.downgrade(),
+        }
+    }
+}
+
+impl WeakGateway {
+    pub fn send(&self, command: Command) -> Result<(), Closed> {
+        self.commands
+            .upgrade()
+            .and_then(|commands| commands.send(command).ok())
+            .ok_or(Closed)
+    }
+}

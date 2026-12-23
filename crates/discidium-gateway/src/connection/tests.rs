@@ -6,7 +6,7 @@ use discidium_net::Transport;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
@@ -298,7 +298,12 @@ async fn sends_commands() {
 #[tokio::test]
 async fn closes_the_socket_when_dropped() {
     let server = Server::start().await;
-    let (gateway, _events) = Gateway::spawn(config(&server.url));
+    let (goodbye, mut goodbyes) = mpsc::channel(1);
+    let config = Config {
+        goodbye: Some(goodbye),
+        ..config(&server.url)
+    };
+    let (gateway, _events) = Gateway::spawn(config);
     let mut peer = server.accept().await;
     peer.hello(45_000).await;
     peer.recv_op(2).await;
@@ -313,6 +318,8 @@ async fn closes_the_socket_when_dropped() {
             Some(Ok(_)) => {}
         }
     }
+    let finished = timeout(WAIT, goodbyes.recv()).await.unwrap();
+    assert!(finished.is_none());
 }
 
 fn focused(id: &str) -> Attention {
@@ -330,6 +337,7 @@ fn user_config(url: &str) -> (Config, watch::Sender<Attention>) {
     let mut config = config(url);
     config.attention = Some(AttentionFeed {
         updates: sender.subscribe(),
+        in_call: watch::Sender::new(false).subscribe(),
         launch_id: "launch".to_owned(),
     });
     (config, sender)

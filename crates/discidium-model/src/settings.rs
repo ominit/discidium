@@ -22,6 +22,7 @@ pub struct UserSettings {
     pub custom_status_expires_ms: Option<u64>,
     pub has_status: bool,
     pub status: Option<Status>,
+    pub allows_recording: Option<bool>,
     pub saved_status: SavedStatus,
 }
 
@@ -61,11 +62,16 @@ impl UserSettings {
             custom_status: custom
                 .map(|custom| custom.text.clone())
                 .filter(|text| !text.is_empty()),
+            allows_recording: settings
+                .clips
+                .and_then(|clips| clips.allow_voice_recording)
+                .map(|allowed| allowed.value),
             saved_status: SavedStatus(saved_status),
         })
     }
 
     pub fn take_status(&mut self, newer: Self) {
+        self.allows_recording = newer.allows_recording.or(self.allows_recording);
         if newer.has_status {
             self.has_status = true;
             self.status = newer.status;
@@ -126,6 +132,7 @@ impl UserSettings {
                     .collect(),
                 guild_positions: Vec::new(),
             }),
+            clips: None,
         };
         STANDARD.encode(prost::Message::encode_to_vec(&settings))
     }
@@ -160,6 +167,7 @@ pub struct LegacyCustomStatus {
 impl From<LegacyUserSettings> for UserSettings {
     fn from(legacy: LegacyUserSettings) -> Self {
         Self {
+            allows_recording: None,
             folders: (!legacy.guild_folders.is_empty()).then(|| {
                 legacy
                     .guild_folders
@@ -191,6 +199,14 @@ mod proto {
         pub status: Option<Status>,
         #[prost(message, optional, tag = "14")]
         pub guild_folders: Option<Folders>,
+        #[prost(message, optional, tag = "19")]
+        pub clips: Option<Clips>,
+    }
+
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    pub struct Clips {
+        #[prost(message, optional, tag = "1")]
+        pub allow_voice_recording: Option<BoolValue>,
     }
 
     #[derive(Clone, PartialEq, Eq, prost::Message)]

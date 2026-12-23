@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -15,7 +16,7 @@ use discidium_model::{
 use discidium_net::Transport;
 use discidium_net::client as wreq;
 use tokio::runtime::Handle;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
 
 use crate::middleware::{self, Middleware, Outbound};
@@ -57,6 +58,7 @@ pub struct SessionConfig {
     pub compress: bool,
     pub transport: Option<Transport>,
     pub liveness: Arc<Liveness>,
+    pub goodbye: Option<mpsc::Sender<Infallible>>,
 }
 
 impl SessionConfig {
@@ -71,6 +73,7 @@ impl SessionConfig {
             compress: true,
             transport: None,
             liveness: Arc::default(),
+            goodbye: None,
         }
     }
 }
@@ -126,11 +129,13 @@ struct Shared {
     presence: Mutex<PresenceUpdate>,
     sent_presence: Mutex<Option<PresenceUpdate>>,
     typing: Mutex<Option<outgoing::Typing>>,
+    watched: Mutex<Option<members::Watched>>,
     reactors: Mutex<reactors::Queue>,
     favorites: tokio::sync::Mutex<()>,
     gif_categories: tokio::sync::OnceCell<gifs::GifOverview>,
     ack_token: Mutex<Option<serde_json::Value>>,
     gateway_session: Mutex<Option<String>>,
+    line: voice::Line,
     locale: &'static str,
 }
 
@@ -230,13 +235,20 @@ impl Session {
             max_retries: 3,
         });
 
-        let mut gateway_config =
-            GatewayConfig::new(config.endpoints.gateway, version, *identify, transport);
+        let mut gateway_config = GatewayConfig::new(
+            config.endpoints.gateway,
+            version,
+            *identify,
+            transport.clone(),
+        );
         gateway_config.compress = config.compress;
         gateway_config.tap = config.tap;
+        gateway_config.goodbye = config.goodbye;
+        let line = voice::Line::new(runtime.clone(), transport);
         if kind == AccountKind::User {
             gateway_config.attention = Some(AttentionFeed {
                 updates: config.liveness.subscribe(),
+                in_call: line.in_call.subscribe(),
                 launch_id: config.properties.launch_id.clone(),
             });
         }
@@ -252,11 +264,13 @@ impl Session {
             presence: Mutex::new(presence),
             sent_presence: Mutex::new(None),
             typing: Mutex::new(None),
+            watched: Mutex::new(None),
             reactors: Mutex::default(),
             favorites: tokio::sync::Mutex::default(),
             gif_categories: tokio::sync::OnceCell::new(),
             ack_token: Mutex::new(None),
             gateway_session: Mutex::new(None),
+            line,
             locale: config.properties.discord_locale(),
         });
         let access = Arc::clone(&shared);
@@ -271,6 +285,7 @@ impl Session {
                 gateway_config
             })
         };
+        let _ = shared.line.gateway.set(gateway.downgrade());
         runtime.spawn(pump(events, Arc::clone(&shared)));
         Ok(Self {
             id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
@@ -1008,32 +1023,6 @@ impl Session {
         }
     }
 
-    pub fn subscribe_members(&self, guild: GuildId, channel: ChannelId) {
-        if self.kind() == AccountKind::Bot {
-            self.request_members(guild);
-            return;
-        }
-        let mut channels = serde_json::Map::new();
-        channels.insert(channel.to_string(), serde_json::json!([[0, 99]]));
-        let mut subscriptions = serde_json::Map::new();
-        subscriptions.insert(
-            guild.to_string(),
-            serde_json::json!({
-                "typing": true,
-                "activities": true,
-                "threads": true,
-                "channels": channels,
-            }),
-        );
-        let command = Command::Raw {
-            op: 37,
-            d: serde_json::json!({ "subscriptions": subscriptions }),
-        };
-        if let Err(error) = self.send_command(command) {
-            debug!(%error, "member list subscription not sent");
-        }
-    }
-
     pub async fn request(&self, endpoint: Endpoint) -> Result<Response, Error> {
         self.shared.request(endpoint).await
     }
@@ -1095,6 +1084,7 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
                         .status = current.status;
                 }
                 shared.cache_mut().apply(&event);
+                voice::observe(&shared, &event);
                 shared.publish(&ClientEvent::Gateway(Arc::new(event)));
                 if ready {
                     shared.publish(&ClientEvent::Connection(ConnectionState::Connected));
@@ -1154,10 +1144,15 @@ mod bot;
 mod favorites;
 mod gifs;
 mod interact;
+mod members;
 mod outgoing;
+mod people;
 mod reactors;
+mod voice;
 pub use gifs::{Gif, GifCategory, GifOverview, GifQuery, GifResults};
 pub use outgoing::OutgoingFile;
+pub use people::PeopleSearch;
+pub use voice::{CallAudio, CallEnd, CallState};
 
 #[cfg(test)]
 mod tests;

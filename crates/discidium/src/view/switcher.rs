@@ -6,10 +6,10 @@ use crate::images::Images;
 use crate::palette::{BODY_STRONG, Palette, SMALL, TIME, TITLE};
 use crate::snapshot::ChannelLook;
 use crate::state::State;
-use crate::switcher::{Hit, Switcher};
+use crate::switcher::{Hit, Switcher, Target};
 
 fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
-    let channel = hit.channel;
+    let target = hit.target;
     let picture = match hit.look {
         ChannelLook::Person | ChannelLook::Group => super::avatar(
             &crate::format::initials(&hit.label),
@@ -28,7 +28,10 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
             .child(icon(channel_icon(look), 18.0).color(p.muted)),
     };
     row()
-        .key(format!("switch-{channel}"))
+        .key(match target {
+            Target::Channel(channel) => format!("switch-{channel}"),
+            Target::Person(user) => format!("switch-person-{user}"),
+        })
         .w_full()
         .h(42.0)
         .px(10.0)
@@ -44,7 +47,7 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
         .cursor(Cursor::Pointer)
         .role("option")
         .label(hit.label.clone())
-        .on_press(move |s: &mut State| s.pick(Some(channel)))
+        .on_press(move |s: &mut State| s.pick(Some(target)))
         .child(picture)
         .child(
             text(hit.label.as_str())
@@ -120,7 +123,7 @@ pub(super) fn switcher_panel(
         );
     }
     card = card.child(
-        text("Use the arrow keys and Enter to choose. Ctrl+K opens this from anywhere.")
+        text("Start with @ to see only people. Ctrl+K opens this from anywhere.")
             .font(TIME)
             .color(p.faint)
             .px(10.0)

@@ -21,6 +21,27 @@ impl Cache {
         states
     }
 
+    pub fn in_voice(&self, channel: ChannelId) -> BTreeSet<UserId> {
+        let channel = self.channel(channel);
+        channel
+            .into_iter()
+            .flat_map(|channel| self.voice_members(channel))
+            .map(|state| state.user_id)
+            .collect()
+    }
+
+    pub fn voice_place(&self, channel: ChannelId) -> String {
+        let Some(channel) = self.channel(channel) else {
+            return String::new();
+        };
+        let label = self.channel_label(channel);
+        let guild = channel.guild_id.and_then(|guild| self.guild(guild));
+        match guild.and_then(|guild| guild.name.as_ref()) {
+            Some(guild) => format!("{label} in {guild}"),
+            None => label,
+        }
+    }
+
     pub(super) fn set_voice_state(&mut self, guild: GuildId, state: &VoiceState) {
         if let Some(member) = &state.member {
             self.remember_guild_member(guild, member);

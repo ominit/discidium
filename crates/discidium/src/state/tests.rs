@@ -6,9 +6,12 @@ use super::*;
 
 mod bots;
 mod images;
+mod members;
 mod pickers;
 mod preferences;
+mod rail;
 mod screens;
+mod voice;
 
 struct Harness {
     rt: Runtime<State>,
@@ -64,6 +67,7 @@ impl Harness {
                     keychain: false,
                     notifications: false,
                     activity: crate::activity::Activity::default(),
+                    audio: false,
                     fetch_images: false,
                     settings: crate::settings::Store::default(),
                     data_dir,
@@ -307,6 +311,7 @@ fn login_needs_a_token() {
                 keychain: false,
                 notifications: false,
                 activity: crate::activity::Activity::default(),
+                audio: false,
                 fetch_images: false,
                 settings: crate::settings::Store::default(),
                 data_dir: None,
@@ -504,6 +509,7 @@ fn plugin_settings_survive_a_restart() {
             keychain: false,
             notifications: false,
             activity: crate::activity::Activity::default(),
+            audio: false,
             fetch_images: false,
             settings: crate::settings::Store::at(path.clone()),
             data_dir: None,
@@ -1830,7 +1836,7 @@ fn blocking_and_unblocking_from_a_profile() {
 fn forwarding_sends_a_reference_to_the_chosen_channel() {
     let mut h = in_general();
     h.rt.state.start_forward(MessageId::new(3005));
-    h.rt.state.pick(Some(ChannelId::new(2102)));
+    h.rt.state.pick(Some(Target::Channel(ChannelId::new(2102))));
     let path = "/channels/2102/messages";
     h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
     let body = posted(&h.rt, "POST", path).remove(0);
@@ -1977,7 +1983,7 @@ fn a_forward_remembers_where_it_came_from() {
     let mut h = in_general();
     h.rt.state.start_forward(MessageId::new(3005));
     h.rt.state.select_home();
-    h.rt.state.pick(Some(ChannelId::new(2102)));
+    h.rt.state.pick(Some(Target::Channel(ChannelId::new(2102))));
     let path = "/channels/2102/messages";
     h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
     assert_eq!(

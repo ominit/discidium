@@ -1,3 +1,4 @@
+use discidium_core::model::GuildId;
 use rune::image::Image;
 use rune::{Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 
@@ -8,6 +9,7 @@ use crate::palette::{BADGE, LABEL, Palette};
 use crate::snapshot::{DirectItem, FolderItem, GuildItem, RailItem};
 use crate::state::{ClientScreen, ContextTarget, Spot, State};
 
+const SCROLL: &str = "rail-scroll";
 const WIDTH: f32 = 72.0;
 const SLOT: f32 = 44.0;
 const GAP: f32 = 8.0;
@@ -32,6 +34,7 @@ fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'stat
     } else {
         None
     };
+    let key = item.key.clone();
     let mut button = el()
         .key(item.key)
         .size(SLOT, SLOT)
@@ -53,7 +56,14 @@ fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'stat
             s.open_context(target, Spot::from(press));
         });
     }
-    let mut slot = row().w(WIDTH).h(SLOT).center().hover_group().child(button);
+    let mut slot = row()
+        .key(format!("slot-{key}"))
+        .w(WIDTH)
+        .h(SLOT)
+        .center()
+        .hover_group()
+        .on_visible(move |s: &mut State, visible, _tx| s.rail_item_seen(&key, visible))
+        .child(button);
     slot = slot.child(match marker {
         Some(height) => el()
             .size(4.0, height)
@@ -77,6 +87,14 @@ fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'stat
         );
     }
     slot
+}
+
+pub fn guild_key(guild: GuildId) -> String {
+    format!("guild-{guild}")
+}
+
+fn folder_key(folder: &FolderItem) -> String {
+    format!("folder-{}", folder.id)
 }
 
 fn guild_face(
@@ -110,7 +128,7 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
     let image = guild.icon.as_deref().and_then(|url| images.get(url));
     item(
         Item {
-            key: format!("guild-{id}"),
+            key: guild_key(guild.id),
             label: &guild.name,
             face: guild_face(
                 guild,
@@ -158,7 +176,7 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
     };
     let header = item(
         Item {
-            key: format!("folder-{id}"),
+            key: folder_key(folder),
             label: &folder.name,
             face,
             fill: color.mix(p.rail, 0.78),
@@ -207,6 +225,91 @@ fn direct(item_: &DirectItem, images: &Images, p: &Palette) -> El {
     )
 }
 
+#[derive(Clone, Copy)]
+enum Edge {
+    Top,
+    Bottom,
+}
+
+struct Waiting {
+    key: String,
+    unread: bool,
+    mentions: bool,
+}
+
+fn waiting(client: &ClientScreen) -> Vec<Waiting> {
+    let server = |guild: &GuildItem| Waiting {
+        key: guild_key(guild.id),
+        unread: guild.unread && !guild.muted,
+        mentions: guild.mentions > 0,
+    };
+    let mut found = Vec::new();
+    for entry in &client.snapshot.rail {
+        match entry {
+            RailItem::Guild(guild) => found.push(server(guild)),
+            RailItem::Folder(folder) => {
+                let open = client.open_folders.contains(&folder.id);
+                found.push(Waiting {
+                    key: folder_key(folder),
+                    unread: !open && folder.unread,
+                    mentions: !open && folder.mentions > 0,
+                });
+                if open {
+                    found.extend(folder.guilds.iter().map(server));
+                }
+            }
+        }
+    }
+    found
+}
+
+fn new_pill(edge: Edge, hidden: &[Waiting], p: &Palette) -> Option<El> {
+    let is_new = |item: &&Waiting| item.unread || item.mentions;
+    let nearest = match edge {
+        Edge::Top => hidden.iter().rev().find(is_new),
+        Edge::Bottom => hidden.iter().find(is_new),
+    }?;
+    let mentions = hidden.iter().any(|item| item.mentions);
+    let (key, label, top, bottom) = match edge {
+        Edge::Top => ("new-above", "Go to unread servers above", Some(8.0), None),
+        Edge::Bottom => ("new-below", "Go to unread servers below", None, Some(8.0)),
+    };
+    let target = nearest.key.clone();
+    Some(
+        row()
+            .key(key)
+            .size(48.0, 24.0)
+            .radius(12.0)
+            .center()
+            .fill(if mentions { p.danger } else { p.accent })
+            .shadow(4.0, 14.0, p.shadow)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
+                tx.scroll_center_in(SCROLL, target.clone());
+            })
+            .child(text("New").font(BADGE).color(Color::WHITE))
+            .pin(Some((WIDTH - 48.0) / 2.0), top, None, bottom),
+    )
+}
+
+fn new_pills(client: &ClientScreen, p: &Palette) -> Vec<El> {
+    let items = waiting(client);
+    let seen = |item: &Waiting| client.rail_seen.contains(&item.key);
+    let (Some(first), Some(last)) = (items.iter().position(seen), items.iter().rposition(seen))
+    else {
+        return Vec::new();
+    };
+    let above = items.get(..first).unwrap_or_default();
+    let below = items.get(last + 1..).unwrap_or_default();
+    new_pill(Edge::Top, above, p)
+        .into_iter()
+        .chain(new_pill(Edge::Bottom, below, p))
+        .collect()
+}
+
 pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
     let snapshot = &client.snapshot;
     let home = item(
@@ -243,7 +346,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         .fill(p.rail)
         .child(
             col()
-                .key("rail-scroll")
+                .key(SCROLL)
                 .w_full()
                 .grow(1.0)
                 .shrink()
@@ -273,4 +376,5 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                     )
                 })),
         )
+        .children(new_pills(client, p))
 }

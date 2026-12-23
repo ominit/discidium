@@ -46,6 +46,8 @@ struct Shared {
     messages: Mutex<std::collections::HashMap<String, Value>>,
     votes: Mutex<std::collections::HashMap<String, Vec<Value>>>,
     settings: Mutex<std::collections::HashMap<String, Value>>,
+    voice: crate::FakeVoice,
+    voice_channel: Mutex<Value>,
 }
 
 impl Shared {
@@ -130,6 +132,28 @@ impl Shared {
         }
     }
 
+    fn change_voice(&self, wanted: &Value) -> Vec<Value> {
+        let find = |name: &str| wanted.get(name).cloned().unwrap_or_default();
+        let ready = self
+            .dispatches
+            .iter()
+            .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"));
+        let session = ready.and_then(|ready| ready.pointer("/d/session_id"));
+        let channel = find("channel_id");
+        let before = std::mem::replace(&mut *Self::lock(&self.voice_channel), channel.clone());
+        let mut events = vec![json!({"op": 0, "t": "VOICE_STATE_UPDATE", "d": {
+            "guild_id": find("guild_id"), "channel_id": channel, "session_id": session,
+            "user_id": self.me().get("id"), "self_mute": find("self_mute"),
+            "self_deaf": find("self_deaf"), "mute": false, "deaf": false,
+        }})];
+        if !channel.is_null() && channel != before {
+            events.push(json!({"op": 0, "t": "VOICE_SERVER_UPDATE", "d": {
+                "guild_id": find("guild_id"), "token": "voice", "endpoint": self.voice.url(),
+            }}));
+        }
+        events
+    }
+
     fn broadcast(&self, name: &str, data: Value) {
         let _ = self.live.send(json!({"op": 0, "t": name, "d": data}));
     }
@@ -186,6 +210,8 @@ impl FakeDiscord {
             messages: Mutex::new(known_messages(recording)),
             votes: Mutex::default(),
             settings: Mutex::default(),
+            voice: crate::FakeVoice::start().await?,
+            voice_channel: Mutex::default(),
         });
         let router = Router::new()
             .route("/gateway", get(gateway))
@@ -343,6 +369,7 @@ async fn session(mut socket: WebSocket, shared: Arc<Shared>) {
                 let WsMessage::Text(text) = message else { continue };
                 let Ok(payload) = serde_json::from_str::<Value>(text.as_str()) else { continue };
                 let op = payload.get("op").and_then(Value::as_u64);
+                let data = payload.get("d").cloned().unwrap_or_default();
                 Shared::lock(&shared.sent).push(payload);
                 shared.changed.notify_waiters();
                 let replies: Vec<Value> = match op {
@@ -350,6 +377,10 @@ async fn session(mut socket: WebSocket, shared: Arc<Shared>) {
                     Some(2) => shared.dispatches.iter().map(|dispatch| {
                         seq += 1;
                         with_seq(dispatch.clone(), seq)
+                    }).collect(),
+                    Some(4) => shared.change_voice(&data).into_iter().map(|event| {
+                        seq += 1;
+                        with_seq(event, seq)
                     }).collect(),
                     Some(6) => {
                         seq += 1;

@@ -2,7 +2,7 @@ use discidium_core::ConnectionState;
 use discidium_core::model::ChannelId;
 use rune::{Color, Cursor, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
-use super::controls::{Face, face, icon_button, server_tag, tag};
+use super::controls::{Face, face, icon_button, server_tag, tag, talking_ring};
 use super::{avatar, badge};
 use crate::icons;
 use crate::images::Images;
@@ -37,7 +37,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
                     .pt(10.0)
                     .center_y()
                     .child(text("Direct messages").font(LABEL).color(p.muted).grow(1.0))
-                    .children(has_friends.then(|| {
+                    .child(
                         icon_button(
                             "new-conversation",
                             "New conversation",
@@ -45,15 +45,21 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
                             24.0,
                             p,
                         )
-                        .on_press(|s: &mut State| s.open_group())
-                    })),
+                        .on_press(move |s: &mut State| {
+                            if has_friends {
+                                s.open_group();
+                            } else {
+                                s.find_someone();
+                            }
+                        }),
+                    ),
             );
         if snapshot.channels.is_empty() {
             channels = channels.child(
                 text(if has_friends {
                     "Conversations you start show up here."
                 } else {
-                    "People who message this bot show up here."
+                    "Discord doesn't tell bots which DMs they already have. Press + to find someone by name. Once you open a DM, it stays here."
                 })
                 .font(SMALL)
                 .color(p.faint)
@@ -67,7 +73,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         snapshot
             .channels
             .iter()
-            .map(|item| channel_row(item, platforms, images, p)),
+            .map(|item| channel_row(s, item, platforms, images, p)),
     );
     col()
         .key("sidebar")
@@ -77,6 +83,7 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .fill(p.sidebar)
         .child(header(client, p))
         .child(channels)
+        .children(super::call::strip(s, p))
         .child(user_panel(s, client, p))
 }
 
@@ -230,8 +237,9 @@ fn category(item: &ChannelItem, p: &Palette) -> El {
         )
 }
 
-fn channel_row(item: &ChannelItem, platforms: bool, images: &Images, p: &Palette) -> El {
+fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, p: &Palette) -> El {
     let id = item.id;
+    let joinable = item.joinable;
     if item.look == ChannelLook::Category {
         return category(item, p);
     }
@@ -339,12 +347,33 @@ fn channel_row(item: &ChannelItem, platforms: bool, images: &Images, p: &Palette
     entry = entry.on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
         s.open_context(ContextTarget::Channel(id), Spot::from(press));
     });
+    if let Some(most) = item.capacity {
+        entry = entry.child(
+            text(format!("{}/{most}", item.voice.len()))
+                .font(TIME)
+                .color(p.faint),
+        );
+    }
+    if item.joinable {
+        entry = entry.child(
+            icon_button(format!("chat-{id}"), "Open chat", &icons::CHAT, 22.0, p)
+                .group_opacity(0.0, 1.0)
+                .focusable(false)
+                .on_press(move |s: &mut State| s.select_channel(id)),
+        );
+    }
     if item.openable {
         entry = entry
             .hover(p.hover)
             .cursor(Cursor::Pointer)
             .focusable(true)
-            .on_press(move |s: &mut State| s.select_channel(id));
+            .on_press(move |s: &mut State| {
+                if joinable {
+                    s.join_voice(id);
+                } else {
+                    s.select_channel(id);
+                }
+            });
     }
     if item.voice.is_empty() {
         return entry;
@@ -354,10 +383,19 @@ fn channel_row(item: &ChannelItem, platforms: bool, images: &Images, p: &Palette
         .w_full()
         .pb(4.0)
         .child(entry)
-        .children(item.voice.iter().map(|user| voice_row(id, user, images, p)))
+        .children(item.voice.iter().map(|user| {
+            let talking = s.voice.talking.contains(&user.id);
+            voice_row(id, user, talking, images, p)
+        }))
 }
 
-fn voice_row(channel: ChannelId, user: &VoiceUser, images: &Images, p: &Palette) -> El {
+fn voice_row(
+    channel: ChannelId,
+    user: &VoiceUser,
+    talking: bool,
+    images: &Images,
+    p: &Palette,
+) -> El {
     let id = user.id;
     let image = user.avatar.as_deref().and_then(|url| images.get(url));
     let mut line = row()
@@ -374,7 +412,12 @@ fn voice_row(channel: ChannelId, user: &VoiceUser, images: &Images, p: &Palette)
         .role("button")
         .label(user.name.clone())
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
-        .child(avatar(&user.initials, id.get(), 22.0, image))
+        .child(talking_ring(
+            avatar(&user.initials, id.get(), 20.0, image),
+            20.0,
+            talking,
+            p,
+        ))
         .child(
             text(user.name.as_str())
                 .font(SMALL_STRONG)
@@ -496,8 +539,10 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
             .fill(p.card)
             .child(me)
             .children(s.settings.game_button.then_some(game))
+            .child(super::call::microphone(s, 30.0, p))
+            .child(super::call::headphones(s, 30.0, p))
             .child(
-                icon_button("open-settings", "Settings", &icons::SETTINGS, 32.0, p)
+                icon_button("open-settings", "Settings", &icons::SETTINGS, 30.0, p)
                     .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
             ),
     )

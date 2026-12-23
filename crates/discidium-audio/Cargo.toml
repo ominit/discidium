@@ -1,0 +1,25 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-audio"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cpal = { workspace = true }
+discidium-model = { workspace = true }
+discidium-voice = { workspace = true }
+earshot = { workspace = true }
+opus = { workspace = true }
+rtrb = { workspace = true }
+sonora = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { features = ["pulseaudio"], workspace = true }

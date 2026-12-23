@@ -133,6 +133,8 @@ impl ClientScreen {
             | ClientEvent::ForumLoaded { .. }
             | ClientEvent::GifsLoaded { .. }
             | ClientEvent::FavoriteGifsChanged
+            | ClientEvent::CallChanged
+            | ClientEvent::CallEnded(_)
             | ClientEvent::ConversationRestored { .. }
             | ClientEvent::ReactorsLoaded { .. }
             | ClientEvent::UploadFinished { .. }

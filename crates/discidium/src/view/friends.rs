@@ -457,7 +457,7 @@ pub fn bot_home(p: &Palette) -> El {
         .child(empty(
             &icons::CHAT,
             "No conversation open",
-            "Pick a server, or message someone from a member list.",
+            "Pick a server, or press + to find someone by name.",
             p,
         ))
 }

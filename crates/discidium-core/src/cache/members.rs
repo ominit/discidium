@@ -39,6 +39,13 @@ impl Cache {
             .unwrap_or_default()
     }
 
+    pub fn member_rows(&self, guild: GuildId) -> &[Option<ListItem>] {
+        self.member_lists
+            .get(&guild)
+            .map(|list| list.items.as_slice())
+            .unwrap_or_default()
+    }
+
     pub fn member_counts(&self, guild: GuildId) -> Option<MemberCounts> {
         self.member_lists.get(&guild)?.counts
     }
@@ -94,6 +101,10 @@ impl Cache {
                     }
                 }
             }
+        }
+        if let Some(groups) = &update.groups {
+            let rows = groups.iter().map(|group| group.count as usize + 1).sum();
+            list.items.resize(rows, None);
         }
         for item in seen {
             if let ListItem::Member(member) = item {

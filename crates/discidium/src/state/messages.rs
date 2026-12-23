@@ -410,7 +410,7 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.menu = None;
             client.forwarding = client.channel.map(|channel| (channel, message));
-            let mut switcher = Switcher::new();
+            let mut switcher = Switcher::new(Scope::ExistingConversations, "");
             switcher.refresh(&client.session.cache());
             client.switcher = Some(switcher);
         }

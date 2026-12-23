@@ -75,3 +75,38 @@ fn a_bot_that_cannot_see_members_says_why() {
             .any(|text| text.contains("Server Members Intent"))
     );
 }
+
+#[test]
+fn a_bot_finds_someone_by_name_and_opens_their_dm() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    let channels = "/users/@me/channels";
+    let opened = json!({"id": "8900", "type": 1,
+        "recipients": [{"id": "77", "username": "zelda"}]});
+    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    fake.respond("POST", channels, 200, opened);
+    h.click("new-conversation");
+    h.rt.key(KeyEvent {
+        key: Key::Text("zel".into()),
+        mods: Mods::default(),
+    });
+    h.frames_until(|rt| {
+        let fake = rt.state.backend.replay.as_ref().unwrap();
+        let asked =
+            |payload: &serde_json::Value| payload["op"] == 8 && payload["d"]["query"] == "zel";
+        fake.sent().iter().any(asked)
+    });
+    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+        "GUILD_MEMBERS_CHUNK",
+        json!({"guild_id": "2000", "chunk_index": 0, "chunk_count": 1, "members": [
+            {"user": {"id": "77", "username": "zelda"}, "roles": []},
+        ]}),
+    );
+    h.frames_until(|rt| rt.find("switch-person-77").is_some());
+    h.click("switch-person-77");
+    h.frames_until(|rt| rt.state.client().unwrap().channel == Some(ChannelId::new(8900)));
+    assert_eq!(
+        posted(&h.rt, "POST", channels),
+        [json!({"recipient_id": "77"})]
+    );
+}

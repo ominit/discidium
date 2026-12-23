@@ -31,7 +31,8 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
     if let Some(forum) = &channel.forum {
         return pane.child(super::forum::view(forum, p));
     }
-    pane.child(messages(client, channel, p))
+    pane.children(super::call::stage(s, client, channel, p))
+        .child(messages(client, channel, p))
         .child(super::composer::view(s, client, channel, p))
 }
 
@@ -289,7 +290,7 @@ fn top_row(channel: &ChannelView, images: &Images, p: &Palette) -> El {
         ),
         ChannelLook::Voice => (
             channel.title.clone(),
-            "This is the voice channel's text chat. Discidium can't join voice yet.".to_owned(),
+            "This is the voice channel's text chat.".to_owned(),
         ),
         ChannelLook::Text
         | ChannelLook::Announcement
