@@ -21,15 +21,16 @@
         "advisory-db": "advisory-db",
         "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs",
+        "rewind": "rewind",
         "rust-overlay": "rust-overlay",
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1797637867,
-        "narHash": "sha256-3C26XuUWpoYg83tKAx8C54ST9mPsx2MVNNgBQwrJpfE=",
+        "lastModified": 1798019086,
+        "narHash": "sha256-vP7kNB0LmHmqyWLBq8sqEJy7q4OyfK8qhVmh4lwNPN4=",
         "owner": "ominit",
         "repo": "baseline",
-        "rev": "558764f9c9015da124c4d3e94f2d643911f4eeec",
+        "rev": "ae0fded7a98430d265d45eeeef8569a2ac69634e",
         "type": "github"
       },
       "original": {
@@ -72,6 +73,22 @@
         "owner": "nixos",
         "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "rewind": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797630956,
+        "narHash": "sha256-dxDWaEDxvN1XO6DjwLHzj/J+/kYzGh2RFcqf/rDhyFE=",
+        "owner": "fzakaria",
+        "repo": "rewindvm",
+        "rev": "5c70de0cc517585941774502b99fbf834846659e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "fzakaria",
+        "repo": "rewindvm",
         "type": "github"
       }
     },

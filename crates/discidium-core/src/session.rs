@@ -117,12 +117,17 @@ pub enum Error {
     NoRuntime,
 }
 
+struct Audience {
+    connection: ConnectionState,
+    subscribers: Vec<UnboundedSender<ClientEvent>>,
+}
+
 struct Shared {
     kind: AccountKind,
     http: Client,
     middleware: Vec<Arc<dyn Middleware>>,
     cache: RwLock<Cache>,
-    subscribers: Mutex<Vec<UnboundedSender<ClientEvent>>>,
+    audience: Mutex<Audience>,
     loading_history: Mutex<BTreeSet<ChannelId>>,
     loading_pins: Mutex<BTreeSet<ChannelId>>,
     asked_commands: Mutex<BTreeMap<CommandScope, Option<Instant>>>,
@@ -148,11 +153,13 @@ impl Shared {
     }
 
     fn publish(&self, event: &ClientEvent) {
-        let mut subscribers = self
+        let mut audience = self.audience.lock().unwrap_or_else(PoisonError::into_inner);
+        if let ClientEvent::Connection(connection) = event {
+            audience.connection.clone_from(connection);
+        }
+        audience
             .subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        subscribers.retain(|subscriber| subscriber.send(event.clone()).is_ok());
+            .retain(|subscriber| subscriber.send(event.clone()).is_ok());
     }
 
     fn network_type(&self) -> Option<String> {
@@ -257,7 +264,10 @@ impl Session {
             http,
             middleware: config.middleware,
             cache: RwLock::new(Cache::default()),
-            subscribers: Mutex::new(Vec::new()),
+            audience: Mutex::new(Audience {
+                connection: ConnectionState::Connecting,
+                subscribers: Vec::new(),
+            }),
             loading_history: Mutex::new(BTreeSet::new()),
             loading_pins: Mutex::new(BTreeSet::new()),
             asked_commands: Mutex::new(BTreeMap::new()),
@@ -309,12 +319,14 @@ impl Session {
 
     pub fn subscribe(&self) -> UnboundedReceiver<ClientEvent> {
         let (sender, receiver) = unbounded_channel();
-        let _ = sender.send(ClientEvent::Connection(ConnectionState::Connecting));
-        self.shared
-            .subscribers
+        let mut audience = self
+            .shared
+            .audience
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(sender);
+            .unwrap_or_else(PoisonError::into_inner);
+        let _ = sender.send(ClientEvent::Connection(audience.connection.clone()));
+        audience.subscribers.push(sender);
+        drop(audience);
         receiver
     }
 

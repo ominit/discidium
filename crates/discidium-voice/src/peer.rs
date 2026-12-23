@@ -94,7 +94,7 @@ impl Answer {
 }
 
 pub enum Step {
-    Send { to: SocketAddr, packet: Vec<u8> },
+    Send(Vec<u8>),
     Connected,
     Disconnected,
     Heard(Heard),
@@ -227,10 +227,7 @@ impl Peer {
             let event = match self.rtc.poll_output()? {
                 Output::Timeout(at) => return Ok(Step::Wait(at)),
                 Output::Transmit(transmit) => {
-                    return Ok(Step::Send {
-                        to: transmit.destination,
-                        packet: transmit.contents.to_vec(),
-                    });
+                    return Ok(Step::Send(transmit.contents.to_vec()));
                 }
                 Output::Event(event) => event,
             };

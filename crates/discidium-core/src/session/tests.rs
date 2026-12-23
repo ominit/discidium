@@ -49,6 +49,16 @@ pub async fn connected(
 }
 
 #[tokio::test]
+async fn listening_late_still_says_it_is_connected() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, _events) = connected(&fake, AccountKind::User).await;
+    assert!(matches!(
+        session.subscribe().try_recv(),
+        Ok(ClientEvent::Connection(ConnectionState::Connected))
+    ));
+}
+
+#[tokio::test]
 async fn fills_the_cache_from_ready() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, _events) = connected(&fake, AccountKind::User).await;

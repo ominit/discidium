@@ -1,8 +1,9 @@
 use discidium_replay::{FakeDiscord, FakeVoice, Recording};
 use serde_json::Value;
 
-use super::super::tests::{WAIT, connected, wait_for};
+use super::super::tests::{WAIT, config, connected, wait_for};
 use super::*;
+use crate::Decision;
 
 const GUILD: GuildId = GuildId::new(2_000);
 const LOUNGE: ChannelId = ChannelId::new(2_201);
@@ -133,6 +134,43 @@ async fn ends_when_kicked_or_when_you_join_from_another_device() {
         .await;
         assert_eq!(session.call(), None);
     }
+}
+
+#[derive(Default)]
+struct Witness {
+    session: OnceLock<Session>,
+    called_from: Mutex<Vec<Option<ChannelId>>>,
+}
+
+impl Middleware for Witness {
+    fn name(&self) -> &str {
+        "witness"
+    }
+
+    fn outbound(&self, outbound: &mut Outbound) -> Decision {
+        if let Outbound::Gateway(Command::Raw {
+            op: VOICE_STATE, ..
+        }) = outbound
+        {
+            let call = self.session.get().unwrap().call();
+            let channel = call.map(|call| call.channel);
+            self.called_from.lock().unwrap().push(channel);
+        }
+        Decision::Continue
+    }
+}
+
+#[tokio::test]
+async fn is_ready_for_the_answer_before_asking_to_join() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let witness = Arc::new(Witness::default());
+    let mut config = config(&fake, AccountKind::User);
+    config.middleware = vec![Arc::<Witness>::clone(&witness)];
+    let session = Session::start(config).unwrap();
+    assert!(witness.session.set(session.clone()).is_ok());
+    session.join_call(Some(GUILD), LOUNGE, false, false, Arc::new(Ears::default()));
+    session.leave_call();
+    assert_eq!(*witness.called_from.lock().unwrap(), [Some(LOUNGE), None]);
 }
 
 #[test]

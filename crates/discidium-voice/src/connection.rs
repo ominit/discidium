@@ -259,9 +259,9 @@ impl<'a> Call<'a> {
         loop {
             match self.peer.poll()? {
                 Step::Wait(at) => return Ok(self.media.is_some().then_some(at)),
-                Step::Send { to, packet } => {
+                Step::Send(packet) => {
                     if let Some(media) = &self.media
-                        && let Err(error) = media.socket.send_to(&packet, to).await
+                        && let Err(error) = media.socket.send(&packet).await
                     {
                         debug!(%error, "voice packet not sent");
                     }

@@ -315,16 +315,16 @@ impl Session {
             muted,
             deafened,
         };
-        self.shared.send_voice_state(guild, Some(&state));
         self.shared.with_call(|call| {
             *call = Some(Call {
-                state,
+                state: state.clone(),
                 audio,
                 session: None,
                 server: None,
                 link: None,
             });
         });
+        self.shared.send_voice_state(guild, Some(&state));
         self.shared.publish(&ClientEvent::CallChanged);
     }
 
