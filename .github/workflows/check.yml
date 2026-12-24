@@ -25,6 +25,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
+          cache-directories: '!~/.cargo/git'
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
@@ -98,6 +99,7 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
+          cache-directories: '!~/.cargo/git'
           cache-on-failure: true
           key: ${{ matrix.name }}
       - if: runner.os == 'Linux'
@@ -255,7 +257,10 @@ jobs:
           SIGNATURE: ${{ steps.attest.outputs.bundle-path }}
         run: jq --rawfile signature "$SIGNATURE" '.release.targets[].signature = $signature' update.json > latest.json
       - name: Check that installed copies accept it
-        run: DISCIDIUM_RELEASE="$PWD/latest.json" cargo test --locked --package discidium-update --features self-update -- --ignored
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0)
+          DISCIDIUM_VERSION=${last#v} DISCIDIUM_RELEASE="$PWD/latest.json" \
+            cargo test --locked --package discidium-update --features self-update -- --ignored
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
