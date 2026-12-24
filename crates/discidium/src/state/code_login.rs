@@ -53,7 +53,7 @@ impl State {
             SignIn::Token
         };
         let mut form = LoginForm::new(method, error);
-        form.adding = !self.parked.is_empty();
+        form.adding = self.has_other_accounts();
         self.screen = Screen::Login(Box::new(form));
         self.request_code();
     }

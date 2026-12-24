@@ -20,6 +20,8 @@ use tracing::warn;
 use self::linux as system;
 #[cfg(target_os = "macos")]
 use self::macos as system;
+#[cfg(windows)]
+pub use self::system::Setup;
 pub use self::system::run_if_asked;
 #[cfg(windows)]
 use self::windows as system;

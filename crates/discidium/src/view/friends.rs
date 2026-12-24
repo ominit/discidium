@@ -240,8 +240,6 @@ fn header(client: &ClientScreen, p: &Palette) -> El {
                 .relationships
                 .then(|| tab("Add friend", 0, FriendsTab::Add, current, p)),
         )
-        .child(el().grow(1.0))
-        .children(super::channel_header::inbox(client, p))
 }
 
 fn search_box(client: &ClientScreen, p: &Palette) -> El {

@@ -70,9 +70,7 @@ impl State {
     }
 
     pub(super) fn connected_sessions(&self) -> impl Iterator<Item = &Session> {
-        self.client()
-            .into_iter()
-            .chain(self.other_accounts())
+        self.everyone()
             .filter(|client| client.connection == ConnectionState::Connected)
             .map(|client| &client.session)
     }

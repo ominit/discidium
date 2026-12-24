@@ -20,6 +20,8 @@ mod options;
 mod palette;
 mod private_file;
 mod settings;
+#[cfg(all(windows, feature = "self-update"))]
+mod setup;
 mod shortcodes;
 mod snapshot;
 mod state;
@@ -48,6 +50,13 @@ fn data_dir() -> Option<PathBuf> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
+    #[cfg(all(windows, feature = "self-update"))]
+    if let Some(found) = discidium_update::Setup::found() {
+        setup::run(found);
+        return ExitCode::SUCCESS;
+    }
     discidium_update::run_if_asked(data_dir);
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -95,7 +104,7 @@ fn start() -> Result<(), String> {
 
     rune::text::add_font(include_bytes!("../assets/emoji/TwitterColorEmoji.ttf").as_slice());
     let web_app = replay.is_none().then(WebApp::default);
-    let app = App::new(spec())
+    let app = window()
         .app_id(APP_ID)
         .emoji_family("Twitter Color Emoji")
         .color_scheme(ColorScheme::Dark);
@@ -134,7 +143,7 @@ fn load_recording(path: &Path) -> Result<Recording, String> {
     Recording::load(path).map_err(|error| format!("could not read {}: {error}", path.display()))
 }
 
-pub fn spec() -> AppSpec<State> {
+pub fn window() -> App<State> {
     let mut spec = AppSpec::new(
         NAME,
         (1200.0, 760.0),
@@ -144,5 +153,7 @@ pub fn spec() -> AppSpec<State> {
     spec.min_size = Some((720.0, 480.0));
     spec.poll = Some(|state, _elapsed, tx| state.poll(tx));
     spec.on_key = Some(|state, event, _tx| state.shortcut(event));
-    spec
+    App::new(spec)
+        .titlebar(view::title_bar::frame())
+        .on_modifiers(|state: &mut State, mods, tx| state.hold_shift(mods.shift, tx))
 }

@@ -128,6 +128,8 @@ fn row_at(s: &State, index: usize) -> El {
         return el();
     };
     let view = RowView {
+        channel,
+        every_tool: client.every_tool == Some(message.id),
         show_platforms: s.settings.platform_indicators,
         role_colors: s.settings.role_colors,
         show_reactors: s.settings.who_reacted,
@@ -145,7 +147,12 @@ fn row_at(s: &State, index: usize) -> El {
         message.key.as_str(),
         (
             message.version,
-            (view.menu_open, view.highlighted, view.compact),
+            (
+                view.menu_open,
+                view.every_tool,
+                view.highlighted,
+                view.compact,
+            ),
             (
                 view.revealed,
                 view.show_platforms,

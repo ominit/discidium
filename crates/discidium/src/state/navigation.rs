@@ -658,17 +658,9 @@ impl State {
     }
 
     pub fn reveal_channel(&mut self, channel: ChannelId) {
-        let elsewhere = self
-            .client()
-            .is_none_or(|client| client.session.cache().channel(channel).is_none());
-        let owner = if elsewhere {
-            self.other_accounts()
-                .position(|other| other.session.cache().channel(channel).is_some())
-        } else {
-            None
-        };
-        if let Some(index) = owner {
-            self.switch_account(index);
+        let known = |client: &ClientScreen| client.session.cache().channel(channel).is_some();
+        if !self.client().is_some_and(known) && self.behind.as_deref().is_some_and(known) {
+            self.cancel_add_account();
         }
         let Some(client) = self.client_mut() else {
             return;

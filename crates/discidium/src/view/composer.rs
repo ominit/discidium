@@ -264,11 +264,6 @@ fn typing_switch(silent: bool, p: &Palette) -> El {
     icon_button("typing-button", label, glyph, 36.0, p)
         .role("switch")
         .checked(!silent)
-        .fill(if silent {
-            p.danger.alpha(0.25)
-        } else {
-            Color::TRANSPARENT
-        })
         .on_press(|s: &mut State| s.toggle_silent_typing())
 }
 

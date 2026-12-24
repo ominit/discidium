@@ -10,16 +10,7 @@ fn bot(data: &std::path::Path) -> Harness {
         200,
         json!({"flags": 0}),
     );
-    h.change(|state| {
-        state.start_session(
-            Account {
-                kind: AccountKind::Bot,
-                token: "bot".to_owned(),
-            },
-            false,
-            true,
-        )
-    });
+    h.change(|state| state.sign_in(AccountKind::Bot, "bot".to_owned()));
     h.frames_until(connected);
     h
 }

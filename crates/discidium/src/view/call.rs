@@ -1,5 +1,5 @@
 use discidium_core::voice::Status;
-use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, Tx, col, icon, row, text};
 
 use super::avatar;
 use super::controls::{Tone, button, icon_button, note, talking_ring};
@@ -120,8 +120,7 @@ pub(super) fn strip(s: &State, p: &Palette) -> Option<El> {
         .key("call-strip")
         .w_full()
         .padding(4.0)
-        .radius(10.0)
-        .fill(p.card)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
         .child(
             row()
                 .w_full()
@@ -151,7 +150,7 @@ pub(super) fn strip(s: &State, p: &Palette) -> Option<El> {
                 ),
         );
     }
-    Some(el().key("call-strip").w_full().px(8.0).pt(8.0).child(card))
+    Some(card)
 }
 
 fn person(s: &State, user: &VoiceUser, p: &Palette) -> El {

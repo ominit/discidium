@@ -26,11 +26,17 @@ fn friend(list: El, user: UserId, spot: Spot, p: &Palette) -> El {
     )
     .child(menu_divider(p))
     .child(
-        menu_item("friend-remove", "Remove friend", None, true, p)
-            .on_press(move |s: &mut State| s.unfriend(user)),
+        menu_item(
+            "friend-remove",
+            "Remove friend",
+            Some(&icons::REMOVE_PERSON),
+            true,
+            p,
+        )
+        .on_press(move |s: &mut State| s.unfriend(user)),
     )
     .child(
-        menu_item("friend-block", "Block", None, true, p)
+        menu_item("friend-block", "Block", Some(&icons::BAN), true, p)
             .on_press(move |s: &mut State| s.block(user)),
     )
 }
@@ -43,7 +49,7 @@ pub fn view(client: &ClientScreen, p: &Palette) -> Option<El> {
         .modal(true, |s: &mut State| s.close_context())
         .modal_secondary_repost(true);
     if let ContextTarget::Friend(user) = target {
-        return Some(at_spot(friend(list, user, client.spot, p), Side::Bottom));
+        return Some(at_spot(friend(list, user, client.spot, p), Side::Right));
     }
     list = list.child(
         menu_item(
@@ -148,5 +154,5 @@ pub fn view(client: &ClientScreen, p: &Palette) -> Option<El> {
         }
         ContextTarget::Friend(_) => list,
     };
-    Some(at_spot(list, Side::Bottom))
+    Some(at_spot(list, Side::Right))
 }

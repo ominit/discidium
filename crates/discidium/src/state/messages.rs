@@ -113,6 +113,41 @@ impl State {
         }
     }
 
+    pub fn hover_message(&mut self, message: MessageId, inside: bool, tx: &mut Tx) {
+        if let Some(client) = self.client_mut() {
+            if inside {
+                client.hovered = Some(message);
+            } else if client.hovered == Some(message) {
+                client.hovered = None;
+            }
+        }
+        self.show_tools(tx);
+    }
+
+    pub fn hold_shift(&mut self, held: bool, tx: &mut Tx) {
+        self.shift = held;
+        self.show_tools(tx);
+    }
+
+    fn show_tools(&mut self, tx: &mut Tx) {
+        let shift = self.shift;
+        let changed = self.client_mut().is_some_and(|client| {
+            let wanted = client.hovered.filter(|_| shift);
+            std::mem::replace(&mut client.every_tool, wanted) != wanted
+        });
+        if !changed {
+            tx.live_only();
+        }
+    }
+
+    pub fn delete_now(&mut self, message: MessageId) {
+        if let Some(client) = self.client_mut()
+            && let Some(channel) = client.channel
+        {
+            client.session.delete_message(channel, message);
+        }
+    }
+
     pub fn close_message_menu(&mut self) {
         if let Some(client) = self.client_mut() {
             client.menu = None;

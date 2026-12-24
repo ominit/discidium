@@ -8,13 +8,6 @@ use crate::palette::{Palette, SMALL, TITLE};
 use crate::snapshot::{ChannelLook, ChannelView};
 use crate::state::{ClientScreen, Spot, State};
 
-pub(super) fn inbox(client: &ClientScreen, p: &Palette) -> Option<El> {
-    client.session.capabilities().search.then(|| {
-        icon_button("open-mentions", "Recent mentions", &icons::INBOX, 32.0, p)
-            .on_press(|s: &mut State| s.open_mentions())
-    })
-}
-
 fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
     let name = text(channel.title.as_str())
         .key("channel-title")
@@ -163,5 +156,5 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
                 .child(icon(&icons::SEARCH, 14.0).color(p.faint)),
         );
     }
-    header.children(inbox(client, p))
+    header
 }

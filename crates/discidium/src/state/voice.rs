@@ -50,10 +50,6 @@ impl CallAudio for Speakers {
 }
 
 impl State {
-    pub(super) fn everyone(&self) -> impl Iterator<Item = &ClientScreen> {
-        self.client().into_iter().chain(self.other_accounts())
-    }
-
     pub fn call(&self) -> Option<(&ClientScreen, CallState)> {
         let id = self.voice.session?;
         let client = self.everyone().find(|client| client.session.id() == id)?;

@@ -21,6 +21,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tracing::warn;
 
+use self::accounts::{Kept, Parked, SavedAccount};
 use crate::activity::Activity;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
@@ -46,7 +47,7 @@ pub enum Inbox {
         session: SessionId,
         event: ClientEvent,
     },
-    StoredAccounts(Option<Vec<Account>>),
+    StoredAccounts(Option<Vec<SavedAccount>>),
     Properties(Box<ClientProperties>),
     OpenChannel(ChannelId),
     CodeLogin {
@@ -189,6 +190,8 @@ pub struct ClientScreen {
     last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
     pub draft: Draft,
     pub menu: Option<MessageId>,
+    hovered: Option<MessageId>,
+    pub every_tool: Option<MessageId>,
     pub status_menu: bool,
     pub status_field: TextEdit,
     pub switcher: Option<Switcher>,
@@ -228,6 +231,8 @@ pub struct ClientScreen {
     save_on_connect: bool,
     connected_once: bool,
     token: String,
+    name: Option<String>,
+    kept: Option<Kept>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,9 +299,8 @@ pub struct Backend {
 }
 
 struct PendingSession {
-    account: Account,
+    account: Parked,
     save_on_connect: bool,
-    activate: bool,
 }
 
 pub struct State {
@@ -313,12 +317,14 @@ pub struct State {
     started: Instant,
     title: String,
     scratch: TextEdit,
-    parked: Vec<ClientScreen>,
+    behind: Option<Box<ClientScreen>>,
+    parked: Vec<Parked>,
     keychain_writable: bool,
     properties: ClientProperties,
     transport: Option<Transport>,
     liveness: Arc<Liveness>,
     last_input: Option<Instant>,
+    shift: bool,
     conversations: conversations::Saved,
     awaiting_properties: Option<Vec<PendingSession>>,
     pub voice: voice::Desk,
@@ -371,12 +377,14 @@ impl State {
             started: Instant::now(),
             title: String::new(),
             scratch: TextEdit::new(""),
+            behind: None,
             parked: Vec::new(),
             keychain_writable: true,
             properties,
             transport: transport.clone(),
             liveness: Arc::default(),
             last_input: None,
+            shift: false,
             awaiting_properties: None,
             voice: voice::Desk::default(),
             updating,
@@ -411,14 +419,7 @@ impl State {
             notify::on_click(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
         }
         if state.backend.replay.is_some() {
-            state.start_session(
-                Account {
-                    kind: AccountKind::User,
-                    token: "replay".to_owned(),
-                },
-                false,
-                true,
-            );
+            state.sign_in(AccountKind::User, "replay".to_owned());
         } else if state.backend.keychain {
             keychain::load(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
         } else {
@@ -589,9 +590,7 @@ impl State {
         }
         if let Some(wanted) = wanted_presence {
             let sessions = self
-                .client()
-                .into_iter()
-                .chain(self.parked.iter())
+                .everyone()
                 .filter(|client| client.connection == ConnectionState::Connected);
             for client in sessions {
                 if let Err(error) = client.session.update_presence(|presence| {
@@ -750,14 +749,16 @@ impl State {
                 if accounts.is_empty() && matches!(self.screen, Screen::Starting) {
                     self.show_login(None);
                 }
-                for (index, account) in accounts.into_iter().enumerate() {
-                    self.start_session(account, false, index == 0);
+                let mut accounts = accounts.into_iter().map(Parked::from);
+                if let Some(first) = accounts.next() {
+                    self.parked.extend(accounts);
+                    self.start_session(first, false);
                 }
             }
             Inbox::Properties(properties) => {
                 self.properties = *properties;
                 for pending in self.awaiting_properties.take().unwrap_or_default() {
-                    self.start_session(pending.account, pending.save_on_connect, pending.activate);
+                    self.start_session(pending.account, pending.save_on_connect);
                 }
                 if self.login_form_mut().is_some() {
                     self.request_code();
@@ -783,7 +784,6 @@ impl State {
     }
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
-        let keychain = self.backend.keychain;
         let notifications = self.backend.notifications
             && self.settings.desktop_notifications
             && !self.dnd_idle.suppresses_notifications();
@@ -858,12 +858,10 @@ impl State {
         match &connection {
             ConnectionState::Connected => {
                 client.connected_once = true;
+                client.pick_up();
                 client.load_open_channel();
                 dnd_idle.reset_sent();
-                if client.save_on_connect && keychain {
-                    client.save_on_connect = false;
-                    remember = true;
-                }
+                remember = client.learn_name() || std::mem::take(&mut client.save_on_connect);
             }
             ConnectionState::Failed { reason } if !client.connected_once => {
                 let reason = reason.clone();
@@ -914,16 +912,26 @@ impl State {
     }
 
     fn sign_in(&mut self, kind: AccountKind, token: String) {
-        if let Some(index) = self
-            .parked
-            .iter()
-            .position(|client| client.session_token() == token)
+        let known = |other: &Parked| other.saved.account.token == token;
+        if let Some(index) = self.parked.iter().position(known) {
+            self.switch_account(index);
+        } else if self
+            .behind
+            .as_ref()
+            .is_some_and(|client| client.token == token)
         {
-            let existing = self.parked.remove(index);
-            self.screen = Screen::Client(Box::new(existing));
-            return;
+            self.cancel_add_account();
+        } else {
+            let account = Account { kind, token };
+            self.start_session(
+                SavedAccount {
+                    account,
+                    name: None,
+                }
+                .into(),
+                true,
+            );
         }
-        self.start_session(Account { kind, token }, true, true);
     }
 
     pub fn toggle_bot(&mut self) {
@@ -932,18 +940,19 @@ impl State {
         }
     }
 
-    fn start_session(&mut self, account: Account, save_on_connect: bool, activate: bool) {
+    fn start_session(&mut self, account: Parked, save_on_connect: bool) {
         if let Some(waiting) = &mut self.awaiting_properties {
             waiting.push(PendingSession {
                 account,
                 save_on_connect,
-                activate,
             });
-            if activate {
-                self.screen = Screen::Starting;
-            }
+            self.screen = Screen::Starting;
             return;
         }
+        let Parked {
+            saved: SavedAccount { account, name },
+            kept,
+        } = account;
         let token = account.token.clone();
         let kind = account.kind;
         let mut config = SessionConfig::new(account);
@@ -969,10 +978,6 @@ impl State {
         let session = match started {
             Ok(session) => session,
             Err(error) => {
-                if !activate {
-                    warn!(%error, "could not start a saved account");
-                    return;
-                }
                 self.show_login(Some(error.to_string()));
                 return;
             }
@@ -1006,6 +1011,8 @@ impl State {
             last_channels: std::collections::BTreeMap::new(),
             draft: Draft::Message,
             menu: None,
+            hovered: None,
+            every_tool: None,
             status_menu: false,
             status_field: TextEdit::new(""),
 
@@ -1051,101 +1058,13 @@ impl State {
             save_on_connect,
             connected_once: false,
             token,
+            name,
+            kept,
         };
-        if !activate {
-            self.parked.push(client);
-            return;
-        }
-        if let Screen::Client(previous) = std::mem::replace(&mut self.screen, Screen::Starting) {
-            self.parked.push(*previous);
+        if let Some(previous) = self.set_current_aside() {
+            self.parked.push(previous);
         }
         self.screen = Screen::Client(Box::new(client));
-    }
-
-    fn save_accounts(&self) {
-        if self.backend.keychain && self.keychain_writable {
-            keychain::save(self.accounts());
-        }
-    }
-
-    fn accounts(&self) -> Vec<(AccountKind, String)> {
-        self.client()
-            .into_iter()
-            .chain(self.parked.iter())
-            .map(|client| (client.session.kind(), client.session_token()))
-            .collect()
-    }
-
-    fn background_event(&mut self, session: SessionId, event: &ClientEvent, notifications: bool) {
-        let keychain = self.backend.keychain;
-        let Some(client) = self
-            .parked
-            .iter_mut()
-            .find(|client| client.session.id() == session)
-        else {
-            return;
-        };
-        if let ClientEvent::Gateway(gateway) = event
-            && let Event::MessageCreate(message) = gateway.as_ref()
-            && notifications
-            && let Some(alert) = notify::alert_for(&client.session.cache(), message)
-        {
-            notify::post(alert);
-        }
-        if let ClientEvent::Connection(ConnectionState::Failed { .. }) = event
-            && !client.connected_once
-        {
-            self.parked.retain(|client| client.session.id() != session);
-            self.save_accounts();
-            return;
-        }
-        if let ClientEvent::Connection(connection) = event {
-            client.connection = connection.clone();
-            if *connection == ConnectionState::Connected {
-                client.connected_once = true;
-                client.load_open_channel();
-                if client.save_on_connect && keychain {
-                    client.save_on_connect = false;
-                    self.save_accounts();
-                }
-                self.report_presence();
-            }
-        }
-    }
-
-    pub fn add_account(&mut self) {
-        if let Screen::Client(mut current) = std::mem::replace(&mut self.screen, Screen::Starting) {
-            current.status_menu = false;
-            self.parked.push(*current);
-        }
-        self.show_login(None);
-    }
-
-    pub fn cancel_add_account(&mut self) {
-        if let Some(previous) = self.parked.pop() {
-            self.screen = Screen::Client(Box::new(previous));
-        }
-    }
-
-    pub fn switch_account(&mut self, index: usize) {
-        if index >= self.parked.len() {
-            return;
-        }
-        let next = self.parked.remove(index);
-        if let Screen::Client(current) =
-            std::mem::replace(&mut self.screen, Screen::Client(Box::new(next)))
-        {
-            self.parked.insert(index, *current);
-        }
-        if let Some(client) = self.client_mut() {
-            client.status_menu = false;
-            client.refresh();
-        }
-        self.report_presence();
-    }
-
-    pub fn other_accounts(&self) -> impl Iterator<Item = &ClientScreen> {
-        self.parked.iter()
     }
 
     pub fn quit(&mut self) {
@@ -1154,7 +1073,7 @@ impl State {
             client.session.leave_call();
         }
         self.goodbye = None;
-        self.parked.clear();
+        self.behind = None;
         self.screen = Screen::Starting;
         let goodbyes = self.goodbyes.recv();
         let said = self
@@ -1165,21 +1084,6 @@ impl State {
             warn!("quit before Discord was told");
         }
         self.updating.finish_quitting();
-    }
-
-    pub fn logout(&mut self) {
-        if self.call_here().is_some() {
-            self.leave_voice();
-        }
-        match self.parked.pop() {
-            Some(mut next) => {
-                next.status_menu = false;
-                next.refresh();
-                self.screen = Screen::Client(Box::new(next));
-            }
-            None => self.show_login(None),
-        }
-        self.save_accounts();
     }
 }
 
@@ -1220,10 +1124,6 @@ impl ClientScreen {
     fn is_watching(&self, channel: ChannelId) -> bool {
         self.channel == Some(channel)
             && rune::last_input().is_some_and(|at| at.elapsed() < WATCHING)
-    }
-
-    fn session_token(&self) -> String {
-        self.token.clone()
     }
 
     pub fn refresh(&mut self) {
@@ -1539,6 +1439,7 @@ pub fn unix_ms() -> u64 {
         })
 }
 
+pub mod accounts;
 mod code_login;
 pub mod completion;
 mod conversations;

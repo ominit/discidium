@@ -232,3 +232,116 @@ fn clicking_beside_a_dialog_closes_it() {
     press(&mut h, 20.0, 740.0);
     assert!(h.rt.find("join-dialog").is_none());
 }
+
+fn drags_the_window(h: &mut Harness, x: f32, y: f32) -> bool {
+    h.rt.frame(0.5);
+    h.rt.pointer_down(x, y);
+    let at_once = h.rt.take_titlebar_action();
+    h.rt.pointer_move(x + 10.0, y);
+    let action = at_once.or_else(|| h.rt.take_titlebar_action());
+    h.rt.pointer_up(x + 10.0, y);
+    h.rt.frame(0.0);
+    action == Some(rune::TitlebarAction::Drag)
+}
+
+#[test]
+fn the_title_bar_names_the_place_and_moves_the_window() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let place = |h: &Harness| h.texts().into_iter().next();
+    assert_eq!(place(&h).as_deref(), Some("Direct messages"));
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3002").is_some());
+    assert!(h.texts().iter().take(2).any(|text| text == "Rust Corner"));
+
+    let (x, y) = h.rt.find("window-title").unwrap();
+    assert!(drags_the_window(&mut h, x, y));
+    assert!(!drags_the_window(&mut h, x, y + 60.0));
+    h.change(|state| state.show_settings(Some(SettingsPage::Account)));
+    assert!(drags_the_window(&mut h, x, y));
+    assert!(h.state().client().unwrap().settings.is_some());
+}
+
+#[test]
+fn a_message_menu_stays_inside_the_window_wherever_it_opens() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3002").is_some());
+    for (width, height) in [(1200.0, 760.0), (720.0, 480.0)] {
+        h.rt.set_viewport((width, height), 1.0);
+        for down in [0.2, 0.5, 0.8] {
+            let spot = Spot {
+                x: width * 0.6,
+                y: height * down,
+            };
+            h.change(|state| state.open_message_menu(MessageId::new(3002), spot));
+            h.rt.frame(0.5);
+            for key in ["pick-3002-0", "delete-3002"] {
+                let (x, y) = h.rt.find(key).unwrap();
+                assert!(
+                    (0.0..width).contains(&x) && (0.0..height).contains(&y),
+                    "{key} is at {x}, {y} in {width} by {height}"
+                );
+            }
+            h.change(State::close_message_menu);
+        }
+    }
+}
+
+fn hold_shift(h: &mut Harness, held: bool) {
+    h.rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+        shift: held,
+        ..Mods::default()
+    }));
+    h.rt.frame(0.0);
+}
+
+#[test]
+fn holding_shift_offers_every_action_for_the_hovered_message() {
+    let mut h = in_general();
+    let clipboard = rune::clipboard::memory();
+    h.rt.use_clipboard(&clipboard);
+    let (x, y) = h.rt.find("msg-3005").unwrap();
+    h.rt.pointer_move(x, y);
+    h.rt.frame(0.0);
+    assert!(h.rt.find("tap-3005-0").is_some());
+    assert!(h.rt.find("quick-delete-3005").is_none());
+
+    hold_shift(&mut h, true);
+    assert!(h.rt.find("quick-delete-3005").is_some());
+    assert!(h.rt.find("quick-delete-3002").is_none());
+    h.click("quick-id-3005");
+    assert_eq!(clipboard.text().unwrap().as_str(), "3005");
+
+    hold_shift(&mut h, false);
+    assert!(h.rt.find("quick-delete-3005").is_none());
+}
+
+#[test]
+fn deleting_with_shift_does_not_ask_first() {
+    let mut h = in_general();
+    let (x, y) = h.rt.find("msg-3002").unwrap();
+    h.rt.pointer_move(x, y);
+    hold_shift(&mut h, true);
+    h.click("quick-delete-3002");
+    assert!(client(&h).confirm.is_none());
+    h.frames_until(|rt| rt.find("msg-3002").is_none());
+}
+
+#[test]
+fn your_own_profile_says_what_you_are_playing() {
+    let mut h = in_general();
+    h.change(|state| {
+        let game = json!({"application_id": "77", "name": "Test Game", "executables": []});
+        state
+            .games
+            .observe(serde_json::from_value(game).unwrap(), 0)
+    });
+    let me = client(&h).snapshot.me.as_ref().unwrap().id;
+    h.change(|state| state.open_profile(me, Spot::default()));
+    h.frames_until(|rt| rt.find("profile").is_some());
+    let shown = h.texts();
+    let playing = shown.iter().filter(|text| *text == "Playing Test Game");
+    assert_eq!(playing.count(), 2, "on the profile and beside the name");
+}

@@ -250,6 +250,10 @@ impl FakeDiscord {
             .send(json!({"op": 0, "t": name, "d": data}));
     }
 
+    pub fn connections(&self) -> usize {
+        self.shared.live.receiver_count()
+    }
+
     pub fn sent(&self) -> Vec<Value> {
         Shared::lock(&self.shared.sent).clone()
     }

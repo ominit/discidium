@@ -1,28 +1,28 @@
 use super::*;
 
+fn account(kind: AccountKind, token: &str, name: Option<&str>) -> SavedAccount {
+    SavedAccount {
+        account: Account {
+            kind,
+            token: token.to_owned(),
+        },
+        name: name.map(str::to_owned),
+    }
+}
+
 #[test]
-fn reads_a_single_saved_token_from_older_versions() {
-    let accounts = decode("bot", b"abc");
-    assert_eq!(accounts.len(), 1);
-    assert_eq!(
-        accounts.first().map(|account| account.kind),
-        Some(AccountKind::Bot)
-    );
+fn reads_what_older_versions_saved() {
+    let single = decode("bot", b"abc");
+    assert_eq!(single, [account(AccountKind::Bot, "abc", None)]);
+    let nameless = decode(LIST, br#"[{"bot": false, "token": "abc"}]"#);
+    assert_eq!(nameless, [account(AccountKind::User, "abc", None)]);
 }
 
 #[test]
 fn round_trips_several_accounts() {
-    let saved = encode(&[
-        (AccountKind::User, "one".to_owned()),
-        (AccountKind::Bot, "two".to_owned()),
-    ]);
-    let accounts = decode(LIST, &saved);
-    let read: Vec<(AccountKind, &str)> = accounts
-        .iter()
-        .map(|account| (account.kind, account.token.as_str()))
-        .collect();
-    assert_eq!(
-        read,
-        [(AccountKind::User, "one"), (AccountKind::Bot, "two")]
-    );
+    let accounts = vec![
+        account(AccountKind::User, "one", Some("Ada")),
+        account(AccountKind::Bot, "two", None),
+    ];
+    assert_eq!(decode(LIST, &encode(accounts.clone())), accounts);
 }

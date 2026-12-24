@@ -42,9 +42,7 @@ impl Saved {
 impl State {
     pub(super) fn remember_conversations(&mut self, session: SessionId, event: &ClientEvent) {
         let Some(session) = self
-            .client()
-            .into_iter()
-            .chain(self.other_accounts())
+            .everyone()
             .map(|client| &client.session)
             .find(|known| known.id() == session && known.kind() == AccountKind::Bot)
             .cloned()

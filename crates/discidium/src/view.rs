@@ -23,9 +23,12 @@ mod profile;
 pub mod rail;
 mod search;
 mod settings;
+#[cfg(all(windows, feature = "self-update"))]
+pub mod setup;
 mod sidebar;
 mod status_menu;
 mod switcher;
+pub mod title_bar;
 mod updating;
 
 use std::sync::OnceLock;
@@ -45,8 +48,7 @@ pub fn palette() -> &'static Palette {
     PALETTE.get_or_init(Palette::dark)
 }
 
-pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let p = palette();
+fn look<S>(cx: &mut Cx<S>, p: &Palette) {
     cx.help_look(
         HelpLook::system(true)
             .fill(p.popover)
@@ -58,7 +60,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .delay(0.35),
     );
     cx.focus_ring(2.0, 1.0, p.link);
-    match &s.screen {
+    cx.caption_color(p.text);
+}
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let p = palette();
+    look(cx, p);
+    let body = match &s.screen {
         Screen::Starting => col()
             .w_full()
             .h_full()
@@ -69,7 +77,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(text("Starting").font(BODY).color(p.muted)),
         Screen::Login(form) => login::view(form, s.can_use_password(), updating::card(s, p), p),
         Screen::Client(client) => screen(s, client, window_width(cx), p),
-    }
+    };
+    col()
+        .w_full()
+        .h_full()
+        .fill(p.rail)
+        .children(s.client().map(|client| controls::spot(client.spot)))
+        .child(title_bar::view(s, cx.chrome_insets(), p))
+        .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
 }
 
 fn window_width(cx: &Cx<State>) -> f32 {
@@ -86,10 +101,8 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .w_full()
         .h_full()
         .fill(p.rail)
-        .child(rail::view(client, &s.images, p))
         .child(sidebar::view(s, client, p))
-        .child(main_pane(s, client, width, p))
-        .child(controls::spot(client.spot));
+        .child(main_pane(s, client, width, p));
     root = root
         .children(context::view(client, p))
         .children(message_menu::view(client, &s.images, p))
@@ -99,7 +112,11 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
             let user = client.session.kind() == discidium_core::AccountKind::User;
             emoji::view(panel, user, &s.images, p)
         }))
-        .children(client.snapshot.profile.as_ref().map(|profile| {
+        .children(client.snapshot.profile.clone().map(|mut profile| {
+            if profile.own {
+                profile.activity = sidebar::own_activity(s, client);
+                profile.status = client.session.presence().status;
+            }
             let heard = !profile.own
                 && s.call().is_some_and(|(_, call)| {
                     let cache = client.session.cache();
@@ -110,7 +127,7 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
                 });
             let volume = heard.then(|| s.volume_of(profile.id));
             profile::view(
-                profile,
+                &profile,
                 s.settings.platform_indicators,
                 volume,
                 &s.images,

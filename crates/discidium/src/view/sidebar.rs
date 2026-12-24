@@ -3,7 +3,8 @@ use discidium_core::model::ChannelId;
 use rune::{Color, Cursor, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{Face, face, icon_button, server_tag, tag, talking_ring};
-use super::{avatar, badge};
+use super::title_bar::HEIGHT;
+use super::{avatar, badge, rail};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
@@ -11,8 +12,43 @@ use crate::snapshot::{ChannelItem, ChannelLook, Place, Platform, VoiceUser};
 use crate::state::{ClientScreen, ContextTarget, SettingsPage, Spot, State};
 
 const WIDTH: f32 = 248.0;
+const TOOL: f32 = 32.0;
 
-pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
+pub(super) fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
+    col()
+        .key("left")
+        .w(rail::WIDTH + WIDTH)
+        .h_full()
+        .min_h(0.0)
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .child(rail::view(client, &s.images, p))
+                .child(channels(s, client, p)),
+        )
+        .child(
+            col()
+                .key("dock")
+                .w_full()
+                .fill(p.sidebar)
+                .child(el().absolute(0.0, 0.0).w(rail::WIDTH).h_full().fill(p.rail))
+                .padding(8.0)
+                .child(
+                    col()
+                        .key("user-panel")
+                        .w_full()
+                        .radius(10.0)
+                        .fill(p.card)
+                        .children(super::call::strip(s, p))
+                        .child(user_panel(s, client, p)),
+                ),
+        )
+}
+
+fn channels(s: &State, client: &ClientScreen, p: &Palette) -> El {
     let images = &s.images;
     let snapshot = &client.snapshot;
     let mut channels = col()
@@ -83,8 +119,6 @@ pub fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .fill(p.sidebar)
         .child(header(client, p))
         .child(channels)
-        .children(super::call::strip(s, p))
-        .child(user_panel(s, client, p))
 }
 
 fn header(client: &ClientScreen, p: &Palette) -> El {
@@ -129,7 +163,13 @@ fn header(client: &ClientScreen, p: &Palette) -> El {
         .label(format!("{} menu", client.snapshot.sidebar_title))
         .focusable(true)
         .on_press(move |s: &mut State| {
-            s.open_context(ContextTarget::Guild(guild), Spot { x: 84.0, y: 46.0 });
+            s.open_context(
+                ContextTarget::Guild(guild),
+                Spot {
+                    x: 72.0,
+                    y: HEIGHT + 52.0,
+                },
+            );
         })
         .child(
             text(client.snapshot.sidebar_title.as_str())
@@ -439,6 +479,13 @@ fn voice_row(
     line
 }
 
+pub(super) fn own_activity(s: &State, client: &ClientScreen) -> Option<String> {
+    match s.games.playing() {
+        Some((game, _)) if s.settings.share_games => Some(format!("Playing {}", game.name)),
+        Some(_) | None => client.snapshot.custom_status.clone(),
+    }
+}
+
 fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     let (name, initials, seed) = client.snapshot.me.as_ref().map_or_else(
         || ("Connecting".to_owned(), String::new(), 0),
@@ -447,14 +494,8 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     let status = client.session.presence().status;
     let detail = match &client.connection {
         ConnectionState::Connecting => "Connecting".to_owned(),
-        ConnectionState::Connected => match s.games.playing() {
-            Some((game, _)) if s.settings.share_games => format!("Playing {}", game.name),
-            Some(_) | None => client
-                .snapshot
-                .custom_status
-                .clone()
-                .unwrap_or_else(|| crate::format::status_label(status).to_owned()),
-        },
+        ConnectionState::Connected => own_activity(s, client)
+            .unwrap_or_else(|| crate::format::status_label(status).to_owned()),
         ConnectionState::Reconnecting { .. } => "Reconnecting".to_owned(),
         ConnectionState::Failed { reason } => reason.clone(),
     };
@@ -470,8 +511,8 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .shrink()
         .min_w(0.0)
         .h(42.0)
-        .px(6.0)
-        .gap(10.0)
+        .px(4.0)
+        .gap(8.0)
         .center_y()
         .radius(8.0)
         .hover(p.hover)
@@ -513,40 +554,34 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         } else {
             "Not sharing your game activity"
         },
-        &icons::CONSOLE,
-        32.0,
+        if sharing {
+            &icons::CONSOLE
+        } else {
+            &icons::CONSOLE_OFF
+        },
+        TOOL,
         p,
     )
     .role("switch")
     .checked(sharing)
-    .fill(if sharing {
-        Color::TRANSPARENT
-    } else {
-        p.danger.alpha(0.25)
-    })
     .on_press(|s: &mut State| {
         s.change_settings(|settings| settings.share_games = !settings.share_games)
     });
-    el().key("user-area").w_full().padding(8.0).child(
-        row()
-            .key("user-panel")
-            .w_full()
-            .h(52.0)
-            .px(4.0)
-            .gap(2.0)
-            .center_y()
-            .radius(10.0)
-            .fill(p.card)
-            .child(me)
-            .children(s.settings.game_button.then_some(game))
-            .child(super::call::microphone(s, 30.0, p))
-            .child(super::call::headphones(s, 30.0, p))
-            .children(super::updating::icon(s, 30.0, p))
-            .child(
-                icon_button("open-settings", "Settings", &icons::SETTINGS, 30.0, p)
-                    .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
-            ),
-    )
+    row()
+        .w_full()
+        .h(52.0)
+        .px(6.0)
+        .gap(2.0)
+        .center_y()
+        .child(me)
+        .children(s.settings.game_button.then_some(game))
+        .child(super::call::microphone(s, TOOL, p))
+        .child(super::call::headphones(s, TOOL, p))
+        .children(super::updating::icon(s, TOOL, p))
+        .child(
+            icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
+                .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
+        )
 }
 
 pub fn platform_badges(platforms: &[Platform], p: &Palette) -> El {

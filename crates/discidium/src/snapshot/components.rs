@@ -300,6 +300,10 @@ impl ComponentItem {
 }
 
 impl MessageItem {
+    pub fn can_delete(&self, channel: &super::ChannelView) -> bool {
+        self.own || channel.can_moderate
+    }
+
     pub const fn editable(&self) -> bool {
         self.own
             && !self.forwarded

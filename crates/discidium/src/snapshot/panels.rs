@@ -90,7 +90,7 @@ pub(super) fn profile_view(
         initials: initials(&name),
         name,
         tag: user.server_tag(),
-        username: user.username.clone(),
+        username: user.handle(),
         avatar: user.avatar_url(AVATAR_SIZE),
         status: cache
             .presence(id)

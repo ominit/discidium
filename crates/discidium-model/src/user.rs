@@ -53,6 +53,15 @@ pub struct ServerTag {
 }
 
 impl User {
+    pub fn handle(&self) -> String {
+        match self.discriminator.as_deref() {
+            Some(number) if !number.trim_matches('0').is_empty() => {
+                format!("{}#{number}", self.username)
+            }
+            Some(_) | None => self.username.clone(),
+        }
+    }
+
     pub fn display_name(&self) -> &str {
         self.global_name.as_deref().unwrap_or(&self.username)
     }
@@ -79,3 +88,6 @@ impl User {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

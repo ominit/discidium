@@ -62,7 +62,7 @@ fn whoami(s: &State, client: &ClientScreen, p: &Palette) -> Option<El> {
         image: me.avatar.as_deref().and_then(|url| s.images.get(url)),
         status: Some(client.session.presence().status),
     };
-    let username = client.session.cache().me()?.username.clone();
+    let username = client.session.cache().me()?.handle();
     Some(
         row()
             .w_full()
@@ -334,7 +334,7 @@ fn account(client: &ClientScreen, p: &Palette) -> El {
         .w_full()
         .child(detail("Display name", me.display_name().to_owned(), p))
         .child(divider(p))
-        .child(detail("Username", me.username.clone(), p));
+        .child(detail("Username", me.handle(), p));
     if !me.bot {
         page = page
             .child(divider(p))

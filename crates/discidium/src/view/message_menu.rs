@@ -1,6 +1,8 @@
-use rune::{El, Side, Tx, el, row, text};
+use discidium_core::model::MessageId;
+use rune::{El, Icon, Side, Tx, el, row, text};
 
 use super::controls::{at_spot, menu, menu_divider, menu_item};
+use super::palette;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{Palette, TITLE};
@@ -26,7 +28,7 @@ fn quick_reactions(
                 let image = choice.image.as_deref().and_then(|url| images.get(url));
                 el().key(format!("pick-{id}-{index}"))
                     .grow(1.0)
-                    .h(40.0)
+                    .h(36.0)
                     .radius(8.0)
                     .center()
                     .fill(p.hover)
@@ -44,160 +46,173 @@ fn quick_reactions(
     )
 }
 
+fn item(
+    key: &str,
+    id: MessageId,
+    label: &str,
+    glyph: &'static Icon,
+    danger: bool,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    menu_item(format!("{key}-{id}"), label, Some(glyph), danger, palette()).on_press(press)
+}
+
+fn copies(key: &str, id: MessageId, label: &str, glyph: &'static Icon, copied: String) -> El {
+    item(key, id, label, glyph, false, move |s, tx| {
+        tx.copy(copied.clone());
+        s.close_message_menu();
+    })
+}
+
+fn answers(message: &MessageItem, channel: &ChannelView) -> Vec<El> {
+    let id = message.id;
+    let sent = message.delivery == Delivery::Sent;
+    let reply = item("reply", id, "Reply", &icons::REPLY, false, move |s, _tx| {
+        s.reply_to(id);
+    });
+    let forward = item(
+        "forward",
+        id,
+        "Forward",
+        &icons::FORWARD,
+        false,
+        move |s, _tx| s.start_forward(id),
+    );
+    let edit = item(
+        "edit",
+        id,
+        "Edit message",
+        &icons::PENCIL,
+        false,
+        move |s, _tx| s.start_edit(id),
+    );
+    let thread = item(
+        "thread",
+        id,
+        "Start a thread",
+        &icons::THREAD,
+        false,
+        move |s, _tx| s.start_thread(id),
+    );
+    [
+        (sent && channel.can_send).then_some(reply),
+        sent.then_some(forward),
+        message.editable().then_some(edit),
+        (sent && channel.threadable).then_some(thread),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn tools(message: &MessageItem, channel: &ChannelView) -> Vec<El> {
+    let id = message.id;
+    let mut list = Vec::new();
+    if !message.raw.is_empty() {
+        list.push(copies(
+            "copy",
+            id,
+            "Copy text",
+            &icons::COPY,
+            message.raw.clone(),
+        ));
+    }
+    if message.delivery != Delivery::Sent {
+        return list;
+    }
+    let link = message.link.clone();
+    list.push(copies("link", id, "Copy message link", &icons::LINK, link));
+    list.push(copies(
+        "copy-id",
+        id,
+        "Copy message ID",
+        &icons::ID,
+        id.to_string(),
+    ));
+    list.push(item(
+        "unread",
+        id,
+        "Mark unread",
+        &icons::MARK_UNREAD,
+        false,
+        move |s, _tx| s.mark_unread(id),
+    ));
+    if channel.can_pin {
+        let pinned = message.pinned;
+        let label = if pinned {
+            "Unpin message"
+        } else {
+            "Pin message"
+        };
+        list.push(item(
+            "pin-message",
+            id,
+            label,
+            &icons::PIN,
+            false,
+            move |s, _tx| s.set_pinned(id, !pinned),
+        ));
+    }
+    if !message.own {
+        let author = message.author_id;
+        list.push(item(
+            "dm",
+            id,
+            &format!("Message {}", message.author),
+            &icons::CHAT,
+            false,
+            move |s, _tx| s.open_dm(author),
+        ));
+    }
+    list
+}
+
 pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Option<El> {
     let id = client.menu?;
     let message = client.message(id)?;
     let channel = client.snapshot.channel.as_ref()?;
     let sent = message.delivery == Delivery::Sent;
+    let react = sent.then(|| {
+        vec![
+            quick_reactions(message, channel, images, p),
+            item(
+                "react",
+                id,
+                "Add reaction",
+                &icons::EMOJI,
+                false,
+                move |s, _tx| s.react_with_any(id),
+            ),
+        ]
+    });
+    let delete = (sent && message.can_delete(channel)).then(|| {
+        vec![item(
+            "delete",
+            id,
+            "Delete message",
+            &icons::TRASH,
+            true,
+            move |s, _tx| s.delete(id),
+        )]
+    });
+    let groups = [
+        react.unwrap_or_default(),
+        answers(message, channel),
+        tools(message, channel),
+        delete.unwrap_or_default(),
+    ];
     let mut list = menu("message-actions", p)
         .label("Message actions")
         .modal(true, |s: &mut State| s.close_message_menu())
         .modal_secondary_repost(true);
-    if sent {
+    for (index, group) in groups
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .enumerate()
+    {
         list = list
-            .child(quick_reactions(message, channel, images, p))
-            .child(
-                menu_item(
-                    format!("react-{id}"),
-                    "Add reaction",
-                    Some(&icons::EMOJI),
-                    false,
-                    p,
-                )
-                .on_press(move |s: &mut State| s.react_with_any(id)),
-            );
-        if channel.can_send {
-            list = list.child(
-                menu_item(
-                    format!("reply-{id}"),
-                    "Reply",
-                    Some(&icons::REPLY),
-                    false,
-                    p,
-                )
-                .on_press(move |s: &mut State| s.reply_to(id)),
-            );
-        }
-        list = list.child(
-            menu_item(
-                format!("forward-{id}"),
-                "Forward",
-                Some(&icons::FORWARD),
-                false,
-                p,
-            )
-            .on_press(move |s: &mut State| s.start_forward(id)),
-        );
+            .children((index > 0).then(|| menu_divider(p)))
+            .children(group);
     }
-    if message.editable() {
-        list = list.child(
-            menu_item(
-                format!("edit-{id}"),
-                "Edit message",
-                Some(&icons::PENCIL),
-                false,
-                p,
-            )
-            .on_press(move |s: &mut State| s.start_edit(id)),
-        );
-    }
-    if channel.threadable && sent {
-        list = list.child(
-            menu_item(
-                format!("thread-{id}"),
-                "Start a thread",
-                Some(&icons::THREAD),
-                false,
-                p,
-            )
-            .on_press(move |s: &mut State| s.start_thread(id)),
-        );
-    }
-    list = list.child(menu_divider(p));
-    if !message.raw.is_empty() {
-        let raw = message.raw.clone();
-        list = list.child(
-            menu_item(
-                format!("copy-{id}"),
-                "Copy text",
-                Some(&icons::COPY),
-                false,
-                p,
-            )
-            .on_press(move |s: &mut State, tx: &mut Tx| {
-                tx.copy(raw.clone());
-                s.close_message_menu();
-            }),
-        );
-    }
-    if sent {
-        let link = message.link.clone();
-        list = list
-            .child(
-                menu_item(
-                    format!("link-{id}"),
-                    "Copy message link",
-                    Some(&icons::LINK),
-                    false,
-                    p,
-                )
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    tx.copy(link.clone());
-                    s.close_message_menu();
-                }),
-            )
-            .child(
-                menu_item(
-                    format!("unread-{id}"),
-                    "Mark unread",
-                    Some(&icons::MARK_UNREAD),
-                    false,
-                    p,
-                )
-                .on_press(move |s: &mut State| s.mark_unread(id)),
-            );
-    }
-    if channel.can_pin && sent {
-        let pinned = message.pinned;
-        list = list.child(
-            menu_item(
-                format!("pin-message-{id}"),
-                if pinned {
-                    "Unpin message"
-                } else {
-                    "Pin message"
-                },
-                Some(&icons::PIN),
-                false,
-                p,
-            )
-            .on_press(move |s: &mut State| s.set_pinned(id, !pinned)),
-        );
-    }
-    if !message.own {
-        let author = message.author_id;
-        list = list.child(
-            menu_item(
-                format!("dm-{id}"),
-                &format!("Message {}", message.author),
-                Some(&icons::CHAT),
-                false,
-                p,
-            )
-            .on_press(move |s: &mut State| s.open_dm(author)),
-        );
-    }
-    if sent && (message.own || channel.can_moderate) {
-        list = list.child(menu_divider(p)).child(
-            menu_item(
-                format!("delete-{id}"),
-                "Delete message",
-                Some(&icons::TRASH),
-                true,
-                p,
-            )
-            .on_press(move |s: &mut State| s.delete(id)),
-        );
-    }
-    Some(at_spot(list, Side::Bottom))
+    Some(at_spot(list, Side::Right))
 }

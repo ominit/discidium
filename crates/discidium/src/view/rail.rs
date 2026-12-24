@@ -10,7 +10,7 @@ use crate::snapshot::{DirectItem, FolderItem, GuildItem, RailItem};
 use crate::state::{ClientScreen, ContextTarget, Spot, State};
 
 const SCROLL: &str = "rail-scroll";
-const WIDTH: f32 = 72.0;
+pub(super) const WIDTH: f32 = 72.0;
 const SLOT: f32 = 44.0;
 const GAP: f32 = 8.0;
 const RADIUS: f32 = 13.0;
@@ -97,7 +97,7 @@ fn folder_key(folder: &FolderItem) -> String {
     format!("folder-{}", folder.id)
 }
 
-fn guild_face(
+pub(super) fn guild_face(
     guild: &GuildItem,
     image: Option<&Image>,
     (size, radius): (f32, f32),
@@ -351,7 +351,8 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_h(0.0)
-                .py(10.0)
+                .pt(4.0)
+                .pb(10.0)
                 .gap(GAP)
                 .items_center()
                 .scroll(ScrollSpec::default())

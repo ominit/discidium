@@ -139,12 +139,12 @@ pub(super) fn face(face: &Face<'_>, size: f32, ring: Color, p: &Palette) -> El {
         .child(status_dot(status, dot, ring, p).absolute(size - dot - 3.0, size - dot - 3.0))
 }
 
-pub(super) fn switch(
+pub(super) fn switch<S: 'static>(
     key: &str,
     label: &str,
     on: bool,
     p: &Palette,
-    toggle: impl Fn(&mut State) + 'static,
+    toggle: impl Fn(&mut S) + 'static,
 ) -> El {
     el().key(key.to_owned())
         .size(40.0, 24.0)
@@ -193,12 +193,12 @@ pub(super) fn menu_item(
     p: &Palette,
 ) -> El {
     let ink = if danger { p.danger_text } else { p.text };
-    let mut item = row()
+    row()
         .key(key.into())
         .w_full()
-        .h(34.0)
+        .h(32.0)
         .px(10.0)
-        .gap(8.0)
+        .gap(10.0)
         .center_y()
         .radius(6.0)
         .hover(p.selected)
@@ -206,6 +206,10 @@ pub(super) fn menu_item(
         .role("menuitem")
         .label(label.to_owned())
         .focusable(true)
+        .child(glyph.map_or_else(
+            || el().size(16.0, 16.0),
+            |glyph| icon(glyph, 16.0).color(if danger { p.danger_text } else { p.muted }),
+        ))
         .child(
             text(label.to_owned())
                 .font(SMALL_STRONG)
@@ -214,16 +218,12 @@ pub(super) fn menu_item(
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
-        );
-    if let Some(glyph) = glyph {
-        item = item.child(icon(glyph, 16.0).color(if danger { p.danger_text } else { p.muted }));
-    }
-    item
+        )
 }
 
 pub(super) fn menu_divider(p: &Palette) -> El {
     el().w_full()
-        .h(9.0)
+        .h(7.0)
         .px(4.0)
         .center()
         .child(el().w_full().h(1.0).fill(p.separator))

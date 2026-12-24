@@ -6,6 +6,7 @@ use rune::credentials::Credentials;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::state::accounts::SavedAccount;
 use crate::state::{Inbox, Wake};
 
 const SERVICE: &str = "discidium";
@@ -15,6 +16,8 @@ const LIST: &str = "accounts";
 struct Saved {
     bot: bool,
     token: String,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 const fn kind(bot: bool) -> AccountKind {
@@ -25,33 +28,40 @@ const fn kind(bot: bool) -> AccountKind {
     }
 }
 
-pub fn decode(label: &str, secret: &[u8]) -> Vec<Account> {
+pub fn decode(label: &str, secret: &[u8]) -> Vec<SavedAccount> {
     if label == LIST {
         return serde_json::from_slice::<Vec<Saved>>(secret)
             .unwrap_or_default()
             .into_iter()
-            .map(|saved| Account {
-                kind: kind(saved.bot),
-                token: saved.token,
+            .map(|saved| SavedAccount {
+                account: Account {
+                    kind: kind(saved.bot),
+                    token: saved.token,
+                },
+                name: saved.name,
             })
             .collect();
     }
     String::from_utf8(secret.to_vec())
         .ok()
-        .map(|token| Account {
-            kind: kind(label == "bot"),
-            token,
+        .map(|token| SavedAccount {
+            account: Account {
+                kind: kind(label == "bot"),
+                token,
+            },
+            name: None,
         })
         .into_iter()
         .collect()
 }
 
-pub fn encode(accounts: &[(AccountKind, String)]) -> Vec<u8> {
+pub fn encode(accounts: Vec<SavedAccount>) -> Vec<u8> {
     let saved: Vec<Saved> = accounts
-        .iter()
-        .map(|(kind, token)| Saved {
-            bot: *kind == AccountKind::Bot,
-            token: token.clone(),
+        .into_iter()
+        .map(|SavedAccount { account, name }| Saved {
+            bot: account.kind == AccountKind::Bot,
+            token: account.token,
+            name,
         })
         .collect();
     serde_json::to_vec(&saved).unwrap_or_default()
@@ -73,16 +83,16 @@ pub fn load(inbox: Sender<Inbox>, wake: Wake) {
     });
 }
 
-pub fn save(accounts: Vec<(AccountKind, String)>) {
-    static WRITER: OnceLock<Sender<Vec<(AccountKind, String)>>> = OnceLock::new();
+pub fn save(accounts: Vec<SavedAccount>) {
+    static WRITER: OnceLock<Sender<Vec<SavedAccount>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
-        let (sender, receiver) = channel::<Vec<(AccountKind, String)>>();
+        let (sender, receiver) = channel::<Vec<SavedAccount>>();
         std::thread::spawn(move || {
             for accounts in receiver {
                 let result = if accounts.is_empty() {
                     Credentials::system().delete(SERVICE).map(|_removed| ())
                 } else {
-                    Credentials::system().write(SERVICE, LIST, &encode(&accounts))
+                    Credentials::system().write(SERVICE, LIST, &encode(accounts))
                 };
                 if let Err(error) = result {
                     warn!(%error, "could not save the tokens");

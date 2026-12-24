@@ -12,6 +12,8 @@ mod updates;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(all(windows, feature = "self-update"))]
+pub use self::install::Setup;
 #[cfg(not(feature = "self-update"))]
 pub use self::off::Updates;
 #[cfg(feature = "self-update")]

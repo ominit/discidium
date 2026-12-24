@@ -1,9 +1,10 @@
 use discidium_replay::Recording;
-use rune::{App, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
 use super::*;
 
+mod accounts;
 mod bots;
 mod images;
 mod members;
@@ -60,7 +61,7 @@ impl Harness {
             api: replay.api_url(),
             remote_auth: replay.gateway_url(),
         });
-        let rt = App::new(crate::spec())
+        let rt = crate::window()
             .init(move || {
                 State::new(Backend {
                     runtime: handle,
@@ -315,7 +316,7 @@ fn login_needs_a_token() {
         .build()
         .unwrap();
     let handle = tokio.handle().clone();
-    let mut rt = App::new(crate::spec())
+    let mut rt = crate::window()
         .init(move || {
             State::new(Backend {
                 runtime: handle,
@@ -1562,48 +1563,6 @@ fn direct_messages_show_when_someone_is_typing() {
                 .any(|item| item.id == ChannelId::new(5000) && item.typing)
         })
     });
-}
-
-#[test]
-fn a_second_account_can_be_added_and_switched_to() {
-    let mut h = Harness::demo();
-    h.frames_until(connected);
-    let first = h.state().client().unwrap().session.id();
-    h.click("status-picker");
-    h.click("add-account");
-    assert!(h.rt.find("cancel-add").is_some());
-    h.click("cancel-add");
-    assert_eq!(
-        h.state().client().map(|client| client.session.id()),
-        Some(first)
-    );
-
-    h.click("status-picker");
-    h.click("add-account");
-    h.click("token");
-    h.rt.key(KeyEvent {
-        key: Key::Text("second-token".into()),
-        mods: Mods::default(),
-    });
-    h.click("login");
-    h.frames_until(connected);
-    let second = h.state().client().unwrap().session.id();
-    assert_ne!(first, second);
-    h.click("status-picker");
-    h.click("account-0");
-    assert_eq!(
-        h.state().client().map(|client| client.session.id()),
-        Some(first)
-    );
-    assert_eq!(h.state().other_accounts().count(), 1);
-
-    h.click("open-settings");
-    h.click("logout");
-    assert_eq!(
-        h.state().client().map(|client| client.session.id()),
-        Some(second)
-    );
-    assert_eq!(h.state().other_accounts().count(), 0);
 }
 
 #[test]
