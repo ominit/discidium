@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod activity;
 mod captcha;
 mod cookies;
@@ -25,22 +27,28 @@ mod switcher;
 mod view;
 mod web_app;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use directories::ProjectDirs;
 use discidium_core::http::WebApp;
 use discidium_replay::{FakeDiscord, Recorder, Recording};
+use discidium_update::{APP_ID, NAME, Updates};
 use rune::{App, AppSpec, ColorScheme};
-use tracing::error;
+use tracing::{error, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::activity::Activity;
 use crate::options::Options;
 use crate::state::{Backend, State, Wake};
 
+fn data_dir() -> Option<PathBuf> {
+    ProjectDirs::from("", "", "discidium").map(|dirs| dirs.data_local_dir().to_owned())
+}
+
 fn main() -> ExitCode {
+    discidium_update::run_if_asked(data_dir);
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
@@ -56,6 +64,9 @@ fn main() -> ExitCode {
 
 fn start() -> Result<(), String> {
     let options = Options::parse(rune::extra_args())?;
+    if let Err(error) = rune_notify::register(&rune_notify::Identity::new(APP_ID, NAME)) {
+        warn!(error, "could not register for notifications");
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -85,12 +96,16 @@ fn start() -> Result<(), String> {
     rune::text::add_font(include_bytes!("../assets/emoji/TwitterColorEmoji.ttf").as_slice());
     let web_app = replay.is_none().then(WebApp::default);
     let app = App::new(spec())
-        .app_id("discidium")
+        .app_id(APP_ID)
         .emoji_family("Twitter Color Emoji")
         .color_scheme(ColorScheme::Dark);
     let handle = app.handle();
     let wake: Wake = Arc::new(move || handle.wake());
+    let data_dir = data_dir().filter(|_| replay.is_none());
     let backend = Backend {
+        updates: data_dir
+            .as_deref()
+            .and_then(|dir| Updates::start(dir, Arc::clone(&wake))),
         runtime: runtime.handle().clone(),
         wake,
         keychain: replay.is_none(),
@@ -99,9 +114,7 @@ fn start() -> Result<(), String> {
         audio: true,
         fetch_images: !demo,
         settings: crate::settings::Store::system(),
-        data_dir: ProjectDirs::from("", "", "discidium")
-            .filter(|_| replay.is_none())
-            .map(|dirs| dirs.data_local_dir().to_owned()),
+        data_dir,
         replay,
         web_app,
         recorder,
@@ -123,7 +136,7 @@ fn load_recording(path: &Path) -> Result<Recording, String> {
 
 pub fn spec() -> AppSpec<State> {
     let mut spec = AppSpec::new(
-        "Discidium",
+        NAME,
         (1200.0, 760.0),
         || unreachable!("the state comes from App::init"),
         view::view,

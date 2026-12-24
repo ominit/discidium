@@ -5,7 +5,7 @@ mod voice;
 use super::controls::{Face, Tone, button, dialog, divider, face, icon_button, strong, switch};
 use crate::format::masked;
 use crate::icons;
-use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TITLE};
+use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
 use crate::settings::Settings;
 use crate::state::{ClientScreen, SettingsPage, State};
 
@@ -139,6 +139,18 @@ fn navigation(s: &State, client: &ClientScreen, current: SettingsPage, p: &Palet
                 .on_press(|s: &mut State| s.logout())
                 .child(icon(&icons::LOG_OUT, 18.0).color(p.danger_text))
                 .child(text("Log out").font(SMALL_STRONG).color(p.danger_text)),
+        )
+        .child(el().grow(1.0))
+        .child(
+            text(format!(
+                "{} {}",
+                discidium_update::NAME,
+                discidium_update::VERSION
+            ))
+            .key("version")
+            .font(TIME)
+            .color(p.faint)
+            .px(10.0),
         )
 }
 

@@ -1,0 +1,34 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-update"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[features]
+self-update = [
+  "dep:futures-util",
+  "dep:jiff",
+  "dep:rune-update",
+  "dep:serde_json",
+  "dep:sigstore-tuf",
+  "dep:sigstore-verify",
+  "dep:tracing",
+  "rune-update/net",
+]
+
+[lints]
+workspace = true
+
+[dependencies]
+futures-util = { optional = true, workspace = true }
+jiff = { optional = true, workspace = true }
+rune-update = { features = ["in-app"], optional = true, workspace = true }
+serde_json = { optional = true, workspace = true }
+sigstore-tuf = { optional = true, workspace = true }
+sigstore-verify = { optional = true, workspace = true }
+tracing = { optional = true, workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+rune-update = { features = ["win-install"], optional = true, workspace = true }

@@ -40,13 +40,14 @@ fn explain(action: &str) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn view(action: &str, p: &Palette) -> El {
+pub(super) fn view(action: &str, update: Option<El>, p: &Palette) -> El {
     let (title, detail) = explain(action);
     col()
         .key("locked")
         .w_full()
         .h_full()
         .center()
+        .gap(32.0)
         .fill(p.rail)
         .child(
             col()
@@ -95,4 +96,5 @@ pub(super) fn view(action: &str, p: &Palette) -> El {
                         ),
                 ),
         )
+        .children(update)
 }

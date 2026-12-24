@@ -26,6 +26,7 @@ mod settings;
 mod sidebar;
 mod status_menu;
 mod switcher;
+mod updating;
 
 use std::sync::OnceLock;
 
@@ -66,7 +67,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .fill(p.rail)
             .child(controls::spinner(28.0, p))
             .child(text("Starting").font(BODY).color(p.muted)),
-        Screen::Login(form) => login::view(form, s.can_use_password(), p),
+        Screen::Login(form) => login::view(form, s.can_use_password(), updating::card(s, p), p),
         Screen::Client(client) => screen(s, client, window_width(cx), p),
     }
 }
@@ -78,7 +79,7 @@ fn window_width(cx: &Cx<State>) -> f32 {
 
 fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
     if let Some(action) = &client.snapshot.required_action {
-        return locked::view(action, p);
+        return locked::view(action, updating::card(s, p), p);
     }
     let mut root = row()
         .key(ROOT)
@@ -93,6 +94,7 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .children(context::view(client, p))
         .children(message_menu::view(client, &s.images, p))
         .children(client.status_menu.then(|| status_menu::view(s, client, p)))
+        .children(updating::view(s, p))
         .children(client.emoji.as_ref().map(|panel| {
             let user = client.session.kind() == discidium_core::AccountKind::User;
             emoji::view(panel, user, &s.images, p)

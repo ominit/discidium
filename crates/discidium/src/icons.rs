@@ -26,6 +26,7 @@ icons! {
     CROWN = "crown",
     DEAFENED = "headphone-off",
     DESKTOP = "monitor",
+    DOWNLOAD = "download",
     EMOJI = "smile",
     EXTERNAL = "external-link",
     EYE = "eye",
@@ -58,6 +59,7 @@ icons! {
     PLUS = "plus",
     PUZZLE = "puzzle",
 
+    RELOAD = "refresh-cw",
     REPLY = "reply",
     SEARCH = "search",
     SEND = "send",

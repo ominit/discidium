@@ -9,6 +9,7 @@ members = [
   "crates/discidium-model",
   "crates/discidium-net",
   "crates/discidium-replay",
+  "crates/discidium-update",
   "crates/discidium-voice",
 ]
 resolver = "3"
@@ -106,10 +107,12 @@ discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
 discidium-net = { path = "crates/discidium-net" }
 discidium-replay = { path = "crates/discidium-replay" }
+discidium-update = { path = "crates/discidium-update" }
 discidium-voice = { path = "crates/discidium-voice" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
+rune-update = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 
 axum = { default-features = false, features = [
   "http1",
@@ -158,6 +161,12 @@ rustls-native-certs = "0.8.5"
 serde = { features = ["derive"], version = "1.0.229" }
 serde_json = { features = ["preserve_order", "raw_value"], version = "1.0.157" }
 sha2 = "0.11.3"
+sigstore-tuf = { default-features = false, features = [
+  "aws-lc-rs",
+], version = "0.18.0" }
+sigstore-verify = { default-features = false, features = [
+  "aws-lc-rs",
+], version = "0.18.0" }
 sonora = "0.3.0"
 str0m = { default-features = false, features = [
   "rust-crypto",

@@ -33,3 +33,205 @@ jobs:
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-targets --all-features
+  package:
+    name: package (${{ matrix.name }})
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            options: --format win-setup,win-zip
+            rustflags: -C target-feature=+crt-static
+          - name: linux
+            os: ubuntu-22.04
+            options: --format appimage --icon crates/discidium/assets/icon/icon.svg --category Network;InstantMessaging
+          - name: mac-apple-silicon
+            os: macos-26-intel
+            options: --format app-zip,dmg --icon crates/discidium/assets/icon/icon.icns --category public.app-category.social-networking --target aarch64-apple-darwin
+          - name: mac-intel
+            os: macos-26-intel
+            options: --format app-zip,dmg --icon crates/discidium/assets/icon/icon.icns --category public.app-category.social-networking --target x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      DISCIDIUM_VERSION: 0.1.${{ github.run_number }}
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      OPTIONS: ${{ matrix.options }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+        with:
+          cache-on-failure: true
+          key: ${{ matrix.name }}
+      - if: runner.os == 'Linux'
+        env:
+          TOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+          cd "$RUNNER_TEMP"
+          curl -sSfLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -sSfLo appimage-runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum --check <<< "$TOOL_SHA256  appimagetool"
+          sha256sum --check <<< "$RUNTIME_SHA256  appimage-runtime"
+          chmod +x appimagetool
+          {
+            echo "APPIMAGETOOL=$PWD/appimagetool"
+            echo "APPIMAGE_RUNTIME_FILE=$PWD/appimage-runtime"
+            echo "APPIMAGE_EXTRACT_AND_RUN=1"
+          } >> "$GITHUB_ENV"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm --no-progress --yes
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
+      - name: Install Rune's packager
+        run: |
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-cli
+      - run: |
+          read -ra options <<< "$OPTIONS"
+          rune bundle --package discidium --features self-update --version "$DISCIDIUM_VERSION" --out-dir bundle "${options[@]}"
+      - name: Install, run and uninstall it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = "$env:LOCALAPPDATA\Programs\Discidium"
+          $app = "$root\discidium.exe"
+          function Run($file, $arguments) {
+            $process = Start-Process $file -ArgumentList $arguments -PassThru -Wait
+            if ($process.ExitCode -ne 0) { throw "$file $arguments exited with $($process.ExitCode)" }
+          }
+          Run (Get-Item bundle\*-setup.exe).FullName '--quiet --no-launch'
+          $version = (& $app --version | Out-String).Trim()
+          if ($version -ne "discidium $env:DISCIDIUM_VERSION (stable)") { throw "wrong version: $version" }
+          if ((Get-Content -Raw -Encoding Latin1 $app) -match '(VCRUNTIME|MSVCP)\d+[_\d]*\.dll') { throw "it needs $($Matches[0]), which not every PC has" }
+          $running = Start-Process $app -ArgumentList '--replay demo' -PassThru
+          if ($running.WaitForExit(10000)) { throw "it closed by itself with $($running.ExitCode)" }
+          $running.Kill()
+          $running.WaitForExit()
+          Run $app '--uninstall --quiet'
+          for ($i = 0; (Test-Path $app) -and $i -lt 30; $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { throw 'uninstalling left the app behind' }
+      - name: Run it
+        if: matrix.name == 'linux'
+        run: |
+          app=$(echo bundle/*.AppImage)
+          [ "$("$app" --version)" = "discidium $DISCIDIUM_VERSION (stable)" ]
+          status=0
+          timeout 10 xvfb-run --auto-servernum "$app" --replay demo || status=$?
+          [ "$status" = 124 ]
+      - name: Run it
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k bundle/*.app.zip "$RUNNER_TEMP/app"
+          hdiutil attach bundle/*.dmg -mountpoint "$RUNNER_TEMP/dmg"
+          for app in "$RUNNER_TEMP"/{app,dmg}/Discidium.app; do
+            codesign --verify --strict --deep "$app"
+          done
+          if [ "$(lipo -archs "$app/Contents/MacOS/discidium")" = "$(uname -m)" ]; then
+            [ "$("$app/Contents/MacOS/discidium" --version)" = "discidium $DISCIDIUM_VERSION (stable)" ]
+            "$app/Contents/MacOS/discidium" --replay demo &
+            sleep 10
+            kill $!
+          fi
+          hdiutil detach "$RUNNER_TEMP/dmg" -force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.name }}
+          path: |
+            bundle/*.AppImage
+            bundle/*.bundle.json
+            bundle/*.dmg
+            bundle/*.exe
+            bundle/*.zip
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    needs: [test, package]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bundle-*
+          path: bundles
+      - name: List what changed
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v0.1.*' 2>/dev/null || true)
+          range=${last:-HEAD^}..HEAD
+          git log --format='- %s' --perl-regexp --author='^(?!dependabot)' "$range" > notes.md
+          if [ -n "$(git log --format=%h --author='^dependabot' "$range")" ]; then
+            echo '- Updated the libraries and tools Discidium is built with' >> notes.md
+          fi
+          cat notes.md
+      - name: Describe the update
+        run: |
+          jq --slurp --rawfile notes notes.md --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" '{
+            schema: 1,
+            app: "discidium",
+            artifact: "discidium",
+            channel: "stable",
+            sequence: (env.GITHUB_RUN_NUMBER | tonumber),
+            release: {
+              version: env.VERSION,
+              rollout_percent: 100,
+              notes: $notes,
+              targets: (map(.artifacts[]) | map(select(.target_key) | {
+                key: (.target_key | sub("darwin-aarch64-dmg"; "macos-arm64-dmg") | sub("darwin-x86_64-dmg"; "macos-x64-dmg")),
+                value: {url: "\($url)/\(.path | sub(".*[/\\\\]"; ""))", size: .bytes, sha256}
+              }) | from_entries)
+            }
+          }' bundles/*/discidium.bundle.json > update.json
+          mkdir targets
+          jq -r '.release.targets | keys[]' update.json | while read -r target; do
+            jq -j --arg target "$target" '.release.targets[$target] as $file | [
+              "rune-update-v1", "target", .app, .artifact, .channel, .sequence,
+              .release.version, $target, $file.size, "sha256:\($file.sha256)"
+            ][] | "\(.)\u0000"' update.json > "targets/$target"
+          done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
+        with:
+          subject-path: |
+            bundles/*/*.AppImage
+            bundles/*/*.dmg
+            bundles/*/*.exe
+            bundles/*/*.zip
+            targets/*
+      - name: Add GitHub's signature
+        env:
+          SIGNATURE: ${{ steps.attest.outputs.bundle-path }}
+        run: jq --rawfile signature "$SIGNATURE" '.release.targets[].signature = $signature' update.json > latest.json
+      - name: Check that installed copies accept it
+        run: DISCIDIUM_RELEASE="$PWD/latest.json" cargo test --locked --package discidium-update --features self-update -- --ignored
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Discidium $VERSION" --notes-file notes.md --latest \
+            bundles/*/*.{AppImage,dmg,exe,zip} latest.json

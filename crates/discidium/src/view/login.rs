@@ -6,7 +6,7 @@ use rune::{Color, Cursor, El, TextEdit, col, el, row, text, text_input};
 use crate::palette::{BODY, HEADLINE, LABEL, NAME, Palette, SMALL};
 use crate::state::{LoginForm, SecondStep, SignIn, State};
 
-pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
+pub fn view(form: &LoginForm, can_use_password: bool, update: Option<El>, p: &Palette) -> El {
     let mut card = col().w(376.0).gap(16.0);
     card = match (&form.second, form.method) {
         (Some(second), SignIn::Password) => second_step(card, form, second, p),
@@ -46,7 +46,14 @@ pub fn view(form: &LoginForm, can_use_password: bool, p: &Palette) -> El {
     if let Some(code) = &form.code {
         panel = panel.child(code::view(code, p));
     }
-    col().w_full().h_full().center().fill(p.rail).child(panel)
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(16.0)
+        .fill(p.rail)
+        .child(panel)
+        .children(update)
 }
 
 fn password(card: El, form: &LoginForm, p: &Palette) -> El {

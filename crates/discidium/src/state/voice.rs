@@ -50,7 +50,7 @@ impl CallAudio for Speakers {
 }
 
 impl State {
-    fn everyone(&self) -> impl Iterator<Item = &ClientScreen> {
+    pub(super) fn everyone(&self) -> impl Iterator<Item = &ClientScreen> {
         self.client().into_iter().chain(self.other_accounts())
     }
 

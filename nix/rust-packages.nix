@@ -7,6 +7,13 @@
     ...
   }: let
     crate = baseline.crates.discidium;
+    desktopItem = pkgs.makeDesktopItem {
+      name = "io.github.ominit.discidium";
+      desktopName = "Discidium";
+      exec = "discidium";
+      icon = "io.github.ominit.discidium";
+      categories = ["Network" "InstantMessaging"];
+    };
     discidium =
       pkgs.runCommand "discidium-${crate.version}" {
         nativeBuildInputs = [pkgs.makeBinaryWrapper];
@@ -18,6 +25,8 @@
           --set-default SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${
           lib.optionalString (runtimeLibraries != []) "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}"
         }
+        install -Dm644 ${../crates/discidium/assets/icon/icon.svg} "$out/share/icons/hicolor/scalable/apps/io.github.ominit.discidium.svg"
+        ln -s ${desktopItem}/share/applications "$out/share/applications"
       '';
   in {
     packages = {

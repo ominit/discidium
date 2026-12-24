@@ -11,6 +11,7 @@ mod pickers;
 mod preferences;
 mod rail;
 mod screens;
+mod updating;
 mod voice;
 
 struct Harness {
@@ -73,6 +74,7 @@ impl Harness {
                     data_dir,
                     replay: Some(replay),
                     recorder: None,
+                    updates: None,
                     web_app,
                 })
             })
@@ -317,6 +319,7 @@ fn login_needs_a_token() {
                 data_dir: None,
                 replay: None,
                 recorder: None,
+                updates: None,
                 web_app: None,
             })
         })
@@ -515,6 +518,7 @@ fn plugin_settings_survive_a_restart() {
             data_dir: None,
             replay: None,
             recorder: None,
+            updates: None,
             web_app: None,
         })
     };

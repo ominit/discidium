@@ -6,6 +6,9 @@ publish = false
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+self-update = ["discidium-update/self-update"]
+
 [lints]
 workspace = true
 
@@ -16,6 +19,7 @@ discidium-audio = { workspace = true }
 discidium-core = { workspace = true }
 discidium-dnd-idle = { workspace = true }
 discidium-replay = { workspace = true }
+discidium-update = { workspace = true }
 emojis = { workspace = true }
 fastrand = { workspace = true }
 jiff = { workspace = true }
@@ -34,5 +38,16 @@ tracing-subscriber = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
 
+[build-dependencies]
+rune-update = { features = ["win-resources"], workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[package.metadata.rune.bundle]
+bin = "discidium"
+icon = "assets/icon/icon.ico"
+id = "io.github.ominit.discidium"
+mic = true
+name = "Discidium"
+publisher = "ominit"

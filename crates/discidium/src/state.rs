@@ -14,6 +14,7 @@ use discidium_core::{
 };
 use discidium_dnd_idle::DndIdle;
 use discidium_replay::{FakeDiscord, Recorder};
+use discidium_update::Updates;
 use jiff::ZonedDateTime;
 use rune::{TextEdit, Tx};
 use tokio::runtime::Handle;
@@ -288,6 +289,7 @@ pub struct Backend {
     pub data_dir: Option<PathBuf>,
     pub replay: Option<FakeDiscord>,
     pub recorder: Option<Arc<Recorder>>,
+    pub updates: Option<Updates>,
     pub web_app: Option<WebApp>,
 }
 
@@ -320,12 +322,13 @@ pub struct State {
     conversations: conversations::Saved,
     awaiting_properties: Option<Vec<PendingSession>>,
     pub voice: voice::Desk,
+    pub updating: updating::Updating,
     goodbye: Option<mpsc::Sender<Infallible>>,
     goodbyes: mpsc::Receiver<Infallible>,
 }
 
 impl State {
-    pub fn new(backend: Backend) -> Self {
+    pub fn new(mut backend: Backend) -> Self {
         let (inbox_tx, inbox) = channel();
         let properties = ClientProperties::detect();
         let transport = Transport::browser(
@@ -346,6 +349,7 @@ impl State {
             transport.clone().filter(|_| backend.fetch_images),
         );
         let settings = backend.settings.load();
+        let updating = updating::Updating::new(backend.updates.take());
         let conversations = conversations::Saved::load(
             backend
                 .data_dir
@@ -375,6 +379,7 @@ impl State {
             last_input: None,
             awaiting_properties: None,
             voice: voice::Desk::default(),
+            updating,
             goodbye: Some(goodbye),
             goodbyes,
             conversations,
@@ -463,6 +468,7 @@ impl State {
 
     pub fn window_focus(&mut self, focused: bool) {
         self.liveness.set_focused(focused, unix_ms());
+        self.updating.focus(focused);
     }
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
@@ -474,6 +480,7 @@ impl State {
         changed |= self.previews_ready();
         self.open_captcha(tx);
         self.close_audio_when_due(tx);
+        changed |= self.updating.poll(tx);
         let input = rune::last_input();
         if input != self.last_input {
             self.last_input = input;
@@ -1142,6 +1149,7 @@ impl State {
     }
 
     pub fn quit(&mut self) {
+        self.updating.quitting();
         if let Some((client, _)) = self.call() {
             client.session.leave_call();
         }
@@ -1156,6 +1164,7 @@ impl State {
         if said.is_err() {
             warn!("quit before Discord was told");
         }
+        self.updating.finish_quitting();
     }
 
     pub fn logout(&mut self) {
@@ -1545,4 +1554,5 @@ pub mod search;
 mod status;
 #[cfg(test)]
 mod tests;
+mod updating;
 mod voice;
