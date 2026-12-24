@@ -3,11 +3,11 @@ use discidium_core::OutgoingFile;
 use super::*;
 
 fn fake(h: &Harness) -> &FakeDiscord {
-    h.rt.state.backend.replay.as_ref().unwrap()
+    h.state().backend.replay.as_ref().unwrap()
 }
 
 fn client(h: &Harness) -> &ClientScreen {
-    h.rt.state.client().unwrap()
+    h.state().client().unwrap()
 }
 
 fn asked_for_messages(rt: &Runtime<State>) -> bool {
@@ -40,7 +40,7 @@ fn a_locked_account_says_so_and_waits_for_discord() {
             .iter()
             .any(|text| text.contains("Verify a phone number"))
     );
-    h.rt.state.select_guild(GuildId::new(2000));
+    h.change(|state| state.select_guild(GuildId::new(2000)));
     settle(&mut h);
     assert!(!asked_for_messages(&h.rt));
 
@@ -87,9 +87,9 @@ fn going_back_to_a_server_opens_the_last_channel() {
 #[test]
 fn opening_the_same_channel_keeps_the_draft() {
     let mut h = in_general();
-    h.rt.state.composer_field().insert("half a thought");
+    h.change(|state| state.composer_field().insert("half a thought"));
     h.click("channel-2101");
-    assert_eq!(h.rt.state.composer_field().text, "half a thought");
+    assert_eq!(h.state().client().unwrap().composer.text, "half a thought");
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn attached_files_wait_for_enter() {
     let drop = dir.path().join("drop.txt");
     std::fs::write(&keep, "keep").unwrap();
     std::fs::write(&drop, "drop").unwrap();
-    h.rt.state.stage(vec![keep, drop]);
+    h.change(|state| state.stage(vec![keep, drop]));
     h.rt.frame(0.0);
     let ids: Vec<u64> = client(&h).files.iter().map(|file| file.id).collect();
     h.click(&format!("unstage-{}", ids[1]));
@@ -108,8 +108,8 @@ fn attached_files_wait_for_enter() {
     assert_eq!(client(&h).files[0].name, "keep.txt");
     assert!(posted(&h.rt, "POST", "/channels/2101/messages").is_empty());
 
-    h.rt.state.composer_field().insert("here");
-    h.rt.state.send();
+    h.change(|state| state.composer_field().insert("here"));
+    h.change(|state| state.send());
     assert!(client(&h).files.is_empty());
     h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/messages").is_empty());
     let sent = posted(&h.rt, "POST", "/channels/2101/messages").remove(0);
@@ -121,8 +121,8 @@ fn attached_files_wait_for_enter() {
 #[test]
 fn a_pasted_image_is_staged_with_a_preview() {
     let mut h = in_general();
-    h.rt.state.stage_image(vec![1, 2, 3]);
-    let staged = std::mem::take(&mut h.rt.state.client_mut().unwrap().files);
+    h.change(|state| state.stage_image(vec![1, 2, 3]));
+    let staged = h.change(|state| std::mem::take(&mut state.client_mut().unwrap().files));
     assert!(staged[0].preview.is_some());
     let files = files::outgoing(staged);
     assert!(matches!(&files[0], OutgoingFile::Ready(file) if file.bytes == [1, 2, 3]));
@@ -184,8 +184,8 @@ fn a_status_picked_on_another_client_is_followed() {
         .iter()
         .filter(|payload| payload["op"] == 3)
         .count();
-    h.rt.state.report_presence();
-    h.rt.state.report_presence();
+    h.state().report_presence();
+    h.state().report_presence();
     settle(&mut h);
     let after = fake(&h)
         .sent()

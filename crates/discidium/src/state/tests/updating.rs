@@ -20,7 +20,7 @@ fn the_button_shows_up_only_when_there_is_an_update() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     assert!(h.rt.find("update").is_none());
-    h.rt.state.updating.show(ready());
+    h.change(|state| state.updating.show(ready()));
     h.click("update");
     h.frames_until(|rt| rt.find("restart-to-update").is_some());
     assert!(shows(&h, "Discidium 0.1.8 is ready"));
@@ -37,7 +37,7 @@ fn the_button_shows_up_only_when_there_is_an_update() {
 fn escape_closes_the_update_menu() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    h.rt.state.updating.show(ready());
+    h.change(|state| state.updating.show(ready()));
     h.click("update");
     h.frames_until(|rt| rt.find("update-menu").is_some());
     h.rt.key(KeyEvent {
@@ -52,8 +52,8 @@ fn unsent_messages_are_pointed_out_before_restarting() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("guild-2000");
-    h.rt.state.client_mut().unwrap().composer = TextEdit::new("half a thought");
-    h.rt.state.updating.show(ready());
+    h.change(|state| state.client_mut().unwrap().composer = TextEdit::new("half a thought"));
+    h.change(|state| state.updating.show(ready()));
     h.click("update");
     h.frames_until(|rt| rt.find("unsent-warning").is_some());
 }
@@ -68,11 +68,11 @@ fn a_call_is_never_interrupted() {
         let call = rt.state.call_here();
         call.is_some_and(|call| call.channel == LOUNGE)
     });
-    h.rt.state.updating.show(ready());
+    h.change(|state| state.updating.show(ready()));
     h.click("update");
     h.frames_until(|rt| rt.find("after-call").is_some());
     assert!(h.rt.find("restart-to-update").is_none());
-    h.rt.state.leave_voice();
+    h.change(|state| state.leave_voice());
     h.frames_until(|rt| rt.find("restart-to-update").is_some());
 }
 
@@ -80,8 +80,8 @@ fn a_call_is_never_interrupted() {
 fn an_update_can_be_installed_without_logging_in() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    h.rt.state.show_login(Some("Discord said no".to_owned()));
-    h.rt.state.updating.show(ready());
+    h.change(|state| state.show_login(Some("Discord said no".to_owned())));
+    h.change(|state| state.updating.show(ready()));
     h.frames_until(|rt| rt.find("restart-to-update").is_some());
 }
 
@@ -89,9 +89,11 @@ fn an_update_can_be_installed_without_logging_in() {
 fn a_failed_update_explains_itself() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    h.rt.state
-        .updating
-        .show(Update::Failed("the disk is full".to_owned()));
+    h.change(|state| {
+        state
+            .updating
+            .show(Update::Failed("the disk is full".to_owned()))
+    });
     h.click("update");
     h.frames_until(|rt| rt.find("restart-to-update").is_some());
     assert!(shows(&h, "the disk is full"));
@@ -102,9 +104,11 @@ fn a_failed_update_explains_itself() {
 fn an_update_that_has_to_be_downloaded_by_hand_never_mentions_restarting() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    h.rt.state.updating.show(Update::Elsewhere {
-        version: "0.1.8".to_owned(),
-        changes: vec!["Fix calls on Macs".to_owned()],
+    h.change(|state| {
+        state.updating.show(Update::Elsewhere {
+            version: "0.1.8".to_owned(),
+            changes: vec!["Fix calls on Macs".to_owned()],
+        })
     });
     h.click("update");
     h.frames_until(|rt| rt.find("download-update").is_some());

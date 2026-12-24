@@ -12,12 +12,12 @@ fn sent(h: &mut Harness) -> serde_json::Value {
 #[test]
 fn picking_a_gif_sends_its_link_and_tells_discord() {
     let mut h = in_general();
-    h.rt.state.composer_field().insert("half a thought");
+    h.change(|state| state.composer_field().insert("half a thought"));
     h.click("gif-button");
     h.frames_until(|rt| rt.find("gif-category-0").is_some());
     h.click("gif-category-0");
     h.frames_until(|rt| rt.find("gif-0").is_some());
-    let requests = h.rt.state.backend.replay.as_ref().unwrap().requests();
+    let requests = h.state().backend.replay.as_ref().unwrap().requests();
     assert!(requests.iter().any(|request| {
         request
             .path
@@ -28,7 +28,7 @@ fn picking_a_gif_sends_its_link_and_tells_discord() {
     h.frames_until(|rt| !posted(rt, "POST", "/gifs/select").is_empty());
     let picked = posted(&h.rt, "POST", "/gifs/select").remove(0);
     assert_eq!(picked, json!({"id": "1", "q": "cats"}));
-    assert_eq!(h.rt.state.composer_field().text, "half a thought");
+    assert_eq!(h.state().client().unwrap().composer.text, "half a thought");
     assert!(h.rt.find("emoji-panel").is_none());
 }
 
@@ -37,18 +37,18 @@ fn typing_searches_for_gifs() {
     let mut h = in_general();
     h.click("gif-button");
     h.frames_until(|rt| rt.find("gif-category-0").is_some());
-    h.rt.state.emoji_field().insert("crab");
+    h.change(|state| state.emoji_field().insert("crab"));
     h.frames_until(|rt| rt.find("gif-0").is_some());
-    let searches =
-        h.rt.state
-            .backend
-            .replay
-            .as_ref()
-            .unwrap()
-            .requests()
-            .iter()
-            .filter(|request| request.path.starts_with("/gifs/search"))
-            .count();
+    let searches = h
+        .state()
+        .backend
+        .replay
+        .as_ref()
+        .unwrap()
+        .requests()
+        .iter()
+        .filter(|request| request.path.starts_with("/gifs/search"))
+        .count();
     assert_eq!(searches, 1);
 }
 
@@ -101,13 +101,13 @@ fn friends_can_be_searched_and_removed_from_the_menu() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.frames_until(|rt| rt.find("friend-1002").is_some());
-    h.rt.state.friend_search().insert("gra");
+    h.change(|state| state.friend_search().insert("gra"));
     h.click("friend-search");
     assert!(h.rt.find("friend-1001").is_none());
     h.click("friend-more-1002");
     h.click("friend-remove");
     assert_eq!(
-        h.rt.state.client().unwrap().confirm,
+        h.state().client().unwrap().confirm,
         Some(Confirm::Unfriend(UserId::new(1002)))
     );
 }
@@ -154,7 +154,7 @@ fn categories_are_only_asked_for_once() {
         h.click("gif-button");
         assert!(h.rt.find("emoji-panel").is_none());
     }
-    let requests = h.rt.state.backend.replay.as_ref().unwrap().requests();
+    let requests = h.state().backend.replay.as_ref().unwrap().requests();
     let asked = requests
         .iter()
         .filter(|request| request.path.starts_with("/gifs/trending?"));
@@ -164,12 +164,12 @@ fn categories_are_only_asked_for_once() {
 #[test]
 fn an_emoji_name_turns_into_the_emoji() {
     let mut h = in_general();
-    h.rt.state.composer_field().insert("nice :fire");
-    h.rt.state.composer_changed();
-    h.rt.state.composer_field().insert(":");
-    h.rt.state.composer_changed();
-    assert_eq!(h.rt.state.composer_field().text, "nice 🔥");
-    h.rt.state.composer_field().insert(" :wave: :ferris:");
-    h.rt.state.send();
+    h.change(|state| state.composer_field().insert("nice :fire"));
+    h.change(|state| state.composer_changed());
+    h.change(|state| state.composer_field().insert(":"));
+    h.change(|state| state.composer_changed());
+    assert_eq!(h.state().client().unwrap().composer.text, "nice 🔥");
+    h.change(|state| state.composer_field().insert(" :wave: :ferris:"));
+    h.change(|state| state.send());
     assert_eq!(sent(&mut h)["content"], "nice 🔥 👋 <:ferris:7002>");
 }

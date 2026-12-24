@@ -16,7 +16,7 @@ fn emoji_replace_their_names_once_downloaded() {
         let name = "a_name_so_long_that_it_must_wrap";
         format!("<:{name}:{id}>").repeat(12)
     };
-    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+    h.state().backend.replay.as_ref().unwrap().dispatch(
         "MESSAGE_CREATE",
         json!({
             "id": "3160", "channel_id": "2101", "type": 0, "timestamp": "",
@@ -33,7 +33,7 @@ fn emoji_replace_their_names_once_downloaded() {
     h.rt.frame(0.5);
     for id in 1..=4 {
         let named = height(&h.rt, "msg-3160");
-        h.rt.state
+        h.state()
             .inbox_tx
             .send(Inbox::Avatar {
                 url: Emoji::url_for(id, false),
@@ -54,7 +54,7 @@ fn emoji_replace_their_names_once_downloaded() {
 fn long_links_stay_inside_the_chat() {
     let mut h = in_general();
     let mut send = |id: &str, content: String| {
-        h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+        h.state().backend.replay.as_ref().unwrap().dispatch(
             "MESSAGE_CREATE",
             json!({
                 "id": id, "channel_id": "2101", "type": 0, "timestamp": "", "content": content,

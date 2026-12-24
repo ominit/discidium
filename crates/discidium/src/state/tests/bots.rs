@@ -3,21 +3,23 @@ use super::*;
 fn bot(data: &std::path::Path) -> Harness {
     let mut h = Harness::build_in(Recording::demo(), None, Some(data.to_owned()));
     h.frames_until(connected);
-    h.rt.state.screen = Screen::Starting;
-    h.rt.state.backend.replay.as_ref().unwrap().respond(
+    h.change(|state| state.screen = Screen::Starting);
+    h.state().backend.replay.as_ref().unwrap().respond(
         "GET",
         "/applications/@me",
         200,
         json!({"flags": 0}),
     );
-    h.rt.state.start_session(
-        Account {
-            kind: AccountKind::Bot,
-            token: "bot".to_owned(),
-        },
-        false,
-        true,
-    );
+    h.change(|state| {
+        state.start_session(
+            Account {
+                kind: AccountKind::Bot,
+                token: "bot".to_owned(),
+            },
+            false,
+            true,
+        )
+    });
     h.frames_until(connected);
     h
 }
@@ -36,7 +38,7 @@ fn is_listed(rt: &Runtime<State>) -> bool {
 fn a_bot_keeps_its_conversations_after_a_restart() {
     let data = tempfile::tempdir().unwrap();
     let mut h = bot(data.path());
-    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+    h.state().backend.replay.as_ref().unwrap().dispatch(
         "MESSAGE_CREATE",
         json!({"id": "8801", "channel_id": "8800", "content": "hi bot", "type": 0,
             "author": {"id": "1001", "username": "ada"},
@@ -56,7 +58,7 @@ fn a_bot_keeps_its_conversations_after_a_restart() {
             .iter()
             .any(|request| request.path == "/channels/8800")
     });
-    h.rt.state.close_dm(ChannelId::new(8800));
+    h.change(|state| state.close_dm(ChannelId::new(8800)));
     assert!(!std::fs::read_to_string(&file).unwrap().contains("8800"));
     assert!(!is_listed(&h.rt));
 }
@@ -83,7 +85,7 @@ fn a_bot_finds_someone_by_name_and_opens_their_dm() {
     let channels = "/users/@me/channels";
     let opened = json!({"id": "8900", "type": 1,
         "recipients": [{"id": "77", "username": "zelda"}]});
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.respond("POST", channels, 200, opened);
     h.click("new-conversation");
     h.rt.key(KeyEvent {
@@ -96,7 +98,7 @@ fn a_bot_finds_someone_by_name_and_opens_their_dm() {
             |payload: &serde_json::Value| payload["op"] == 8 && payload["d"]["query"] == "zel";
         fake.sent().iter().any(asked)
     });
-    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+    h.state().backend.replay.as_ref().unwrap().dispatch(
         "GUILD_MEMBERS_CHUNK",
         json!({"guild_id": "2000", "chunk_index": 0, "chunk_count": 1, "members": [
             {"user": {"id": "77", "username": "zelda"}, "roles": []},

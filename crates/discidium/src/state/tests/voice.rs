@@ -31,7 +31,7 @@ fn voice_states(rt: &Runtime<State>) -> Vec<serde_json::Value> {
 #[test]
 fn clicking_a_voice_channel_joins_it() {
     let mut h = in_lounge();
-    assert_eq!(h.rt.state.client().unwrap().channel, Some(LOUNGE));
+    assert_eq!(h.state().client().unwrap().channel, Some(LOUNGE));
     assert!(h.texts().iter().any(|text| text == "Voice connected"));
     assert!(h.texts().iter().any(|text| text == "Lounge in Rust Corner"));
     h.frames_until(|rt| rt.find("caller-1000").is_some());
@@ -56,7 +56,7 @@ fn the_chat_button_opens_the_channel_without_joining() {
     h.click("guild-2000");
     h.click("chat-2201");
     h.frames_until(|rt| rt.state.client().unwrap().channel == Some(LOUNGE));
-    assert!(h.rt.state.call().is_none());
+    assert!(h.state().call().is_none());
     assert!(voice_states(&h.rt).is_empty());
 }
 
@@ -80,13 +80,13 @@ fn muting_and_deafening_tell_the_call() {
 #[test]
 fn being_kicked_ends_the_call_and_says_so() {
     let mut h = in_lounge();
-    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+    h.state().backend.replay.as_ref().unwrap().dispatch(
         "VOICE_STATE_UPDATE",
         json!({"guild_id": "2000", "channel_id": null, "user_id": "1000",
             "session_id": "demo-session"}),
     );
     h.frames_until(|rt| rt.find("notice").is_some());
-    assert!(h.rt.state.call().is_none());
+    assert!(h.state().call().is_none());
     assert!(h.rt.find("call-strip").is_none());
 }
 
@@ -97,18 +97,20 @@ fn shows_who_is_talking() {
         user: Some(UserId::new(1001)),
         on,
     };
-    h.rt.state.audio_event(talk(true));
-    h.rt.state.audio_event(AudioEvent::Talking {
-        user: None,
-        on: true,
+    h.change(|state| state.audio_event(talk(true)));
+    h.change(|state| {
+        state.audio_event(AudioEvent::Talking {
+            user: None,
+            on: true,
+        })
     });
-    let talking = h.rt.state.voice.talking.iter().copied();
+    let talking = h.state().voice.talking.iter().copied();
     assert_eq!(
         talking.collect::<Vec<_>>(),
         [UserId::new(1000), UserId::new(1001)]
     );
-    h.rt.state.audio_event(talk(false));
-    assert_eq!(h.rt.state.voice.talking.len(), 1);
+    h.change(|state| state.audio_event(talk(false)));
+    assert_eq!(h.state().voice.talking.len(), 1);
 }
 
 #[test]
@@ -117,10 +119,10 @@ fn each_person_has_their_own_volume() {
     h.click("caller-1001");
     h.frames_until(|rt| rt.find("profile-volume").is_some());
     h.click("profile-volume");
-    let volume = h.rt.state.volume_of(UserId::new(1001));
+    let volume = h.state().volume_of(UserId::new(1001));
     assert_eq!(volume, 100);
-    h.rt.state.set_volume(UserId::new(1001), 40);
-    let audio = h.rt.state.settings.voice.audio(64_000, false);
+    h.change(|state| state.set_volume(UserId::new(1001), 40));
+    let audio = h.state().settings.voice.audio(64_000, false);
     assert!((audio.volumes[&UserId::new(1001)] - 0.4).abs() < 0.001);
     assert!(h.rt.find("profile-volume").is_some());
 }
@@ -135,19 +137,19 @@ fn voice_settings_can_be_changed() {
     h.rt.pointer_down(x + 60.0, y);
     h.rt.pointer_up(x + 60.0, y);
     h.rt.frame(0.0);
-    let volume = h.rt.state.settings.voice.output_volume;
+    let volume = h.state().settings.voice.output_volume;
     assert!((150..=180).contains(&volume), "{volume}");
     h.click("automatic-sensitivity");
-    assert_eq!(h.rt.state.settings.voice.sensitivity, Some(-50));
+    assert_eq!(h.state().settings.voice.sensitivity, Some(-50));
     h.frames_until(|rt| rt.find("sensitivity").is_some());
 }
 
 #[test]
 fn quitting_during_a_call_says_goodbye_first() {
     let mut h = in_lounge();
-    h.rt.state.quit();
+    h.change(|state| state.quit());
     assert_eq!(
-        h.rt.state.goodbyes.try_recv(),
+        h.change(|state| state.goodbyes.try_recv()),
         Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
     );
 }

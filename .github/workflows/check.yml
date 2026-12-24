@@ -96,7 +96,19 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          mkdir "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/hdiutil" <<'EOF'
+          #!/bin/bash
+          # Rune lets hdiutil guess the size of the disk image, and the app doesn't always fit in its guess.
+          if [ "$1" = create ]; then
+            set -- create -size 512m "${@:2}"
+          fi
+          exec /usr/bin/hdiutil "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/hdiutil"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           cache-directories: '!~/.cargo/git'

@@ -82,6 +82,16 @@ impl Harness {
         Self { rt, _tokio: tokio }
     }
 
+    fn state(&self) -> &State {
+        &self.rt.state
+    }
+
+    fn change<R>(&mut self, change: impl FnOnce(&mut State) -> R) -> R {
+        let mut result = None;
+        self.rt.update(|state, _| result = Some(change(state)));
+        result.unwrap()
+    }
+
     fn frames_until(&mut self, mut done: impl FnMut(&mut Runtime<State>) -> bool) {
         for _ in 0..500 {
             self.rt.frame(1.0 / 60.0);
@@ -146,9 +156,9 @@ fn identified_build(state: &State) -> serde_json::Value {
 #[test]
 fn sessions_wait_for_the_current_build_number() {
     let mut h = Harness::with_web_app("/web-app");
-    assert!(matches!(h.rt.state.screen, Screen::Starting));
+    assert!(matches!(h.state().screen, Screen::Starting));
     h.frames_until(connected);
-    assert_eq!(identified_build(&h.rt.state), 777_777);
+    assert_eq!(identified_build(h.state()), 777_777);
 }
 
 #[test]
@@ -164,7 +174,7 @@ fn the_installation_id_is_fetched_once_and_kept() {
             Some(dir.path().to_owned()),
         );
         h.frames_until(connected);
-        h.rt.state.properties.installation_id.clone().unwrap()
+        h.state().properties.installation_id.clone().unwrap()
     };
     assert_eq!(installation(None), "1.b");
     let saved = std::fs::read_to_string(dir.path().join("installation")).unwrap();
@@ -177,7 +187,7 @@ fn sessions_start_when_the_build_number_is_unavailable() {
     let mut h = Harness::with_web_app("/missing");
     h.frames_until(connected);
     assert_eq!(
-        identified_build(&h.rt.state),
+        identified_build(h.state()),
         ClientProperties::detect().client_build_number
     );
 }
@@ -207,13 +217,13 @@ fn a_new_session_reloads_the_open_channel() {
         let sent = state.backend.replay.as_ref().unwrap().sent();
         sent.iter().filter(|payload| payload["op"] == 37).count()
     };
-    let before = subscriptions(&h.rt.state);
+    let before = subscriptions(h.state());
     let recording = Recording::demo();
     let ready = recording
         .dispatches()
         .find(|dispatch| dispatch["t"] == "READY")
         .unwrap();
-    let replay = h.rt.state.backend.replay.as_ref().unwrap();
+    let replay = h.state().backend.replay.as_ref().unwrap();
     replay.dispatch("READY", ready["d"].clone());
     h.frames_until(|rt| subscriptions(&rt.state) > before);
     h.frames_until(|rt| rt.find("msg-3005").is_some());
@@ -244,7 +254,7 @@ fn sends_a_message_from_the_composer() {
             })
         })
     });
-    assert!(h.rt.state.client().unwrap().composer.text.is_empty());
+    assert!(h.state().client().unwrap().composer.text.is_empty());
 }
 
 #[test]
@@ -264,16 +274,16 @@ fn the_plugins_page_turns_plugins_on_and_shows_their_options() {
     h.click("open-settings");
     h.click("settings-plugins");
     h.click("dnd-idle");
-    assert!(h.rt.state.dnd_idle.settings().enabled);
+    assert!(h.state().dnd_idle.settings().enabled);
     assert!(h.rt.find("idle-timeout").is_none());
     h.click("dnd-idle-options");
     h.click("idle-timeout");
     assert_eq!(
-        h.rt.state.dnd_idle.settings().idle_after,
+        h.state().dnd_idle.settings().idle_after,
         Duration::from_mins(15)
     );
     h.click("idle-pushes");
-    assert!(!h.rt.state.dnd_idle.settings().push_while_idle);
+    assert!(!h.state().dnd_idle.settings().push_while_idle);
     h.click("close-settings");
     assert!(h.rt.find("settings").is_none());
 }
@@ -286,7 +296,7 @@ fn dnd_idle_sets_do_not_disturb_once_connected() {
             .client()
             .is_some_and(|client| client.connection == ConnectionState::Connected)
     });
-    h.rt.state
+    h.state()
         .dnd_idle
         .update_settings(|settings| settings.enabled = true);
     h.frames_until(|rt| {
@@ -336,7 +346,7 @@ fn login_needs_a_token() {
 fn mentions_light_up_until_the_channel_is_opened() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "MESSAGE_CREATE",
         serde_json::json!({
@@ -355,7 +365,7 @@ fn mentions_light_up_until_the_channel_is_opened() {
         })
     };
     h.frames_until(|rt| guild_mentions(rt) == 1);
-    assert_eq!(h.rt.state.title, "(1) Discidium");
+    assert_eq!(h.state().title, "(1) Discidium");
     h.click("guild-2000");
     let help = |rt: &Runtime<State>| {
         rt.state.client().and_then(|client| {
@@ -394,7 +404,7 @@ fn right_click_opens_message_actions() {
     h.right_click("msg-3002");
     h.click("edit-3002");
     assert_eq!(
-        h.rt.state.client().unwrap().composer.text,
+        h.state().client().unwrap().composer.text,
         "Did the parser rewrite land, @Ada?"
     );
     h.rt.key(KeyEvent {
@@ -465,32 +475,31 @@ fn shares_the_running_game_until_turned_off() {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let presences: Vec<serde_json::Value> =
-            h.rt.state
-                .backend
-                .replay
-                .as_ref()
-                .map(|fake| {
-                    fake.sent()
-                        .into_iter()
-                        .filter(|payload| payload["op"] == 3)
-                        .map(|payload| payload["d"]["activities"].clone())
-                        .collect()
-                })
-                .unwrap_or_default();
+        let presences: Vec<serde_json::Value> = h
+            .state()
+            .backend
+            .replay
+            .as_ref()
+            .map(|fake| {
+                fake.sent()
+                    .into_iter()
+                    .filter(|payload| payload["op"] == 3)
+                    .map(|payload| payload["d"]["activities"].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         panic!(
             "sharing never became {wanted}: playing {:?}, sharing {}, connection {:?}, presences {presences:?}",
-            h.rt.state.games.playing(),
-            h.rt.state.settings.share_games,
-            h.rt.state.client().map(|client| client.connection.clone()),
+            h.state().games.playing(),
+            h.state().settings.share_games,
+            h.state().client().map(|client| client.connection.clone()),
         );
     };
     wait(&mut h, true);
-    let (game, _) = h.rt.state.games.playing().unwrap();
+    let (game, _) = h.state().games.playing().unwrap();
     assert_eq!(game.name, "Test Game");
     assert!(h.rt.find("game-activity").is_none());
-    h.rt.state
-        .change_settings(|settings| settings.game_button = true);
+    h.change(|state| state.change_settings(|settings| settings.game_button = true));
     h.click("open-settings");
     h.click("close-settings");
     h.click("game-activity");
@@ -658,7 +667,7 @@ fn up_in_an_empty_composer_edits_your_last_message() {
         mods: Mods::default(),
     });
     h.rt.frame(0.0);
-    let client = h.rt.state.client().unwrap();
+    let client = h.state().client().unwrap();
     assert_eq!(
         client.draft,
         Draft::Edit {
@@ -758,8 +767,8 @@ fn a_dropped_file_goes_out_with_the_message() {
     let at = h.rt.find("messages");
     h.rt.drop_files(vec![path], at);
     h.rt.frame(0.0);
-    assert_eq!(h.rt.state.client().unwrap().files.len(), 1);
-    h.rt.state.send();
+    assert_eq!(h.state().client().unwrap().files.len(), 1);
+    h.change(|state| state.send());
     h.frames_until(|rt| {
         rt.state.client().is_some_and(|client| {
             client.snapshot.channel.as_ref().is_some_and(|channel| {
@@ -924,8 +933,7 @@ fn reacting_from_the_menu_adds_a_reaction() {
     assert!(h.rt.find("message-actions").is_none());
     h.frames_until(|rt| rt.find("reaction-3004-0").is_some());
     let reactions = &h
-        .rt
-        .state
+        .state()
         .client()
         .unwrap()
         .message(MessageId::new(3004))
@@ -1041,7 +1049,7 @@ fn clicking_a_reply_jumps_to_the_original() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "MESSAGE_CREATE",
         serde_json::json!({
@@ -1066,7 +1074,7 @@ fn clicking_a_reply_jumps_to_the_original() {
 }
 
 fn fake_reply_to_missing(h: &mut Harness) {
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "MESSAGE_CREATE",
         serde_json::json!({
@@ -1084,7 +1092,7 @@ fn fake_reply_to_missing(h: &mut Harness) {
             .client()
             .is_some_and(|client| client.message(MessageId::new(3101)).is_some())
     });
-    h.rt.state.jump_to(MessageId::new(2999));
+    h.change(|state| state.jump_to(MessageId::new(2999)));
     h.frames_until(|rt| {
         rt.state
             .client()
@@ -1143,7 +1151,7 @@ fn a_pasted_image_goes_out_with_the_message() {
     let image = rune::ClipboardImage::from_png(PIXEL.to_vec()).unwrap();
     h.rt.paste_content(rune::ClipboardContent::new("").with_image(image));
     h.rt.frame(0.0);
-    assert_eq!(h.rt.state.client().unwrap().files.len(), 1);
+    assert_eq!(h.state().client().unwrap().files.len(), 1);
     h.rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::default(),
@@ -1161,7 +1169,7 @@ fn a_pasted_image_goes_out_with_the_message() {
             })
         })
     });
-    assert!(h.rt.state.client().unwrap().composer.text.is_empty());
+    assert!(h.state().client().unwrap().composer.text.is_empty());
 }
 
 #[test]
@@ -1204,20 +1212,16 @@ fn searching_lists_matches_and_jumps_to_them() {
 fn discord_message_links_open_in_the_app() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    assert!(
-        h.rt.state
-            .open_link(ChannelId::new(2102), Some(MessageId::new(3202)))
-    );
+    assert!(h.change(|state| state.open_link(ChannelId::new(2102), Some(MessageId::new(3202)))));
     h.frames_until(|rt| {
         rt.state.client().is_some_and(|client| {
             client.channel == Some(ChannelId::new(2102))
                 && client.highlight == Some(MessageId::new(3202))
         })
     });
-    assert!(!h.rt.state.open_link(ChannelId::new(999), None));
+    assert!(!h.change(|state| state.open_link(ChannelId::new(999), None)));
     let link = &h
-        .rt
-        .state
+        .state()
         .client()
         .unwrap()
         .message(MessageId::new(3202))
@@ -1240,7 +1244,7 @@ fn alt_arrows_move_between_channels_and_servers() {
         alt: true,
         ..Mods::default()
     };
-    let channel = |h: &Harness| h.rt.state.client().and_then(|client| client.channel);
+    let channel = |h: &Harness| h.state().client().and_then(|client| client.channel);
     press(&mut h, Key::Down, alt);
     assert_eq!(channel(&h), Some(ChannelId::new(2110)));
     press(&mut h, Key::Down, alt);
@@ -1249,13 +1253,13 @@ fn alt_arrows_move_between_channels_and_servers() {
     assert_eq!(channel(&h), Some(ChannelId::new(2110)));
     press(&mut h, Key::Down, Mods { ctrl: true, ..alt });
     assert_eq!(
-        h.rt.state.client().map(|client| client.place),
+        h.state().client().map(|client| client.place),
         Some(Place::Guild(GuildId::new(4000)))
     );
     press(&mut h, Key::Up, Mods { ctrl: true, ..alt });
     press(&mut h, Key::Up, Mods { ctrl: true, ..alt });
     assert_eq!(
-        h.rt.state.client().map(|client| client.place),
+        h.state().client().map(|client| client.place),
         Some(Place::Home)
     );
 }
@@ -1266,7 +1270,7 @@ fn clicking_an_image_opens_it_large() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "MESSAGE_CREATE",
         serde_json::json!({
@@ -1282,7 +1286,7 @@ fn clicking_an_image_opens_it_large() {
     h.frames_until(|rt| rt.find("file-3150-0").is_some());
     h.click("file-3150-0");
     h.frames_until(|rt| rt.find("lightbox").is_some());
-    let lightbox = h.rt.state.client().unwrap().lightbox.clone().unwrap();
+    let lightbox = h.state().client().unwrap().lightbox.clone().unwrap();
     assert_eq!((lightbox.image.width, lightbox.image.height), (960, 540));
     h.rt.key(KeyEvent {
         key: Key::Escape,
@@ -1304,17 +1308,17 @@ fn marking_a_message_unread_holds_the_channel_unread() {
     for _ in 0..5 {
         h.rt.frame(0.1);
     }
-    let unread =
-        h.rt.state
-            .client()
-            .unwrap()
-            .snapshot
-            .channels
-            .iter()
-            .any(|item| item.id == ChannelId::new(2101) && item.unread);
+    let unread = h
+        .state()
+        .client()
+        .unwrap()
+        .snapshot
+        .channels
+        .iter()
+        .any(|item| item.id == ChannelId::new(2101) && item.unread);
     assert!(unread);
     assert!(
-        h.rt.state
+        h.state()
             .backend
             .replay
             .as_ref()
@@ -1381,9 +1385,7 @@ fn joining_by_invite_adds_the_server() {
     });
     h.click("join-submit");
     assert!(h.rt.find("join-dialog").is_some());
-    h.rt.state
-        .join_field()
-        .replace_text("https://discord.gg/rusty");
+    h.change(|state| state.join_field().replace_text("https://discord.gg/rusty"));
     h.click("join-submit");
     assert!(h.rt.find("join-dialog").is_none());
     h.frames_until(|rt| guilds(rt) == before + 1);
@@ -1395,9 +1397,11 @@ fn setting_a_custom_status_saves_and_shares_it() {
     h.frames_until(connected);
     h.click("status-picker");
     h.frames_until(|rt| rt.find("custom-status").is_some());
-    h.rt.state
-        .status_field()
-        .replace_text("Writing a Discord client");
+    h.change(|state| {
+        state
+            .status_field()
+            .replace_text("Writing a Discord client")
+    });
     h.click("custom-status");
     h.rt.key(KeyEvent {
         key: Key::Enter,
@@ -1405,7 +1409,7 @@ fn setting_a_custom_status_saves_and_shares_it() {
     });
     h.rt.frame(0.0);
     assert_eq!(
-        h.rt.state
+        h.state()
             .client()
             .unwrap()
             .snapshot
@@ -1475,7 +1479,7 @@ fn compact_mode_shows_a_name_on_every_message() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "MESSAGE_CREATE",
         serde_json::json!({
@@ -1490,7 +1494,7 @@ fn compact_mode_shows_a_name_on_every_message() {
     h.click("compact");
     h.click("close-settings");
     h.frames_until(|rt| rt.find("author-3006").is_some());
-    assert!(h.rt.state.settings.compact);
+    assert!(h.state().settings.compact);
 }
 
 #[test]
@@ -1505,13 +1509,13 @@ fn unsent_text_stays_with_its_channel() {
         mods: Mods::default(),
     });
     h.click("channel-2102");
-    assert!(h.rt.state.client().unwrap().composer.text.is_empty());
+    assert!(h.state().client().unwrap().composer.text.is_empty());
     h.click("channel-2101");
-    assert_eq!(h.rt.state.client().unwrap().composer.text, "half a thought");
+    assert_eq!(h.state().client().unwrap().composer.text, "half a thought");
     h.click("home");
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    assert_eq!(h.rt.state.client().unwrap().composer.text, "half a thought");
+    assert_eq!(h.state().client().unwrap().composer.text, "half a thought");
 }
 
 #[test]
@@ -1520,7 +1524,7 @@ fn spoiler_attachments_stay_hidden_until_clicked() {
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "MESSAGE_CREATE",
         serde_json::json!({
@@ -1544,7 +1548,7 @@ fn spoiler_attachments_stay_hidden_until_clicked() {
 fn direct_messages_show_when_someone_is_typing() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "TYPING_START",
         serde_json::json!({"channel_id": "5000", "user_id": "1001", "timestamp": 1}),
@@ -1564,13 +1568,13 @@ fn direct_messages_show_when_someone_is_typing() {
 fn a_second_account_can_be_added_and_switched_to() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    let first = h.rt.state.client().unwrap().session.id();
+    let first = h.state().client().unwrap().session.id();
     h.click("status-picker");
     h.click("add-account");
     assert!(h.rt.find("cancel-add").is_some());
     h.click("cancel-add");
     assert_eq!(
-        h.rt.state.client().map(|client| client.session.id()),
+        h.state().client().map(|client| client.session.id()),
         Some(first)
     );
 
@@ -1583,23 +1587,23 @@ fn a_second_account_can_be_added_and_switched_to() {
     });
     h.click("login");
     h.frames_until(connected);
-    let second = h.rt.state.client().unwrap().session.id();
+    let second = h.state().client().unwrap().session.id();
     assert_ne!(first, second);
     h.click("status-picker");
     h.click("account-0");
     assert_eq!(
-        h.rt.state.client().map(|client| client.session.id()),
+        h.state().client().map(|client| client.session.id()),
         Some(first)
     );
-    assert_eq!(h.rt.state.other_accounts().count(), 1);
+    assert_eq!(h.state().other_accounts().count(), 1);
 
     h.click("open-settings");
     h.click("logout");
     assert_eq!(
-        h.rt.state.client().map(|client| client.session.id()),
+        h.state().client().map(|client| client.session.id()),
         Some(second)
     );
-    assert_eq!(h.rt.state.other_accounts().count(), 0);
+    assert_eq!(h.state().other_accounts().count(), 0);
 }
 
 #[test]
@@ -1662,15 +1666,15 @@ fn server_notifications_can_be_changed_from_the_menu() {
                         .is_some_and(|body| body["guilds"]["2000"]["message_notifications"] == 0)
             })
     });
-    let alerts =
-        h.rt.state
-            .client()
-            .unwrap()
-            .snapshot
-            .guilds()
-            .find(|guild| guild.id == GuildId::new(2000))
-            .unwrap()
-            .alerts;
+    let alerts = h
+        .state()
+        .client()
+        .unwrap()
+        .snapshot
+        .guilds()
+        .find(|guild| guild.id == GuildId::new(2000))
+        .unwrap()
+        .alerts;
     assert_eq!(alerts, discidium_core::ALERT_ALL);
 }
 
@@ -1685,7 +1689,7 @@ fn code_stage(rt: &mut Runtime<State>) -> Option<&CodeStage> {
 fn a_login_code_that_stops_can_be_replaced() {
     let mut h = Harness::with_web_app("/web-app");
     h.frames_until(connected);
-    h.rt.state.logout();
+    h.change(|state| state.logout());
     assert!(matches!(
         code_stage(&mut h.rt),
         Some(CodeStage::Loading | CodeStage::Stopped(_))
@@ -1694,21 +1698,21 @@ fn a_login_code_that_stops_can_be_replaced() {
     h.click("new-code");
     assert!(h.rt.find("new-code").is_none() || code_stage(&mut h.rt).is_some());
 
-    let attempt = {
-        let form = h.rt.state.login_form_mut().unwrap();
+    let attempt = h.change(|state| {
+        let form = state.login_form_mut().unwrap();
         form.code.as_ref().unwrap().attempt()
-    };
+    });
     let code = "https://discord.com/ra/abc".to_owned();
-    h.rt.state.code_update(
-        attempt,
-        CodeUpdate::Step(discidium_core::RemoteAuthStep::Code(code)),
-    );
+    h.change(|state| {
+        state.code_update(
+            attempt,
+            CodeUpdate::Step(discidium_core::RemoteAuthStep::Code(code)),
+        )
+    });
     assert!(matches!(code_stage(&mut h.rt), Some(CodeStage::Ready(_))));
-    h.rt.state
-        .code_update(attempt - 1, CodeUpdate::Token("stale".to_owned()));
-    assert!(h.rt.state.login_form_mut().is_some());
-    h.rt.state
-        .code_update(attempt, CodeUpdate::Token("replay".to_owned()));
+    h.change(|state| state.code_update(attempt - 1, CodeUpdate::Token("stale".to_owned())));
+    assert!(h.change(|state| state.login_form_mut().is_some()));
+    h.change(|state| state.code_update(attempt, CodeUpdate::Token("replay".to_owned())));
     h.frames_until(connected);
 }
 
@@ -1739,9 +1743,11 @@ fn poll_votes(rt: &Runtime<State>) -> Option<Vec<(u32, bool)>> {
 fn clicking_a_poll_answer_moves_the_vote() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    let client = h.rt.state.client_mut().unwrap();
-    client.place = Place::Guild(GuildId::new(4000));
-    client.open(ChannelId::new(4102));
+    h.change(|state| {
+        let client = state.client_mut().unwrap();
+        client.place = Place::Guild(GuildId::new(4000));
+        client.open(ChannelId::new(4102));
+    });
     h.frames_until(|rt| rt.find("answer-3301-2").is_some());
     assert_eq!(
         poll_votes(&h.rt),
@@ -1781,20 +1787,20 @@ fn in_general() -> Harness {
 #[test]
 fn messages_from_blocked_people_are_folded_away() {
     let mut h = in_general();
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "RELATIONSHIP_ADD",
         json!({"id": "1002", "type": 2, "user": {"id": "1002", "username": "grace"}}),
     );
     h.frames_until(|rt| rt.find("show-blocked-3005").is_some());
-    let before =
-        h.rt.state
-            .client()
-            .unwrap()
-            .session
-            .cache()
-            .mentions(ChannelId::new(2102));
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let before = h
+        .state()
+        .client()
+        .unwrap()
+        .session
+        .cache()
+        .mentions(ChannelId::new(2102));
+    let fake = h.state().backend.replay.as_ref().unwrap();
     for id in ["3950", "3951"] {
         fake.dispatch(
             "MESSAGE_CREATE",
@@ -1812,7 +1818,7 @@ fn messages_from_blocked_people_are_folded_away() {
             .channel(ChannelId::new(2102))
             .is_some_and(|channel| channel.last_message_id == Some(MessageId::new(3951)))
     });
-    let client = h.rt.state.client().unwrap();
+    let client = h.state().client().unwrap();
     assert_eq!(
         client.session.cache().mentions(ChannelId::new(2102)),
         before
@@ -1825,8 +1831,7 @@ fn messages_from_blocked_people_are_folded_away() {
 #[test]
 fn blocking_and_unblocking_from_a_profile() {
     let mut h = in_general();
-    h.rt.state
-        .open_profile(discidium_core::model::UserId::new(1003), Spot::default());
+    h.change(|state| state.open_profile(discidium_core::model::UserId::new(1003), Spot::default()));
     h.frames_until(|rt| rt.find("profile-block").is_some());
     h.click("profile-block");
     let path = "/users/@me/relationships/1003";
@@ -1839,8 +1844,8 @@ fn blocking_and_unblocking_from_a_profile() {
 #[test]
 fn forwarding_sends_a_reference_to_the_chosen_channel() {
     let mut h = in_general();
-    h.rt.state.start_forward(MessageId::new(3005));
-    h.rt.state.pick(Some(Target::Channel(ChannelId::new(2102))));
+    h.change(|state| state.start_forward(MessageId::new(3005)));
+    h.change(|state| state.pick(Some(Target::Channel(ChannelId::new(2102)))));
     let path = "/channels/2102/messages";
     h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
     let body = posted(&h.rt, "POST", path).remove(0);
@@ -1849,7 +1854,7 @@ fn forwarding_sends_a_reference_to_the_chosen_channel() {
         json!({"type": 1, "guild_id": "2000", "message_id": "3005", "channel_id": "2101"})
     );
     assert_eq!(
-        h.rt.state.client().unwrap().channel,
+        h.state().client().unwrap().channel,
         Some(ChannelId::new(2101))
     );
 }
@@ -1859,16 +1864,16 @@ fn the_emoji_panel_fills_the_composer_and_reacts() {
     let mut h = in_general();
     h.click("emoji-button");
     h.frames_until(|rt| rt.find("emoji-search").is_some());
-    h.rt.state.emoji_field().insert("fire");
+    h.change(|state| state.emoji_field().insert("fire"));
     h.frames_until(|rt| rt.find("emoji-🔥").is_some());
     h.click("emoji-🔥");
-    assert_eq!(h.rt.state.composer_field().text, "🔥");
-    assert!(h.rt.state.client().unwrap().emoji.is_none());
+    assert_eq!(h.state().client().unwrap().composer.text, "🔥");
+    assert!(h.state().client().unwrap().emoji.is_none());
 
-    h.rt.state.react_with_any(MessageId::new(3005));
-    h.rt.state.emoji_field().insert("tada");
+    h.change(|state| state.react_with_any(MessageId::new(3005)));
+    h.change(|state| state.emoji_field().insert("tada"));
     h.rt.frame(1.0 / 60.0);
-    h.rt.state.pick_emoji(None);
+    h.change(|state| state.pick_emoji(None));
     h.frames_until(|rt| {
         rt.state
             .backend
@@ -1890,7 +1895,7 @@ fn a_friend_request_goes_out_by_username() {
     h.frames_until(connected);
     h.click("friends-add");
     h.frames_until(|rt| rt.find("friend-username").is_some());
-    h.rt.state.friend_field().insert(" @Hopper ");
+    h.change(|state| state.friend_field().insert(" @Hopper "));
     h.click("friend-request");
     let path = "/users/@me/relationships";
     h.frames_until(|rt| {
@@ -1906,7 +1911,7 @@ fn a_friend_request_goes_out_by_username() {
 }
 
 fn block_grace(h: &mut Harness) {
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "RELATIONSHIP_ADD",
         json!({"id": "1002", "type": 2, "user": {"id": "1002", "username": "grace"}}),
@@ -1922,7 +1927,7 @@ fn says(h: &mut Harness, id: &str, author: &str, extra: serde_json::Value) {
     for (name, value) in extra.as_object().unwrap() {
         message[name] = value.clone();
     }
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch("MESSAGE_CREATE", message);
     let id: MessageId = id.parse().unwrap();
     h.frames_until(|rt| {
@@ -1940,16 +1945,16 @@ fn jumping_to_a_folded_message_unfolds_it() {
     says(&mut h, "3960", "1002", json!({}));
     says(&mut h, "3961", "1002", json!({}));
     assert!(h.rt.find("msg-3961").is_none());
-    h.rt.state.jump_to(MessageId::new(3961));
+    h.change(|state| state.jump_to(MessageId::new(3961)));
     h.frames_until(|rt| rt.find("msg-3961").is_some());
-    assert_eq!(h.rt.state.client().unwrap().notice, None);
+    assert_eq!(h.state().client().unwrap().notice, None);
 }
 
 #[test]
 fn the_new_line_shows_above_a_folded_message() {
     let mut h = Harness::demo();
     h.frames_until(connected);
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.dispatch(
         "RELATIONSHIP_ADD",
         json!({"id": "1003", "type": 2, "user": {"id": "1003", "username": "linus"}}),
@@ -1972,10 +1977,13 @@ fn up_skips_forwarded_messages() {
         }),
     );
     h.frames_until(|rt| rt.find("msg-3970").is_some());
-    h.rt.state.edit_last();
-    assert_ne!(h.rt.state.composer_field().text, "someone else's words");
+    h.change(|state| state.edit_last());
     assert_ne!(
-        h.rt.state.client().unwrap().draft,
+        h.state().client().unwrap().composer.text,
+        "someone else's words"
+    );
+    assert_ne!(
+        h.state().client().unwrap().draft,
         Draft::Edit {
             id: MessageId::new(3970)
         }
@@ -1985,9 +1993,9 @@ fn up_skips_forwarded_messages() {
 #[test]
 fn a_forward_remembers_where_it_came_from() {
     let mut h = in_general();
-    h.rt.state.start_forward(MessageId::new(3005));
-    h.rt.state.select_home();
-    h.rt.state.pick(Some(Target::Channel(ChannelId::new(2102))));
+    h.change(|state| state.start_forward(MessageId::new(3005)));
+    h.change(|state| state.select_home());
+    h.change(|state| state.pick(Some(Target::Channel(ChannelId::new(2102)))));
     let path = "/channels/2102/messages";
     h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
     assert_eq!(
@@ -2001,13 +2009,13 @@ fn pasting_a_file_while_editing_leaves_the_edit_alone() {
     let mut h = in_general();
     says(&mut h, "3980", "1000", json!({"content": "my words"}));
     h.frames_until(|rt| rt.find("msg-3980").is_some());
-    h.rt.state.start_edit(MessageId::new(3980));
+    h.change(|state| state.start_edit(MessageId::new(3980)));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "x").unwrap();
-    h.rt.state.stage(vec![path]);
-    assert_eq!(h.rt.state.composer_field().text, "my words");
-    assert_eq!(h.rt.state.client().unwrap().files.len(), 1);
+    h.change(|state| state.stage(vec![path]));
+    assert_eq!(h.state().client().unwrap().composer.text, "my words");
+    assert_eq!(h.state().client().unwrap().files.len(), 1);
     assert!(posted(&h.rt, "POST", "/channels/2101/messages").is_empty());
 }
 
@@ -2021,14 +2029,14 @@ fn a_profile_fills_in_once_it_loads() {
             profile.is_some_and(|profile| profile.bio.is_some())
         })
     });
-    let profile =
-        h.rt.state
-            .client()
-            .unwrap()
-            .snapshot
-            .profile
-            .clone()
-            .unwrap();
+    let profile = h
+        .state()
+        .client()
+        .unwrap()
+        .snapshot
+        .profile
+        .clone()
+        .unwrap();
     assert_eq!(profile.bio.unwrap().text, "Writes parsers for fun.");
     assert_eq!(profile.pronouns.as_deref(), Some("they/them"));
     assert_eq!(profile.mutual_guilds, ["Rust Corner"]);
@@ -2061,9 +2069,11 @@ fn shown_text(rt: &Runtime<State>, wanted: &str) -> bool {
 }
 
 fn type_command(h: &mut Harness, text: &str) {
-    let composer = h.rt.state.composer_field();
-    composer.clear();
-    composer.insert(text);
+    h.change(|state| {
+        let composer = state.composer_field();
+        composer.clear();
+        composer.insert(text);
+    });
     h.frames_until(|rt| {
         rt.state
             .client()
@@ -2080,11 +2090,11 @@ fn a_slash_command_asks_for_its_options_and_runs() {
     type_command(&mut h, "/ro");
     h.click("form-submit");
     h.frames_until(|rt| rt.find("form-error").is_some());
-    h.rt.state.form_field(0).insert("20");
+    h.change(|state| state.form_field(0).insert("20"));
     h.click("form-1-yes");
     h.click("form-submit");
     h.frames_until(|rt| shown_text(rt, "You rolled a die with 20 sides."));
-    assert!(h.rt.state.client().unwrap().form.is_none());
+    assert!(h.state().client().unwrap().form.is_none());
     let sent = posted(&h.rt, "POST", "/interactions").remove(0);
     assert_eq!(sent["type"], 2);
     assert_eq!(sent["application_id"], "1004");
@@ -2095,7 +2105,7 @@ fn a_slash_command_asks_for_its_options_and_runs() {
             {"type": 5, "name": "secret", "value": true},
         ])
     );
-    let client = h.rt.state.client().unwrap();
+    let client = h.state().client().unwrap();
     let messages = &client.snapshot.channel.as_ref().unwrap().messages;
     let answer = messages.last().unwrap();
     assert!(answer.private);
@@ -2119,7 +2129,7 @@ fn a_form_from_an_app_can_be_filled_in() {
             .and_then(|client| client.form.as_ref())
             .is_some_and(|form| form.title == "Send feedback")
     });
-    h.rt.state.form_field(0).insert("More dice");
+    h.change(|state| state.form_field(0).insert("More dice"));
     h.rt.frame(0.0);
     h.click("form-submit");
     h.frames_until(|rt| shown_text(rt, "Thanks, the team will read it."));
@@ -2137,10 +2147,10 @@ fn a_form_from_an_app_can_be_filled_in() {
 fn escape_closes_a_form_and_text_with_a_slash_still_sends() {
     let mut h = in_general();
     type_command(&mut h, "/roll");
-    h.rt.state.escape();
-    assert!(h.rt.state.client().unwrap().form.is_none());
-    h.rt.state.composer_field().insert("/shrug fine");
-    h.rt.state.send();
+    h.change(|state| state.escape());
+    assert!(h.state().client().unwrap().form.is_none());
+    h.change(|state| state.composer_field().insert("/shrug fine"));
+    h.change(|state| state.send());
     let path = "/channels/2101/messages";
     h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
     assert_eq!(posted(&h.rt, "POST", path)[0]["content"], "/shrug fine");
@@ -2149,10 +2159,10 @@ fn escape_closes_a_form_and_text_with_a_slash_still_sends() {
 #[test]
 fn a_message_that_is_too_long_stays_in_the_composer() {
     let mut h = in_general();
-    h.rt.state.composer_field().insert(&"a".repeat(2003));
-    assert_eq!(h.rt.state.client().unwrap().characters_left(), Some(-3));
-    h.rt.state.send();
-    let client = h.rt.state.client().unwrap();
+    h.change(|state| state.composer_field().insert(&"a".repeat(2003)));
+    assert_eq!(h.state().client().unwrap().characters_left(), Some(-3));
+    h.change(|state| state.send());
+    let client = h.state().client().unwrap();
     assert_eq!(
         client.notice.as_deref(),
         Some("That message is 3 characters too long.")
@@ -2170,11 +2180,11 @@ fn recent_mentions_open_from_anywhere_and_jump() {
     h.click("search-hit-3005");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
     assert_eq!(
-        h.rt.state.client().unwrap().channel,
+        h.state().client().unwrap().channel,
         Some(ChannelId::new(2101))
     );
     h.click("open-mentions");
-    assert!(h.rt.state.client().unwrap().search.is_none());
+    assert!(h.state().client().unwrap().search.is_none());
 }
 
 #[test]
@@ -2190,7 +2200,7 @@ fn a_shared_name_never_picks_someone_for_you() {
             "member": {"roles": []},
         }),
     );
-    let client = h.rt.state.client().unwrap();
+    let client = h.state().client().unwrap();
     let cache = client.session.cache();
     let ids = |guild: u64, name: &str| -> Vec<u64> {
         let mut found: Vec<u64> = cache
@@ -2211,9 +2221,9 @@ fn a_shared_name_never_picks_someone_for_you() {
 fn a_command_runs_where_its_form_was_opened() {
     let mut h = in_general();
     type_command(&mut h, "/ro");
-    h.rt.state.form_field(0).insert("6");
-    h.rt.state.reveal_channel(ChannelId::new(2102));
-    h.rt.state.submit_form();
+    h.change(|state| state.form_field(0).insert("6"));
+    h.change(|state| state.reveal_channel(ChannelId::new(2102)));
+    h.change(|state| state.submit_form());
     h.frames_until(|rt| !posted(rt, "POST", "/interactions").is_empty());
     let sent = posted(&h.rt, "POST", "/interactions").remove(0);
     assert_eq!(sent["channel_id"], "2101");
@@ -2223,26 +2233,26 @@ fn a_command_runs_where_its_form_was_opened() {
 fn editing_a_message_never_turns_into_a_command() {
     let mut h = in_general();
     type_command(&mut h, "/ro");
-    h.rt.state.escape();
+    h.change(|state| state.escape());
     says(&mut h, "3991", "1000", json!({"content": "/roll"}));
     h.frames_until(|rt| rt.find("msg-3991").is_some());
-    h.rt.state.start_edit(MessageId::new(3991));
+    h.change(|state| state.start_edit(MessageId::new(3991)));
     for _ in 0..5 {
         h.rt.frame(1.0 / 60.0);
     }
-    assert!(h.rt.state.client().unwrap().completion.is_none());
+    assert!(h.state().client().unwrap().completion.is_none());
 }
 
 #[test]
 fn a_long_caption_is_kept_when_a_file_is_pasted() {
     let mut h = in_general();
-    h.rt.state.composer_field().insert(&"a".repeat(2100));
+    h.change(|state| state.composer_field().insert(&"a".repeat(2100)));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "x").unwrap();
-    h.rt.state.stage(vec![path]);
-    h.rt.state.send();
-    let client = h.rt.state.client().unwrap();
+    h.change(|state| state.stage(vec![path]));
+    h.change(|state| state.send());
+    let client = h.state().client().unwrap();
     assert_eq!(client.composer.text.len(), 2100);
     assert_eq!(client.files.len(), 1);
     assert!(client.notice.is_some());
@@ -2252,7 +2262,7 @@ fn a_long_caption_is_kept_when_a_file_is_pasted() {
 fn commands_load_again_after_a_new_session() {
     let mut h = in_general();
     type_command(&mut h, "/ro");
-    h.rt.state.escape();
+    h.change(|state| state.escape());
     let ready = Recording::demo()
         .dispatches()
         .find(|payload| payload["t"] == "READY")
@@ -2264,7 +2274,7 @@ fn commands_load_again_after_a_new_session() {
         client.session.cache().commands(channel).count()
     };
     assert_eq!(commands(&h.rt), 2);
-    h.rt.state
+    h.state()
         .backend
         .replay
         .as_ref()
@@ -2273,7 +2283,7 @@ fn commands_load_again_after_a_new_session() {
     h.frames_until(|rt| commands(rt) == 0);
     type_command(&mut h, "/feed");
     assert_eq!(commands(&h.rt), 2);
-    assert_eq!(h.rt.state.client().unwrap().notice, None);
+    assert_eq!(h.state().client().unwrap().notice, None);
 }
 
 fn type_into(h: &mut Harness, field: &str, words: &str) {
@@ -2287,9 +2297,9 @@ fn type_into(h: &mut Harness, field: &str, words: &str) {
 fn login_harness(login_reply: serde_json::Value, status: u16) -> Harness {
     let mut h = Harness::with_web_app("/web-app");
     h.frames_until(connected);
-    let fake = h.rt.state.backend.replay.as_ref().unwrap();
+    let fake = h.state().backend.replay.as_ref().unwrap();
     fake.respond("POST", "/auth/login", status, login_reply);
-    h.rt.state.logout();
+    h.change(|state| state.logout());
     h.frames_until(|rt| rt.find("login-name").is_some());
     type_into(&mut h, "login-name", "ada@example.com");
     type_into(&mut h, "password", "correct horse");
@@ -2304,7 +2314,7 @@ fn a_password_and_a_code_log_in() {
         200,
     );
     h.frames_until(|rt| rt.find("second-code").is_some());
-    h.rt.state.backend.replay.as_ref().unwrap().respond(
+    h.state().backend.replay.as_ref().unwrap().respond(
         "POST",
         "/auth/mfa/totp",
         200,
@@ -2313,7 +2323,7 @@ fn a_password_and_a_code_log_in() {
     type_into(&mut h, "second-code", "123 456");
     h.click("login");
     h.frames_until(connected);
-    let requests = h.rt.state.backend.replay.as_ref().unwrap().requests();
+    let requests = h.state().backend.replay.as_ref().unwrap().requests();
     let body = |path: &str| {
         requests
             .iter()
@@ -2343,7 +2353,7 @@ fn a_captcha_opens_in_the_browser_and_can_be_cancelled() {
     assert_eq!(h.rt.take_url_requests(), opened);
     h.click("cancel-captcha");
     assert!(h.rt.find("captcha").is_none());
-    assert!(!h.rt.state.login_form().unwrap().busy());
+    assert!(!h.state().login_form().unwrap().busy());
 }
 
 #[test]

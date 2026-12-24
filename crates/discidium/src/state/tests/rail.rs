@@ -5,7 +5,7 @@ fn unread_servers_out_of_view_can_be_reached() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     let unread = "guild-2000";
-    h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+    h.state().backend.replay.as_ref().unwrap().dispatch(
         "MESSAGE_CREATE",
         json!({
             "id": "3100", "channel_id": "2102", "content": "help <@1000>", "timestamp": "",
@@ -15,7 +15,7 @@ fn unread_servers_out_of_view_can_be_reached() {
     );
     assert!(h.rt.find("new-below").is_none());
     for id in 0..30 {
-        h.rt.state.backend.replay.as_ref().unwrap().dispatch(
+        h.state().backend.replay.as_ref().unwrap().dispatch(
             "GUILD_CREATE",
             json!({
                 "id": (9000 + id).to_string(), "name": format!("Server {id}"),

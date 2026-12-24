@@ -1,7 +1,7 @@
 use super::*;
 
 fn client(h: &Harness) -> &ClientScreen {
-    h.rt.state.client().unwrap()
+    h.state().client().unwrap()
 }
 
 fn set(h: &mut Harness, page: &str, key: &str) {
@@ -16,8 +16,8 @@ fn says_typing(h: &Harness) -> usize {
 }
 
 fn type_text(h: &mut Harness, text: &str) {
-    h.rt.state.composer_field().insert(text);
-    h.rt.state.composer_changed();
+    h.change(|state| state.composer_field().insert(text));
+    h.change(|state| state.composer_changed());
 }
 
 #[test]
@@ -37,17 +37,17 @@ fn the_typing_button_hides_typing_until_pressed_again() {
     h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/typing").is_empty());
 
     h.click("typing-button");
-    assert!(h.rt.state.settings.silent_typing);
+    assert!(h.state().settings.silent_typing);
     set(&mut h, "settings-messages", "typing-switch");
     assert!(h.rt.find("typing-button").is_none());
-    assert!(!h.rt.state.settings.silent_typing);
+    assert!(!h.state().settings.silent_typing);
 }
 
 #[test]
 fn replies_start_without_a_ping_when_turned_off() {
     let mut h = in_general();
     set(&mut h, "settings-messages", "reply-pings");
-    h.rt.state.reply_to(MessageId::new(3005));
+    h.change(|state| state.reply_to(MessageId::new(3005)));
     h.click("composer");
     assert!(matches!(client(&h).draft, Draft::Reply { ping: false, .. }));
     h.click("reply-ping");
@@ -63,12 +63,12 @@ fn attachments_get_a_random_name_unless_switched_off() {
     for path in &paths {
         std::fs::write(path, "words").unwrap();
     }
-    h.rt.state.stage(paths.to_vec());
+    h.change(|state| state.stage(paths.to_vec()));
     h.click("composer");
     let public = client(&h).files[1].id;
     h.click(&format!("file-name-{public}"));
     let hidden = client(&h).files[0].name.clone();
-    h.rt.state.send();
+    h.change(|state| state.send());
     h.frames_until(|rt| !posted(rt, "POST", "/channels/2101/messages").is_empty());
     let sent = posted(&h.rt, "POST", "/channels/2101/messages").remove(0);
     assert_eq!(sent["attachments"][0]["filename"], hidden);
@@ -80,13 +80,15 @@ fn attachments_get_a_random_name_unless_switched_off() {
 fn links_are_cleaned_when_sending_only_if_turned_on() {
     let mut h = in_general();
     let rules = r#"{"providers": {"all": {"urlPattern": ".*", "rules": ["utm_source"]}}}"#;
-    h.rt.state
-        .links
-        .loaded(crate::links::parse_rules(rules).unwrap());
+    h.change(|state| {
+        state
+            .links
+            .loaded(crate::links::parse_rules(rules).unwrap())
+    });
     let link = "https://a.example/?utm_source=x";
     let sent = |h: &mut Harness, count: usize| {
-        h.rt.state.composer_field().insert(link);
-        h.rt.state.send();
+        h.change(|state| state.composer_field().insert(link));
+        h.change(|state| state.send());
         h.frames_until(|rt| posted(rt, "POST", "/channels/2101/messages").len() == count);
         posted(&h.rt, "POST", "/channels/2101/messages").remove(count - 1)["content"].clone()
     };
@@ -99,7 +101,7 @@ fn links_are_cleaned_when_sending_only_if_turned_on() {
 fn who_reacted_asks_only_when_turned_on() {
     let mut h = in_general();
     let asked = |h: &Harness| {
-        let state = &h.rt.state;
+        let state = &h.state();
         let requests = state.backend.replay.as_ref().unwrap().requests();
         requests
             .iter()
@@ -131,11 +133,11 @@ fn a_preview_shows_once_its_image_has_loaded() {
     const PIXEL: [u8; 35] =
         *b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
     let mut h = in_general();
-    h.rt.state.stage_image(PIXEL.to_vec());
+    h.change(|state| state.stage_image(PIXEL.to_vec()));
     let ready = (0..200).any(|_| {
         std::thread::sleep(Duration::from_millis(10));
-        h.rt.state.previews_ready()
+        h.change(|state| state.previews_ready())
     });
     assert!(ready);
-    assert!(!h.rt.state.previews_ready());
+    assert!(!h.change(|state| state.previews_ready()));
 }

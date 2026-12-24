@@ -28,7 +28,7 @@ fn block(first: usize) -> serde_json::Value {
 fn scrolling_the_member_list_loads_the_people_there() {
     let mut h = in_general();
     let send = |h: &Harness, first| {
-        h.rt.state
+        h.state()
             .backend
             .replay
             .as_ref()
