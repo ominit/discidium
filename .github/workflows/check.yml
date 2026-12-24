@@ -139,7 +139,7 @@ jobs:
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - name: Install Rune's packager
         run: |
-          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          rev=$(sed -n 's/.*anomalyco\/rune?rev=\([0-9a-f]*\)#.*/\1/p' Cargo.lock | sort -u)
           cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-cli
       - run: |
           read -ra options <<< "$OPTIONS"
