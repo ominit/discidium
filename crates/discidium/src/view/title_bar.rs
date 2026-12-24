@@ -67,7 +67,12 @@ fn inbox(s: &State, p: &Palette) -> Option<El> {
 }
 
 pub(super) fn view(s: &State, insets: ChromeInsets, p: &Palette) -> El {
-    bar(title(s, p), inbox(s, p), insets)
+    let tools = row()
+        .gap(6.0)
+        .center_y()
+        .children(super::updating::badge(s, p))
+        .children(inbox(s, p));
+    bar(title(s, p), Some(tools), insets)
 }
 
 pub(super) fn bar(title: El, trailing: Option<El>, insets: ChromeInsets) -> El {

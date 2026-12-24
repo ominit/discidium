@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use discidium_core::net::Transport;
+use rune::Pixels;
 use rune::image::{Image, ImageCache, ImageLimits};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
@@ -21,6 +22,7 @@ pub struct Images {
     cache: ImageCache,
     images: HashMap<String, Image>,
     requested: HashMap<String, f32>,
+    faces: HashMap<String, Option<Pixels>>,
 }
 
 struct Fetch {
@@ -51,11 +53,34 @@ impl Images {
             cache: ImageCache::new(Arc::new(move || redraw())),
             images: HashMap::new(),
             requested: HashMap::new(),
+            faces: HashMap::new(),
         }
     }
 
     pub fn get(&self, url: &str) -> Option<&Image> {
         self.images.get(url)
+    }
+
+    pub fn face(&self, url: &str) -> Option<&Pixels> {
+        self.faces.get(url)?.as_ref()
+    }
+
+    pub fn want_face(&mut self, url: &str) {
+        if !self.faces.contains_key(url) {
+            self.faces.insert(url.to_owned(), None);
+        }
+    }
+
+    pub fn cut_faces(&mut self) -> bool {
+        let mut cut = false;
+        for (url, face) in self.faces.iter_mut().filter(|(_, face)| face.is_none()) {
+            let decoded = self.images.get(url).and_then(Image::to_rgba);
+            if let Some((width, height, rgba)) = decoded {
+                *face = Some(Pixels::from_rgba(width, height, round(width, height, rgba)));
+                cut = true;
+            }
+        }
+        cut
     }
 
     pub fn request(&mut self, url: &str, size_pt: f32) {
@@ -116,3 +141,24 @@ impl Images {
         self.images.insert(url, image);
     }
 }
+
+fn round(width: u32, height: u32, mut rgba: Vec<u8>) -> Vec<u8> {
+    let (width, height) = (i64::from(width), i64::from(height));
+    let radius = 4 * width.min(height);
+    let inside = |x: i64, y: i64| {
+        let (across, down) = (x - 4 * width, y - 4 * height);
+        across * across + down * down <= radius * radius
+    };
+    let places = (0..height).flat_map(|y| (0..width).map(move |x| (8 * x, 8 * y)));
+    for ([_, _, _, alpha], (x, y)) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(places) {
+        let samples = [1, 3, 5, 7]
+            .into_iter()
+            .flat_map(|across| [1, 3, 5, 7].map(|down| (x + across, y + down)));
+        let covered = samples.filter(|&(x, y)| inside(x, y)).count();
+        *alpha = u8::try_from(usize::from(*alpha) * covered / 16).unwrap_or(u8::MAX);
+    }
+    rgba
+}
+
+#[cfg(test)]
+mod tests;

@@ -20,7 +20,28 @@ impl Cache {
             user: me.id,
             user_roles: my_roles,
         }
-        .in_channel(&channel.permission_overwrites)
+        .in_channel(&self.thread_parent(channel).permission_overwrites)
+    }
+
+    pub fn can_send(&self, channel: &Channel) -> bool {
+        let allowed = self.permissions(channel);
+        if !channel.kind.is_thread() {
+            return allowed.contains(Permissions::SEND_MESSAGES);
+        }
+        let locked = channel
+            .thread_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.locked);
+        allowed.contains(Permissions::SEND_MESSAGES_IN_THREADS)
+            && (!locked || allowed.contains(Permissions::MANAGE_THREADS))
+    }
+
+    pub fn can_start_thread(&self, channel: &Channel) -> bool {
+        channel.guild_id.is_some()
+            && matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement)
+            && self
+                .permissions(channel)
+                .contains(Permissions::CREATE_PUBLIC_THREADS)
     }
 
     pub fn can_view(&self, channel: &Channel) -> bool {

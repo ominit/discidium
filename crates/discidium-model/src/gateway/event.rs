@@ -198,6 +198,8 @@ pub struct ThreadListSync {
     pub threads: Vec<Channel>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub members: Vec<ThreadMember>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub most_recent_messages: Vec<Message>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

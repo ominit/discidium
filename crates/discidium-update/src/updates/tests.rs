@@ -118,11 +118,13 @@ fn downloads_by_itself_then_waits_to_be_asked() {
     let fake = Fake::default();
     let downloaded = Arc::clone(&fake.downloaded);
     let mut updates = updates(fake);
-    let downloading = Status::Downloading {
-        version: NEXT.to_owned(),
-        percent: Some(43),
-    };
-    until(&mut updates, |status| *status == downloading);
+    let started = Instant::now();
+    while !matches!(updates.service.snapshot().state, View::Downloading(_)) {
+        assert!(started.elapsed() < PATIENCE, "never started downloading");
+        assert_eq!(updates.poll(), None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(updates.status(), Status::Current);
     downloaded.store(true, Ordering::Release);
     let ready = Status::Ready {
         version: NEXT.to_owned(),
@@ -209,11 +211,4 @@ fn an_old_failure_does_not_hide_a_newer_version() {
 #[test]
 fn builds_that_are_not_releases_never_update() {
     assert!(Updates::start(Path::new("unused"), Arc::new(|| {})).is_none());
-}
-
-#[test]
-fn percentages_round_down() {
-    for (fraction, shown) in [(0.0, 0), (0.439, 43), (0.999, 99), (1.0, 100)] {
-        assert_eq!(percent(fraction), shown);
-    }
 }

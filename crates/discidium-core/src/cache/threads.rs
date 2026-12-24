@@ -28,6 +28,81 @@ impl Cache {
         threads
     }
 
+    pub fn thread_on(&self, message: &Message) -> Option<&Channel> {
+        self.channels
+            .get(&message.id.cast())
+            .filter(|thread| thread.parent_id == Some(message.channel_id))
+    }
+
+    pub fn latest_reply(&self, thread: ChannelId) -> Option<&Message> {
+        self.latest_replies.get(&thread)
+    }
+
+    pub(crate) fn ask_latest_reply(&mut self, thread: ChannelId) -> bool {
+        !self.latest_replies.contains_key(&thread) && self.asked_replies.insert(thread)
+    }
+
+    pub(crate) fn note_reply(&mut self, message: &Message) {
+        let in_thread = self
+            .channels
+            .get(&message.channel_id)
+            .is_some_and(|channel| channel.kind.is_thread());
+        let newer = self
+            .latest_replies
+            .get(&message.channel_id)
+            .is_none_or(|latest| latest.id < message.id);
+        if in_thread && newer && message.kind != THREAD_STARTER {
+            self.version = self.version.wrapping_add(1);
+            self.latest_replies
+                .insert(message.channel_id, message.clone());
+        }
+    }
+
+    pub(super) fn forget_reply(&mut self, thread: ChannelId, message: MessageId) {
+        if let Some(count) = self
+            .channels
+            .get_mut(&thread)
+            .and_then(|channel| channel.message_count.as_mut())
+        {
+            *count = count.saturating_sub(1);
+        }
+        if self
+            .latest_replies
+            .get(&thread)
+            .is_none_or(|latest| latest.id != message)
+        {
+            return;
+        }
+        self.latest_replies.remove(&thread);
+        self.asked_replies.remove(&thread);
+        let before = self
+            .messages
+            .get(&thread)
+            .and_then(|messages| messages.entries.last())
+            .map(|entry| entry.message.clone());
+        if let Some(before) = before {
+            self.note_reply(&before);
+        }
+    }
+
+    pub(super) fn thread_parent<'a>(&'a self, channel: &'a Channel) -> &'a Channel {
+        channel
+            .parent_id
+            .filter(|_| channel.kind.is_thread())
+            .and_then(|parent| self.channels.get(&parent))
+            .unwrap_or(channel)
+    }
+
+    pub(super) fn take_threads(&mut self, channel: ChannelId, messages: &mut [Message]) {
+        let guild = self.channels.get(&channel).and_then(|c| c.guild_id);
+        for message in messages {
+            if let Some(mut thread) = message.thread.take() {
+                thread.guild_id = guild;
+                self.insert_thread(*thread);
+            }
+        }
+    }
+
     pub(super) fn insert_thread(&mut self, thread: Channel) {
         let me = self.me.as_ref().map(|me| me.id);
         if me.is_some()
@@ -82,6 +157,9 @@ impl Cache {
             let mut thread = thread.clone();
             thread.guild_id = Some(sync.guild_id);
             self.insert_thread(thread);
+        }
+        for latest in &sync.most_recent_messages {
+            self.note_reply(latest);
         }
         for member in &sync.members {
             if let Some(thread) = member.id {

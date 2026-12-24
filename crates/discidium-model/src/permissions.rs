@@ -15,6 +15,9 @@ impl Permissions {
     pub const SEND_MESSAGES: Self = Self(1 << 11);
     pub const MANAGE_MESSAGES: Self = Self(1 << 13);
     pub const READ_MESSAGE_HISTORY: Self = Self(1 << 16);
+    pub const MANAGE_THREADS: Self = Self(1 << 34);
+    pub const CREATE_PUBLIC_THREADS: Self = Self(1 << 35);
+    pub const SEND_MESSAGES_IN_THREADS: Self = Self(1 << 38);
     pub const PIN_MESSAGES: Self = Self(1 << 51);
     pub const CONNECT: Self = Self(1 << 20);
     pub const SPEAK: Self = Self(1 << 21);

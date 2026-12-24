@@ -1,5 +1,7 @@
+use discidium_core::model::UserId;
+
 use crate::format::Names;
-use crate::images::EMOJI_PT;
+use crate::images::{AVATAR_PT, EMOJI_PT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
@@ -45,7 +47,16 @@ pub struct Rendered {
     pub styles: Vec<(usize, usize, Style)>,
     pub emojis: Vec<(usize, usize, Emoji)>,
     pub targets: Vec<(usize, String)>,
+    pub people: Vec<Person>,
     pub blocks: Vec<(usize, usize, Block)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Person {
+    pub start: usize,
+    pub end: usize,
+    pub id: UserId,
+    pub avatar: Option<String>,
 }
 
 impl Rendered {
@@ -121,6 +132,16 @@ impl Rendered {
                 .filter(|(at, _)| inside(*at, *at))
                 .map(|(at, url)| (at - start, url.clone()))
                 .collect(),
+            people: self
+                .people
+                .iter()
+                .filter(|person| inside(person.start, person.end))
+                .map(|person| Person {
+                    start: person.start - start,
+                    end: person.end - start,
+                    ..person.clone()
+                })
+                .collect(),
             blocks: Vec::new(),
         }
     }
@@ -129,6 +150,17 @@ impl Rendered {
         self.emojis
             .iter()
             .map(|(_, _, emoji)| (emoji.url(), EMOJI_PT))
+            .chain(
+                self.people
+                    .iter()
+                    .filter_map(|person| Some((person.avatar.clone()?, AVATAR_PT))),
+            )
+    }
+
+    pub fn faces(&self) -> impl Iterator<Item = &str> {
+        self.people
+            .iter()
+            .filter_map(|person| person.avatar.as_deref())
     }
 
     pub fn only_emoji(&self) -> bool {
@@ -310,7 +342,16 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
                 continue;
             }
             if let Some(mention) = names.mention(inner) {
+                let start = out.text.len();
                 push_styled(out, &mention, names.mention_style(inner));
+                if let Some(id) = Names::person(inner) {
+                    out.people.push(Person {
+                        start,
+                        end: out.text.len(),
+                        id,
+                        avatar: (names.avatar)(id),
+                    });
+                }
                 rest = after;
                 continue;
             }

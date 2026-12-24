@@ -61,6 +61,9 @@ pub enum ClientEvent {
     ConversationRestored {
         channel: ChannelId,
     },
+    LatestReplyLoaded {
+        thread: ChannelId,
+    },
     ReactorsLoaded {
         message: MessageId,
     },

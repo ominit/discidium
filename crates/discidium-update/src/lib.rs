@@ -35,10 +35,6 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub enum Status {
     #[default]
     Current,
-    Downloading {
-        version: String,
-        percent: Option<u8>,
-    },
     Ready {
         version: String,
         changes: Vec<String>,

@@ -137,6 +137,7 @@ impl ClientScreen {
             | ClientEvent::CallEnded(_)
             | ClientEvent::ConversationRestored { .. }
             | ClientEvent::ReactorsLoaded { .. }
+            | ClientEvent::LatestReplyLoaded { .. }
             | ClientEvent::UploadFinished { .. }
             | ClientEvent::SearchResults { .. }
             | ClientEvent::SearchFailed { .. } => {}

@@ -12,6 +12,7 @@ use serde_json::value::RawValue;
 
 const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
 const MESSAGES_PER_CHANNEL: usize = 2_000;
+const THREAD_STARTER: u8 = 21;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuildInfo {
@@ -157,6 +158,8 @@ pub struct Cache {
     muted_channels: BTreeSet<ChannelId>,
     collapsed: BTreeSet<ChannelId>,
     required_action: Option<String>,
+    latest_replies: BTreeMap<ChannelId, Message>,
+    asked_replies: BTreeSet<ChannelId>,
     joined_threads: BTreeSet<ChannelId>,
     guild_alerts: BTreeMap<GuildId, (u8, bool)>,
     channel_alerts: BTreeMap<ChannelId, u8>,
@@ -446,6 +449,13 @@ impl Cache {
                 {
                     update.as_ref().clone().apply(&mut entry.message);
                 }
+                if let Some(latest) = self
+                    .latest_replies
+                    .get_mut(&update.channel_id)
+                    .filter(|latest| latest.id == update.id)
+                {
+                    update.as_ref().clone().apply(latest);
+                }
             }
             Event::PollVote { vote, added } => {
                 let mine = self.me.as_ref().is_some_and(|me| me.id == vote.user_id);
@@ -508,6 +518,7 @@ impl Cache {
                 if let Some(messages) = self.messages.get_mut(&delete.channel_id) {
                     messages.remove(delete.id);
                 }
+                self.forget_reply(delete.channel_id, delete.id);
             }
             Event::TypingStart(typing) => {
                 if self.me.as_ref().is_some_and(|me| me.id == typing.user_id) {
@@ -541,14 +552,18 @@ impl Cache {
     pub fn merge_history(
         &mut self,
         channel: ChannelId,
-        messages: Vec<Message>,
+        mut messages: Vec<Message>,
         reached_start: bool,
     ) {
         self.version = self.version.wrapping_add(1);
+        self.take_threads(channel, &mut messages);
         for message in &messages {
             self.remember_author(message);
         }
 
+        if let Some(newest) = messages.iter().max_by_key(|message| message.id) {
+            self.note_reply(newest);
+        }
         let entry = self.messages.entry(channel).or_default();
         entry.history_loaded = true;
         entry.reached_start |= reached_start;
@@ -559,8 +574,9 @@ impl Cache {
         }
     }
 
-    pub fn show_around(&mut self, channel: ChannelId, messages: Vec<Message>) {
+    pub fn show_around(&mut self, channel: ChannelId, mut messages: Vec<Message>) {
         self.version = self.version.wrapping_add(1);
+        self.take_threads(channel, &mut messages);
         for message in &messages {
             self.remember_author(message);
         }
@@ -621,6 +637,8 @@ impl Cache {
             components: Vec::new(),
             application_id: None,
             interaction: None,
+            thread: None,
+            actor: None,
         };
         self.messages
             .entry(channel)
@@ -899,7 +917,8 @@ impl Cache {
         }
     }
 
-    fn insert_channel(&mut self, channel: Channel) {
+    fn insert_channel(&mut self, mut channel: Channel) {
+        let latest = channel.most_recent_message.take();
         for user in &channel.recipients {
             self.users.insert(user.id, user.clone());
         }
@@ -914,6 +933,9 @@ impl Cache {
             self.joined_threads.insert(channel.id);
         }
         self.channels.insert(channel.id, channel);
+        if let Some(latest) = latest {
+            self.note_reply(&latest);
+        }
     }
 
     fn remove_channel(&mut self, id: ChannelId) {
@@ -950,16 +972,20 @@ impl Cache {
         self.open_bot_dm(&message);
         self.remember_author(&message);
         self.note_read_state(&message);
-        if let Some(channel) = self.channels.get_mut(&message.channel_id) {
-            channel.last_message_id = Some(
-                channel
-                    .last_message_id
-                    .map_or(message.id, |last| last.max(message.id)),
-            );
+        if let Some(channel) = self.channels.get_mut(&message.channel_id)
+            && channel.last_message_id.is_none_or(|last| message.id > last)
+        {
+            channel.last_message_id = Some(message.id);
+            if message.kind != THREAD_STARTER
+                && let Some(count) = &mut channel.message_count
+            {
+                *count += 1;
+            }
         }
         if let Some(typers) = self.typing.get_mut(&message.channel_id) {
             typers.retain(|(id, _)| *id != message.author.id);
         }
+        self.note_reply(&message);
         let messages = self.messages.entry(message.channel_id).or_default();
         if let Some(nonce) = message.nonce_str() {
             messages.take_pending(&nonce);

@@ -3,9 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use discidium_core::model::gateway::Event;
 use discidium_core::model::{ChannelId, GuildId};
 use discidium_core::{Account, ClientEvent, ConnectionState, SessionId};
-use rune::TextEdit;
 
-use super::{ClientScreen, Screen, State};
+use super::{ClientScreen, Screen, State, Unsent};
 use crate::snapshot::Place;
 use crate::{keychain, notify};
 
@@ -20,7 +19,7 @@ pub(super) struct Kept {
     channel: Option<ChannelId>,
     last_channels: BTreeMap<GuildId, ChannelId>,
     open_folders: BTreeSet<i64>,
-    drafts: BTreeMap<ChannelId, TextEdit>,
+    drafts: BTreeMap<ChannelId, Unsent>,
 }
 
 pub(super) struct Parked {

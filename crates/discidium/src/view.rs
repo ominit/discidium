@@ -107,7 +107,6 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .children(context::view(client, p))
         .children(message_menu::view(client, &s.images, p))
         .children(client.status_menu.then(|| status_menu::view(s, client, p)))
-        .children(updating::view(s, p))
         .children(client.emoji.as_ref().map(|panel| {
             let user = client.session.kind() == discidium_core::AccountKind::User;
             emoji::view(panel, user, &s.images, p)
@@ -155,6 +154,7 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
             .as_ref()
             .map(|open| lightbox::view(open, &s.images, p)),
     )
+    .children(updating::view(s, p))
 }
 
 fn main_pane(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {

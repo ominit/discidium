@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{ChannelId, GuildId, MessageId, Overwrite, User, UserId};
+use crate::{ChannelId, GuildId, Message, MessageId, Overwrite, User, UserId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelKind {
@@ -140,6 +140,12 @@ pub struct Channel {
     pub bitrate: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_limit: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub most_recent_message: Option<Box<Message>>,
 }
 
 impl Channel {
@@ -163,6 +169,7 @@ impl Channel {
             rate_limit_per_user: None,
             bitrate: None,
             user_limit: None,
+            most_recent_message: None,
         }
     }
 

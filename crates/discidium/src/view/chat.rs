@@ -143,6 +143,11 @@ fn row_at(s: &State, index: usize) -> El {
         .images(view.show_reactors)
         .filter(|(url, _)| s.images.get(url).is_some())
         .count();
+    let faces = message
+        .formatted
+        .faces()
+        .filter(|url| s.images.face(url).is_some())
+        .count();
     memo(
         message.key.as_str(),
         (
@@ -160,19 +165,21 @@ fn row_at(s: &State, index: usize) -> El {
                 view.show_reactors,
             ),
             loaded,
+            faces,
         ),
         || message_row(message, &view, palette()),
     )
 }
 
 fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+    let key = channel.list_key();
     let area = col().w_full().grow(1.0).shrink().min_h(0.0);
     if !channel.history_loaded && channel.messages.is_empty() {
         let failed = client
             .history_error
             .as_ref()
             .filter(|(failed, _)| *failed == channel.id);
-        return area.key("messages").child(match failed {
+        return area.key(key).child(match failed {
             Some((_, error)) => col()
                 .key("history-error")
                 .w_full()
@@ -218,7 +225,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             row_at,
         );
     let list = col()
-        .key("messages")
+        .key(key.as_str())
         .w_full()
         .grow(1.0)
         .shrink()
@@ -235,7 +242,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     } else if !client.at_bottom {
         area = area.child(
             jump_button("scroll-bottom", "Newest messages", p)
-                .on_press(|_s: &mut State, tx: &mut Tx| tx.scroll_to_bottom("messages")),
+                .on_press(move |_s: &mut State, tx: &mut Tx| tx.scroll_to_bottom(key.as_str())),
         );
     }
     area

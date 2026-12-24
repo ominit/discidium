@@ -844,15 +844,21 @@ impl Session {
                 threads: Vec<discidium_model::Channel>,
                 #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
                 members: Vec<discidium_model::ThreadMember>,
+                #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
+                most_recent_messages: Vec<Message>,
             }
             match shared.request(endpoint).await {
                 Ok(response) => {
                     let posts: Posts = serde_json::from_str(&response.body).unwrap_or(Posts {
                         threads: Vec::new(),
                         members: Vec::new(),
+                        most_recent_messages: Vec::new(),
                     });
                     let mut cache = shared.cache_mut();
                     cache.add_threads(guild, &posts.threads, &posts.members);
+                    for latest in &posts.most_recent_messages {
+                        cache.note_reply(latest);
+                    }
                     cache.mark_forum_loaded(forum);
                 }
                 Err(error) => {
@@ -920,6 +926,33 @@ impl Session {
     pub fn jump_to_present(&self, channel: ChannelId) {
         self.shared.cache_mut().reset_messages(channel);
         self.load_history(channel);
+    }
+
+    pub fn load_latest_reply(&self, thread: ChannelId) {
+        if self.kind() != AccountKind::Bot || !self.shared.cache_mut().ask_latest_reply(thread) {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let endpoint = Endpoint::GetMessages {
+                channel: thread,
+                before: None,
+                limit: 1,
+            };
+            let loaded = match shared.request(endpoint).await {
+                Ok(response) => response.json::<Vec<Message>>().map_err(Error::from),
+                Err(error) => Err(error),
+            };
+            match loaded {
+                Ok(messages) => {
+                    if let Some(latest) = messages.first() {
+                        shared.cache_mut().note_reply(latest);
+                        shared.publish(&ClientEvent::LatestReplyLoaded { thread });
+                    }
+                }
+                Err(error) => debug!(%error, %thread, "could not load the latest reply"),
+            }
+        });
     }
 
     pub fn load_history(&self, channel: ChannelId) {
@@ -1020,6 +1053,10 @@ impl Session {
                         return Ok(());
                     }
                     *sent = Some(presence.clone());
+                    drop(sent);
+                    if self.kind() == AccountKind::Bot {
+                        self.shared.cache_mut().set_own_presence(presence);
+                    }
                 }
                 Ok(self.gateway.send(command)?)
             }

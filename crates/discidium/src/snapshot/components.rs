@@ -299,6 +299,12 @@ impl ComponentItem {
     }
 }
 
+impl super::ChannelView {
+    pub fn list_key(&self) -> String {
+        format!("messages-{}", self.id)
+    }
+}
+
 impl MessageItem {
     pub fn can_delete(&self, channel: &super::ChannelView) -> bool {
         self.own || channel.can_moderate
@@ -317,6 +323,11 @@ impl MessageItem {
             .avatar
             .iter()
             .chain(self.reply.iter().filter_map(|reply| reply.avatar.as_ref()))
+            .chain(
+                self.thread
+                    .iter()
+                    .filter_map(|thread| thread.latest.as_ref()?.avatar.as_ref()),
+            )
             .chain(self.author_tag.iter().filter_map(|tag| tag.badge.as_ref()))
             .chain(
                 self.reactions

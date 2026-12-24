@@ -111,6 +111,13 @@ pub fn elapsed(since_ms: u64, now_ms: u64) -> String {
     }
 }
 
+pub fn ago(at_ms: u64, now_ms: u64) -> String {
+    if now_ms.saturating_sub(at_ms) < 60_000 {
+        return "now".to_owned();
+    }
+    format!("{} ago", elapsed(at_ms, now_ms))
+}
+
 pub fn masked(value: &str) -> String {
     let (hidden, shown) = value.find('@').map_or_else(
         || {
@@ -165,6 +172,7 @@ pub struct Names<'a> {
     pub channel: &'a dyn Fn(ChannelId) -> Option<String>,
     pub role: &'a dyn Fn(RoleId) -> Option<String>,
     pub color: &'a dyn Fn(Mentioned) -> Option<u32>,
+    pub avatar: &'a dyn Fn(UserId) -> Option<String>,
 }
 
 impl Names<'_> {
@@ -174,7 +182,16 @@ impl Names<'_> {
             channel: &|_| None,
             role: &|_| None,
             color: &|_| None,
+            avatar: &|_| None,
         }
+    }
+
+    pub fn person(inner: &str) -> Option<UserId> {
+        inner
+            .strip_prefix('@')?
+            .trim_start_matches('!')
+            .parse()
+            .ok()
     }
 
     pub fn mention_style(&self, inner: &str) -> Style {
@@ -185,16 +202,9 @@ impl Names<'_> {
                     .and_then(|role| (self.color)(Mentioned::Role(role))),
             );
         }
-        match inner.strip_prefix('@') {
-            Some(person) => Style::PersonMention(
-                person
-                    .trim_start_matches('!')
-                    .parse()
-                    .ok()
-                    .and_then(|person| (self.color)(Mentioned::Person(person))),
-            ),
-            None => Style::Mention(None),
-        }
+        Self::person(inner).map_or(Style::Mention(None), |person| {
+            Style::PersonMention((self.color)(Mentioned::Person(person)))
+        })
     }
 
     pub fn mention(&self, inner: &str) -> Option<String> {
@@ -205,8 +215,7 @@ impl Names<'_> {
                 (self.role)(id).unwrap_or_else(|| "unknown-role".to_owned())
             ));
         }
-        if let Some(id) = inner.strip_prefix('@') {
-            let id: UserId = id.trim_start_matches('!').parse().ok()?;
+        if let Some(id) = Self::person(inner) {
             return Some(format!(
                 "@{}",
                 (self.user)(id).unwrap_or_else(|| "unknown-user".to_owned())

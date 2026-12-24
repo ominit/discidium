@@ -98,7 +98,8 @@ fn answers(message: &MessageItem, channel: &ChannelView) -> Vec<El> {
         (sent && channel.can_send).then_some(reply),
         sent.then_some(forward),
         message.editable().then_some(edit),
-        (sent && channel.threadable).then_some(thread),
+        (sent && channel.threadable && message.thread.is_none() && message.system.is_none())
+            .then_some(thread),
     ]
     .into_iter()
     .flatten()

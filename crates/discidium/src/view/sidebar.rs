@@ -577,7 +577,6 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .children(s.settings.game_button.then_some(game))
         .child(super::call::microphone(s, TOOL, p))
         .child(super::call::headphones(s, TOOL, p))
-        .children(super::updating::icon(s, TOOL, p))
         .child(
             icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
                 .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),

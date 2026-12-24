@@ -18,6 +18,7 @@ fn renders_mentions_channels_and_emoji() {
             channel: &|id| (id.get() == 3).then(|| "general".to_owned()),
             role: &|id| (id.get() == 6).then(|| "mods".to_owned()),
             color: &|_| None,
+            avatar: &|_| None,
         },
     );
     assert_eq!(
@@ -104,4 +105,6 @@ fn says_how_long_ago_something_started() {
     assert_eq!(minutes(125), "2h");
     assert_eq!(minutes(60 * 49), "2d");
     assert_eq!(elapsed(5000, 1000), "less than a minute");
+    assert_eq!(ago(1000, 1000), "now");
+    assert_eq!(ago(1000, 1000 + 3 * 60_000), "3m ago");
 }

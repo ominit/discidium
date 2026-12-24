@@ -3,6 +3,20 @@ use crate::shortcodes;
 
 const THREAD_NAME_LIMIT: usize = 80;
 
+fn thread_name(line: &str) -> String {
+    let line = line.trim();
+    let Some((end, _)) = line.char_indices().nth(THREAD_NAME_LIMIT) else {
+        return line.to_owned();
+    };
+    let cut = line.get(..end).unwrap_or_default();
+    let whole_words = cut.rfind(char::is_whitespace).and_then(|at| cut.get(..at));
+    let name = whole_words.unwrap_or(cut);
+    format!(
+        "{}...",
+        name.trim_end_matches(|c: char| !c.is_alphanumeric())
+    )
+}
+
 impl State {
     pub fn send(&mut self) {
         let Some(client) = self.client() else {
@@ -55,6 +69,9 @@ impl State {
             Draft::Reply { id, ping, .. } => Some(discidium_core::ReplyTo { message: id, ping }),
             Draft::Message => None,
         };
+        client.unread_from = None;
+        client.hold_ack = None;
+        client.jump = Some(Jump::Newest);
         if !client.files.is_empty() {
             let files = super::files::outgoing(std::mem::take(&mut client.files));
             client.uploading += 1;
@@ -262,6 +279,12 @@ impl State {
         }
     }
 
+    pub fn see_thread(&mut self, thread: ChannelId) {
+        if let Some(client) = self.client() {
+            client.session.load_latest_reply(thread);
+        }
+    }
+
     pub fn toggle_reaction(&mut self, message: MessageId, index: usize) {
         let Some(client) = self.client() else {
             return;
@@ -389,14 +412,10 @@ impl State {
         let Some(channel) = client.channel else {
             return;
         };
-        let name: String = client
+        let name = client
             .message(message)
-            .map(|item| item.content.lines().next().unwrap_or_default().to_owned())
-            .filter(|line| !line.trim().is_empty())
-            .unwrap_or_else(|| "New thread".to_owned())
-            .chars()
-            .take(THREAD_NAME_LIMIT)
-            .collect();
+            .and_then(|item| item.content.lines().find(|line| !line.trim().is_empty()))
+            .map_or_else(|| "New thread".to_owned(), thread_name);
         client.menu = None;
         client.session.start_thread(channel, message, name);
     }
@@ -489,3 +508,6 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

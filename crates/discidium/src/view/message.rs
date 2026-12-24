@@ -1,7 +1,7 @@
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, El, Icon, InlineImage, Link, PointerPress, Span, Tx, col, el, icon, rich, row,
-    text,
+    Color, Cursor, El, Icon, InlineImage, Link, PillStyle, PointerPress, Span, Tx, col, el, icon,
+    rich, row, text,
 };
 
 use discidium_core::model::MessageId;
@@ -11,16 +11,21 @@ use super::controls::{icon_button, open_url, text_button};
 use crate::icons;
 use crate::images::Images;
 use crate::markdown::{Block, Rendered, Style, Syntax};
-use crate::palette::{BADGE, BODY, CODE, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
+use crate::palette::{
+    BADGE, BODY, BODY_STRONG, CODE, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE,
+};
 use crate::snapshot::{
-    AttachmentItem, ChannelView, Delivery, EmbedItem, MessageItem, Preview, ReactionItem, Reactor,
-    ReplyItem, SystemKind,
+    AttachmentItem, ChannelView, Delivery, EmbedItem, LatestReply, MessageItem, Preview,
+    ReactionItem, Reactor, ReplyItem, SystemKind, ThreadItem,
 };
 use crate::state::{Spot, State};
 
 const AVATAR: f32 = 40.0;
 const GUTTER: f32 = 16.0;
 const TOOL: f32 = 30.0;
+const THREAD_CARD: f32 = 620.0;
+const REACTION: f32 = 30.0;
+const REACTION_EMOJI: TextStyle = TextStyle::new(17.0, 400.0).lh(22.0);
 const QUICK_REACTIONS: usize = 3;
 
 pub(super) struct RowView<'a> {
@@ -247,41 +252,46 @@ fn attachment(
         })
 }
 
-fn reactor(message: MessageId, index: usize, person: &Reactor, images: &Images, p: &Palette) -> El {
+fn reactor(
+    message: MessageId,
+    index: usize,
+    person: &Reactor,
+    ring: Option<Color>,
+    images: &Images,
+) -> El {
     let id = person.id;
     let image = person.avatar.as_deref().and_then(|url| images.get(url));
     el().key(format!("reactor-{message}-{index}-{id}"))
-        .size(20.0, 20.0)
+        .size(24.0, 24.0)
         .center()
-        .radius(10.0)
-        .fill(p.card)
-        .ml(-6.0)
+        .radius(12.0)
+        .fill(ring.unwrap_or(Color::TRANSPARENT))
+        .ml(if ring.is_some() { -8.0 } else { 0.0 })
         .cursor(Cursor::Pointer)
         .role("button")
         .label(person.name.clone())
         .help(person.name.clone())
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
-        .child(avatar(&person.initials, id.get(), 18.0, image))
+        .child(avatar(&person.initials, id.get(), 21.0, image))
 }
 
 fn reactors(
     message: MessageId,
     index: usize,
     reaction: &ReactionItem,
+    cutout: Color,
     images: &Images,
     p: &Palette,
 ) -> El {
     let shown = u32::try_from(reaction.reactors.len()).unwrap_or(u32::MAX);
     let more = reaction.count.saturating_sub(shown);
     row()
-        .pl(6.0)
+        .pl(3.0)
         .center_y()
-        .children(
-            reaction
-                .reactors
-                .iter()
-                .map(|person| reactor(message, index, person, images, p)),
-        )
+        .children(reaction.reactors.iter().enumerate().map(|(at, person)| {
+            let ring = (at > 0).then_some(cutout);
+            reactor(message, index, person, ring, images)
+        }))
         .children((more > 0).then(|| text(format!("+{more}")).font(LABEL).color(p.faint).ml(4.0)))
 }
 
@@ -290,24 +300,34 @@ fn reaction(
     index: usize,
     reaction: &ReactionItem,
     show_reactors: bool,
+    cutout: Color,
     images: &Images,
     p: &Palette,
 ) -> El {
     let image = reaction.image.as_deref().and_then(|url| images.get(url));
+    let faces = show_reactors && !reaction.reactors.is_empty();
     row()
         .key(format!("reaction-{id}-{index}"))
-        .h(28.0)
-        .px(8.0)
-        .gap(6.0)
+        .h(REACTION)
+        .pl(7.0)
+        .pr(8.0)
+        .gap(7.0)
         .center_y()
         .radius(8.0)
-        .fill(if reaction.me {
-            p.accent.alpha(0.22)
+        .fill(if reaction.me { p.chip_mine } else { p.chip })
+        .border(
+            1.0,
+            if reaction.me {
+                p.accent
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .hover(if reaction.me {
+            p.accent.alpha(0.34)
         } else {
-            p.card
+            p.chip_hover
         })
-        .border(1.0, if reaction.me { p.accent } else { p.separator })
-        .hover(p.hover)
         .press_scale(0.96)
         .cursor(Cursor::Pointer)
         .role("button")
@@ -315,45 +335,161 @@ fn reaction(
         .help(reaction.label.clone())
         .on_press(move |s: &mut State| s.toggle_reaction(id, index))
         .child(image.map_or_else(
-            || text(reaction.label.as_str()).font(BODY).color(p.text),
-            |image| el().size(18.0, 18.0).pixels(image.pixels()),
+            || {
+                el().size(20.0, 20.0).center().child(
+                    text(reaction.label.as_str())
+                        .font(REACTION_EMOJI)
+                        .color(p.text),
+                )
+            },
+            |image| el().size(20.0, 20.0).pixels(image.pixels()),
         ))
         .child(
             text(reaction.count.to_string())
-                .font(LABEL)
-                .color(if reaction.me { p.heading } else { p.muted }),
+                .font(NAME)
+                .color(if reaction.me { p.mention } else { p.muted }),
         )
-        .children(
-            (show_reactors && !reaction.reactors.is_empty())
-                .then(|| reactors(id, index, reaction, images, p)),
-        )
+        .children(faces.then(|| reactors(id, index, reaction, cutout, images, p)))
 }
 
 fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let id = message.id;
+    let cutout = |mine| match (mine, message.mentioned) {
+        (true, _) => p.chip_mine,
+        (false, true) => p.cutout_lit,
+        (false, false) => p.cutout,
+    };
     row()
         .key(format!("reactions-{id}"))
         .on_visible(move |s: &mut State, visible, _tx: &mut Tx| s.see_reactions(id, visible))
         .pt(4.0)
         .gap(4.0)
         .flex_wrap()
-        .children(
-            message
-                .reactions
-                .iter()
-                .enumerate()
-                .map(|(index, item)| reaction(id, index, item, view.show_reactors, view.images, p)),
-        )
-        .child(
-            icon_button(
-                format!("add-reaction-{id}"),
-                "Add reaction",
-                &icons::EMOJI,
-                28.0,
+        .children(message.reactions.iter().enumerate().map(|(index, item)| {
+            reaction(
+                id,
+                index,
+                item,
+                view.show_reactors,
+                cutout(item.me),
+                view.images,
                 p,
             )
-            .group_opacity(0.0, 1.0)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
+        }))
+        .child(
+            el().key(format!("add-reaction-{id}"))
+                .size(34.0, REACTION)
+                .center()
+                .radius(8.0)
+                .fill(p.chip)
+                .hover(p.chip_hover)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Add reaction")
+                .help("Add reaction")
+                .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx)))
+                .child(icon(&icons::EMOJI_SOLID, 20.0).color(p.muted)),
+        )
+}
+
+fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
+    let id = thread.id;
+    let replies = match thread.replies {
+        0 => "Open thread".to_owned(),
+        1 => "1 message".to_owned(),
+        count => format!("{count} messages"),
+    };
+    let title = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text(thread.name.as_str())
+                .font(BODY_STRONG)
+                .color(p.heading)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(
+            row()
+                .gap(2.0)
+                .center_y()
+                .child(text(replies).font(SMALL_STRONG).color(p.link))
+                .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(p.link)),
+        );
+    col()
+        .key(format!("open-thread-{id}"))
+        .w_full()
+        .max_w(THREAD_CARD)
+        .mt(10.0)
+        .px(12.0)
+        .py(10.0)
+        .gap(4.0)
+        .radius(8.0)
+        .fill(p.card)
+        .border(1.0, p.separator)
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(format!("Open the thread {}", thread.name))
+        .on_press(move |s: &mut State| s.select_channel(id))
+        .on_visible(move |s: &mut State, visible, _tx: &mut Tx| {
+            if visible {
+                s.see_thread(id);
+            }
+        })
+        .child(title)
+        .children(
+            thread
+                .latest
+                .as_ref()
+                .map(|reply| latest_reply(reply, images, p)),
+        )
+}
+
+fn latest_reply(reply: &LatestReply, images: &Images, p: &Palette) -> El {
+    let face = reply.avatar.as_deref().and_then(|url| images.get(url));
+    row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(avatar(&reply.initials, reply.seed, 18.0, face))
+        .children(reply.bot.then(|| super::controls::tag("APP", p.accent)))
+        .child(
+            text(reply.author.as_str()).font(SMALL_STRONG).color(
+                reply
+                    .color
+                    .and_then(super::discord_color)
+                    .unwrap_or(p.muted),
+            ),
+        )
+        .child(
+            text(reply.text.as_str())
+                .font(SMALL)
+                .color(p.text)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .children(
+            reply
+                .media
+                .then(|| icon(&icons::IMAGE, 16.0).color(p.muted)),
+        )
+        .child(text(reply.when.as_str()).font(TIME).color(p.faint))
+}
+
+fn thread_line(message: &MessageItem, p: &Palette) -> El {
+    let top = if message.reply.is_some() { 72.0 } else { 50.0 };
+    el().w(GUTTER / 2.0 + AVATAR / 2.0 + 5.0)
+        .corners([0.0, 0.0, 0.0, 8.0])
+        .border_sides([0.0, 0.0, 2.0, 2.0], p.outline)
+        .pin(
+            Some(GUTTER + AVATAR / 2.0 - 1.0),
+            Some(top),
+            None,
+            Some(21.0),
         )
 }
 
@@ -467,6 +603,9 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         );
     if !message.reactions.is_empty() {
         body = body.child(reactions(message, view, p));
+    }
+    if let Some(thread) = &message.thread {
+        body = body.child(thread_card(thread, view.images, p));
     }
     if message.private {
         body = body.child(text("Only you can see this.").font(SMALL).color(p.faint));
@@ -660,17 +799,25 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         } else {
             Color::TRANSPARENT
         })
-        .hover(p.hover.alpha(0.03))
-        .on_hover_change(move |s: &mut State, inside, tx: &mut Tx| s.hover_message(id, inside, tx))
-        .on_secondary_press(move |s: &mut State, press: PointerPress, _tx: &mut Tx| {
-            s.open_message_menu(id, Spot::from(press));
-        });
+        .hover(p.hover.alpha(0.03));
+    if !message.starter {
+        line = line
+            .on_hover_change(move |s: &mut State, inside, tx: &mut Tx| {
+                s.hover_message(id, inside, tx);
+            })
+            .on_secondary_press(move |s: &mut State, press: PointerPress, _tx: &mut Tx| {
+                s.open_message_menu(id, Spot::from(press));
+            });
+    }
     if message.mentioned || view.highlighted {
         line = line.child(
             el().w(2.0)
                 .fill(if view.highlighted { p.accent } else { p.idle })
                 .pin(Some(0.0), Some(0.0), None, Some(0.0)),
         );
+    }
+    if message.thread.is_some() && !view.compact {
+        line = line.child(thread_line(message, p));
     }
     if let Some(reply) = &message.reply {
         line = line.child(reply_line(message, reply, view, p));
@@ -682,7 +829,7 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
             .child(gutter(message, view, p))
             .child(body(message, view, p)),
     );
-    if message.delivery == Delivery::Sent {
+    if message.delivery == Delivery::Sent && !message.starter {
         line = line.child(toolbar(message, view, p));
     }
     separated(message, line, p)
@@ -827,6 +974,34 @@ fn mention(span: Span, role: Option<u32>, p: &Palette) -> Span {
     }
 }
 
+fn person_chip(
+    element: El,
+    range: std::ops::Range<usize>,
+    rendered: &Rendered,
+    role: Option<u32>,
+    look: Look<'_>,
+    p: &Palette,
+) -> El {
+    let color = role
+        .filter(|_| look.role_colors)
+        .and_then(super::discord_color);
+    let style = PillStyle::new()
+        .bg(color.map_or_else(|| p.accent.alpha(0.3), |color| color.alpha(0.16)))
+        .fg(color.unwrap_or(p.mention))
+        .radius(4.0)
+        .margin_x(0.0)
+        .pad_x(3.0);
+    let face = rendered
+        .people
+        .iter()
+        .find(|person| person.start == range.start)
+        .and_then(|person| look.images?.face(person.avatar.as_deref()?));
+    match face {
+        Some(face) => element.pill_with_image(range, style, face.clone()),
+        None => element.pill(range, style),
+    }
+}
+
 fn inline(
     rendered: &Rendered,
     font: TextStyle,
@@ -869,7 +1044,10 @@ fn inline(
                     ..span
                 },
                 Style::Mention(role) => mention(span, role, p),
-                Style::PersonMention(role) => mention(span, role.filter(|_| look.role_colors), p),
+                Style::PersonMention(_) => Span {
+                    weight: Some(500.0),
+                    ..span
+                },
                 Style::Heading(level) => Span {
                     weight: Some(700.0),
                     size: Some(match level {
@@ -907,8 +1085,17 @@ fn inline(
     if look.message.is_some() {
         element = element.selectable(true);
     }
-    let mut linked = false;
+    let mut linked = !rendered.people.is_empty();
+    for person in &rendered.people {
+        element = element.link(Link::new(
+            person.start..person.end,
+            format!("person:{}", person.id),
+        ));
+    }
     for &(start, end, style) in &rendered.styles {
+        if let Style::PersonMention(role) = style {
+            element = person_chip(element, start..end, rendered, role, look, p);
+        }
         if style == Style::Strike {
             element = element.strike(start, end, None);
         }
@@ -929,6 +1116,10 @@ fn inline(
         element = element.on_link(|s: &mut State, url: &str, tx: &mut Tx| {
             if let Some(message) = url.strip_prefix("spoiler:").and_then(|id| id.parse().ok()) {
                 s.reveal_spoilers(message);
+                return;
+            }
+            if let Some(person) = url.strip_prefix("person:").and_then(|id| id.parse().ok()) {
+                s.open_profile(person, Spot::of(tx));
                 return;
             }
             let opened = crate::format::message_link(url)

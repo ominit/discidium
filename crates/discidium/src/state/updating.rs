@@ -2,8 +2,6 @@ use discidium_update::{Exit, Status};
 
 use super::*;
 
-const REDRAW: Duration = Duration::from_millis(250);
-
 #[derive(Default)]
 pub struct Updating {
     updates: Option<Updates>,
@@ -55,9 +53,6 @@ impl Updating {
             None => {}
         }
         let status = updates.status();
-        if matches!(status, Status::Downloading { .. }) {
-            tx.wake_after(REDRAW);
-        }
         self.show(status)
     }
 
@@ -97,9 +92,8 @@ impl State {
 
 impl ClientScreen {
     fn unsent(&self) -> bool {
-        let written = |text: &TextEdit| !text.text.trim().is_empty();
-        written(&self.composer)
-            || self.drafts.values().any(written)
+        !self.composer.text.trim().is_empty()
+            || self.drafts.values().any(Unsent::is_written)
             || !self.files.is_empty()
             || self.uploading > 0
     }

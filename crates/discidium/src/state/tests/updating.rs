@@ -48,6 +48,25 @@ fn escape_closes_the_update_menu() {
 }
 
 #[test]
+fn the_button_opens_over_the_settings_and_closes_when_pressed_again() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.change(|state| state.updating.show(ready()));
+    h.change(|state| state.show_settings(Some(SettingsPage::Account)));
+    h.click("update");
+    h.frames_until(|rt| rt.find("restart-to-update").is_some());
+    h.click("update");
+    h.frames_until(|rt| rt.find("update-menu").is_none());
+    let mut left = 30;
+    h.frames_until(|_| {
+        left -= 1;
+        left == 0
+    });
+    assert!(h.rt.find("update-menu").is_none());
+    assert!(h.rt.state.client().unwrap().settings.is_some());
+}
+
+#[test]
 fn unsent_messages_are_pointed_out_before_restarting() {
     let mut h = Harness::demo();
     h.frames_until(connected);

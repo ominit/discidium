@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, GuildId, Member, MessageId, Poll, RoleId, User};
+use crate::{Channel, ChannelId, GuildId, Member, MessageId, Poll, RoleId, User};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -79,6 +79,18 @@ pub struct Message {
         skip_serializing_if = "Option::is_none"
     )]
     pub interaction: Option<MessageInteraction>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub thread: Option<Box<Channel>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub actor: Option<User>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

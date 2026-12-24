@@ -103,3 +103,32 @@ fn a_bot_finds_someone_by_name_and_opens_their_dm() {
         [json!({"recipient_id": "77"})]
     );
 }
+
+#[test]
+fn a_bot_sees_its_own_game_come_and_go() {
+    let data = tempfile::tempdir().unwrap();
+    let h = bot(data.path());
+    let session = &h.state().client().unwrap().session;
+    let playing = || {
+        let me = session.cache().me().unwrap().id;
+        let presence = session.cache().presence(me).cloned();
+        presence
+            .unwrap()
+            .activities
+            .iter()
+            .any(|activity| activity["name"] == "Test Game")
+    };
+    let play = |games: &[&str]| {
+        let activities = games
+            .iter()
+            .map(|name| json!({"name": name, "type": 0}))
+            .collect();
+        session
+            .update_presence(|presence| presence.activities = activities)
+            .unwrap();
+    };
+    play(&["Test Game"]);
+    assert!(playing());
+    play(&[]);
+    assert!(!playing());
+}

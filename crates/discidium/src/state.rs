@@ -124,6 +124,19 @@ pub enum Draft {
     },
 }
 
+#[derive(Default)]
+struct Unsent {
+    text: TextEdit,
+    files: Vec<files::StagedFile>,
+    reply: Option<Draft>,
+}
+
+impl Unsent {
+    fn is_written(&self) -> bool {
+        !self.text.text.trim().is_empty() || !self.files.is_empty()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     pub x: f32,
@@ -198,7 +211,7 @@ pub struct ClientScreen {
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub open_folders: std::collections::BTreeSet<i64>,
     pub rail_seen: std::collections::BTreeSet<String>,
-    drafts: std::collections::BTreeMap<ChannelId, TextEdit>,
+    drafts: std::collections::BTreeMap<ChannelId, Unsent>,
     pub join: Option<JoinDialog>,
     hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
@@ -225,6 +238,7 @@ pub struct ClientScreen {
     completion_key: Option<(String, (usize, usize))>,
     completion_dismissed: Option<usize>,
     unread_from: Option<MessageId>,
+    caught_up: bool,
     pub notice: Option<String>,
     seen_version: Option<u64>,
     last_draft: String,
@@ -251,6 +265,7 @@ const UNREAD_JUMP_AFTER: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Jump {
+    Newest,
     Message { id: MessageId, requested: bool },
     Unread,
 }
@@ -323,6 +338,7 @@ pub struct State {
     properties: ClientProperties,
     transport: Option<Transport>,
     liveness: Arc<Liveness>,
+    focused: bool,
     last_input: Option<Instant>,
     shift: bool,
     conversations: conversations::Saved,
@@ -383,6 +399,7 @@ impl State {
             properties,
             transport: transport.clone(),
             liveness: Arc::default(),
+            focused: true,
             last_input: None,
             shift: false,
             awaiting_properties: None,
@@ -468,8 +485,13 @@ impl State {
     }
 
     pub fn window_focus(&mut self, focused: bool) {
+        self.focused = focused;
         self.liveness.set_focused(focused, unix_ms());
         self.updating.focus(focused);
+    }
+
+    fn is_attentive(&self) -> bool {
+        self.focused && self.last_input.is_some_and(|at| at.elapsed() < WATCHING)
     }
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
@@ -479,11 +501,12 @@ impl State {
             self.receive(message);
         }
         changed |= self.previews_ready();
+        changed |= self.images.cut_faces();
         self.open_captcha(tx);
         self.close_audio_when_due(tx);
         changed |= self.updating.poll(tx);
         let input = rune::last_input();
-        if input != self.last_input {
+        if input > self.last_input {
             self.last_input = input;
             self.liveness.touch(unix_ms());
         }
@@ -512,6 +535,7 @@ impl State {
         let activity = self.backend.activity.clone();
         let silent = self.settings.silent_typing;
         let who_reacted = self.settings.who_reacted;
+        let attentive = self.is_attentive();
         let Some(client) = self.client_mut() else {
             return changed;
         };
@@ -532,13 +556,7 @@ impl State {
                 }
             }
         }
-        if let Some(channel) = client.channel
-            && client.hold_ack != Some(channel)
-            && !client.is_locked()
-            && client.is_watching(channel)
-        {
-            client.session.ack(channel);
-        }
+        client.keep_up(attentive);
         let mut wanted_presence = None;
         if client.connection == ConnectionState::Connected {
             let now = Instant::now();
@@ -570,17 +588,14 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         changed |= client.follow_jump(tx);
-        if client.channel.is_none()
-            && client
-                .snapshot
-                .friends
-                .iter()
-                .any(|item| item.playing.is_some())
-        {
+        if client.shows_ages() {
             tx.wake_after(Duration::from_mins(1));
             let minute = unix_ms() / 60_000;
-            changed |= client.shown_minute != minute;
-            client.shown_minute = minute;
+            if client.shown_minute != minute {
+                client.shown_minute = minute;
+                client.refresh();
+                changed = true;
+            }
         }
         if client.pins_open
             && let Some(channel) = client.channel
@@ -649,6 +664,16 @@ impl State {
             .profile
             .iter()
             .filter_map(|profile| profile.bio.as_ref());
+        let elsewhere: Vec<&Rendered> = pinned.chain(found).chain(bio).collect();
+        let faces: Vec<String> = snapshot
+            .channel
+            .iter()
+            .flat_map(|channel| &channel.messages)
+            .map(|message| &message.formatted)
+            .chain(elsewhere.iter().copied())
+            .flat_map(Rendered::faces)
+            .map(str::to_owned)
+            .collect();
         let wanted: Vec<(String, f32)> = snapshot
             .me
             .iter()
@@ -726,7 +751,7 @@ impl State {
                     .flat_map(|message| message.images(self.settings.who_reacted))
                     .map(|(url, size)| (url.into_owned(), size)),
             )
-            .chain(pinned.chain(found).chain(bio).flat_map(Rendered::images))
+            .chain(elsewhere.iter().copied().flat_map(Rendered::images))
             .chain(
                 client
                     .lightbox
@@ -736,6 +761,9 @@ impl State {
             .collect();
         for (url, size_pt) in wanted {
             self.images.request(&url, size_pt);
+        }
+        for url in faces {
+            self.images.want_face(&url);
         }
     }
 
@@ -787,6 +815,7 @@ impl State {
         let notifications = self.backend.notifications
             && self.settings.desktop_notifications
             && !self.dnd_idle.suppresses_notifications();
+        let attentive = self.is_attentive();
         self.remember_conversations(session, &event);
         self.call_event(session, &event);
         let dnd_idle = Arc::clone(&self.dnd_idle);
@@ -808,7 +837,7 @@ impl State {
         if let ClientEvent::Gateway(gateway) = &event
             && let Event::MessageCreate(message) = gateway.as_ref()
             && notifications
-            && !client.is_watching(message.channel_id)
+            && !(attentive && client.channel == Some(message.channel_id))
             && let Some(alert) = notify::alert_for(&client.session.cache(), message)
         {
             notify::post(alert);
@@ -1051,6 +1080,7 @@ impl State {
             completion_dismissed: None,
 
             unread_from: None,
+            caught_up: false,
 
             notice: None,
             seen_version: None,
@@ -1121,9 +1151,44 @@ impl ClientScreen {
             .find(|message| message.id == id)
     }
 
-    fn is_watching(&self, channel: ChannelId) -> bool {
-        self.channel == Some(channel)
-            && rune::last_input().is_some_and(|at| at.elapsed() < WATCHING)
+    fn shows_ages(&self) -> bool {
+        self.snapshot.channel.as_ref().map_or_else(
+            || {
+                self.snapshot
+                    .friends
+                    .iter()
+                    .any(|item| item.playing.is_some())
+            },
+            |channel| {
+                channel
+                    .messages
+                    .iter()
+                    .filter_map(|message| message.thread.as_ref())
+                    .any(|thread| thread.latest.is_some())
+            },
+        )
+    }
+
+    fn keep_up(&mut self, attentive: bool) {
+        let Some(channel) = self.channel else {
+            return;
+        };
+        if self.hold_ack == Some(channel) || self.is_locked() {
+            return;
+        }
+        if attentive && self.at_bottom {
+            self.session.ack(channel);
+            self.caught_up = true;
+            return;
+        }
+        if !self.caught_up && self.unread_from.is_some() {
+            return;
+        }
+        let unread = self.session.cache().unread_since(channel);
+        if unread.is_some() {
+            self.unread_from = unread;
+            self.caught_up = false;
+        }
     }
 
     pub fn refresh(&mut self) {
@@ -1156,15 +1221,19 @@ impl ClientScreen {
         let Some(previous) = self.channel.take() else {
             return;
         };
-        let editing = matches!(self.draft, Draft::Edit { .. });
-        if !editing && !self.composer.text.trim().is_empty() {
-            self.drafts.insert(previous, self.composer.clone());
-        } else {
-            self.drafts.remove(&previous);
+        let written = std::mem::take(&mut self.composer);
+        let draft = std::mem::replace(&mut self.draft, Draft::Message);
+        let mut unsent = Unsent {
+            files: std::mem::take(&mut self.files),
+            ..Unsent::default()
+        };
+        if !matches!(draft, Draft::Edit { .. }) {
+            unsent.text = written;
+            unsent.reply = matches!(draft, Draft::Reply { .. }).then_some(draft);
         }
-        self.composer = TextEdit::new("");
-        self.files.clear();
-        self.draft = Draft::Message;
+        if unsent.is_written() || unsent.reply.is_some() {
+            self.drafts.insert(previous, unsent);
+        }
     }
 
     fn open(&mut self, channel: ChannelId) {
@@ -1179,7 +1248,6 @@ impl ClientScreen {
         self.seen_reactions.clear();
         self.emoji = None;
         self.settings = None;
-        self.draft = Draft::Message;
         self.menu = None;
         self.confirm = None;
         self.search = None;
@@ -1191,12 +1259,16 @@ impl ClientScreen {
             self.last_channels.insert(guild, channel);
         }
         self.unread_from = self.session.cache().unread_since(channel);
+        self.caught_up = false;
         self.highlight = None;
         self.pins_open = false;
         self.hold_ack = None;
 
         self.jump = self.unread_from.map(|_| Jump::Unread);
-        self.composer = self.drafts.remove(&channel).unwrap_or_default();
+        let unsent = self.drafts.remove(&channel).unwrap_or_default();
+        self.composer = unsent.text;
+        self.files = unsent.files;
+        self.draft = unsent.reply.unwrap_or(Draft::Message);
         let end = self.composer.text.len();
         self.composer.set_caret(end);
         self.composer.focused = true;
@@ -1269,6 +1341,11 @@ impl ClientScreen {
             return false;
         }
         match jump {
+            Jump::Newest => {
+                tx.scroll_to_bottom(view.list_key());
+                self.jump = None;
+                false
+            }
             Jump::Unread => {
                 self.jump = None;
                 let Some(index) = view.messages.iter().position(|message| message.new_divider)

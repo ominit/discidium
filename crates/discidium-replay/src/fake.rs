@@ -766,16 +766,18 @@ fn fallback(
             shared.broadcast("THREAD_MEMBER_UPDATE", json!({"id": thread, "user_id": me}));
             Some((204, Value::Null))
         }
-        ("POST", ["channels", channel, "messages", _, "threads"]) => {
+        ("POST", ["channels", channel, "messages", message, "threads"]) => {
             let thread = json!({
-                "id": shared.next_snowflake().to_string(),
+                "id": message,
                 "type": 11,
                 "parent_id": channel,
                 "guild_id": shared.guild_of(channel),
                 "name": field("name"),
                 "owner_id": shared.me().get("id").cloned().unwrap_or(Value::Null),
+                "message_count": 0,
                 "thread_metadata": {"archived": false, "locked": false},
             });
+            shared.broadcast("THREAD_CREATE", thread.clone());
             Some((201, thread))
         }
         ("DELETE", ["users", "@me", "guilds", id]) => {

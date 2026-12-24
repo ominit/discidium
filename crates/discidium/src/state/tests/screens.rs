@@ -345,3 +345,202 @@ fn your_own_profile_says_what_you_are_playing() {
     let playing = shown.iter().filter(|text| *text == "Playing Test Game");
     assert_eq!(playing.count(), 2, "on the profile and beside the name");
 }
+
+#[test]
+fn a_thread_started_on_a_message_is_shown_under_it() {
+    let mut h = in_general();
+    h.right_click("msg-3002");
+    h.click("thread-3002");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .is_some_and(|client| client.channel == Some(ChannelId::new(3002)))
+    });
+
+    h.change(|state| state.select_channel(ChannelId::new(2101)));
+    h.frames_until(|rt| rt.find("msg-3002").is_some());
+    h.right_click("msg-3002");
+    assert!(h.rt.find("reply-3002").is_some());
+    assert!(h.rt.find("thread-3002").is_none());
+    h.change(State::close_message_menu);
+    h.click("open-thread-3002");
+    assert_eq!(client(&h).channel, Some(ChannelId::new(3002)));
+}
+
+#[test]
+fn an_unsent_message_waits_in_its_channel_with_its_files_and_reply() {
+    let mut h = in_general();
+    h.change(|state| {
+        state.stage_image(vec![1, 2, 3]);
+        state.reply_to(MessageId::new(3005));
+    });
+    h.change(|state| state.select_channel(ChannelId::new(2102)));
+    assert!(client(&h).files.is_empty());
+    assert_eq!(client(&h).draft, Draft::Message);
+
+    h.change(|state| state.select_channel(ChannelId::new(2101)));
+    assert_eq!(client(&h).files.len(), 1);
+    assert!(client(&h).files[0].preview.is_some());
+    assert!(matches!(client(&h).draft, Draft::Reply { id, .. } if id == MessageId::new(3005)));
+
+    h.change(State::send);
+    h.frames_until(|rt| rt.state.client().unwrap().uploading == 0);
+    h.change(|state| state.select_channel(ChannelId::new(2102)));
+    h.change(|state| state.select_channel(ChannelId::new(2101)));
+    assert!(client(&h).files.is_empty());
+    assert_eq!(client(&h).draft, Draft::Message);
+}
+
+#[test]
+fn leaving_while_editing_keeps_files_but_not_the_edit() {
+    let mut h = in_general();
+    h.change(|state| {
+        state.stage_image(vec![1, 2, 3]);
+        state.start_edit(MessageId::new(3002));
+    });
+    h.change(|state| state.select_channel(ChannelId::new(2102)));
+    h.change(|state| state.select_channel(ChannelId::new(2101)));
+    assert_eq!(client(&h).files.len(), 1);
+    assert_eq!(client(&h).draft, Draft::Message);
+    assert!(client(&h).composer.text.is_empty());
+}
+
+fn arrives(h: &mut Harness, id: &str, content: &str) {
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": id, "channel_id": "2101", "content": content, "timestamp": "",
+            "author": {"id": "1002", "username": "grace"},
+        }),
+    );
+    let key = format!("msg-{id}");
+    h.frames_until(|rt| rt.find(&key).is_some());
+    h.rt.frame(0.0);
+}
+
+fn unread(h: &Harness) -> bool {
+    let cache = client(h).session.cache();
+    cache.is_unread(cache.channel(ChannelId::new(2101)).unwrap())
+}
+
+#[test]
+fn messages_that_arrive_while_the_window_is_in_the_background_are_marked_new() {
+    let mut h = in_general();
+    h.change(|state| {
+        state.last_input = Some(std::time::Instant::now());
+        state.scrolled_to_bottom(true);
+    });
+    arrives(&mut h, "9001", "while you watch");
+    assert!(h.rt.find("new-9001").is_none());
+    assert!(!unread(&h));
+
+    h.change(|state| state.window_focus(false));
+    arrives(&mut h, "9002", "while you are away");
+    arrives(&mut h, "9003", "still away");
+    assert!(h.rt.find("new-9002").is_some());
+    assert!(h.rt.find("new-9003").is_none());
+    assert!(unread(&h));
+
+    h.change(|state| state.window_focus(true));
+    h.frames_until(|rt| {
+        let cache = rt.state.client().unwrap().session.cache();
+        !cache.is_unread(cache.channel(ChannelId::new(2101)).unwrap())
+    });
+    assert!(h.rt.find("new-9002").is_some());
+
+    h.change(|state| {
+        state.client_mut().unwrap().composer = rune::TextEdit::new("back");
+        state.send();
+    });
+    h.frames_until(|rt| rt.find("new-9002").is_none());
+}
+
+#[test]
+fn names_in_a_join_message_open_that_persons_card() {
+    let mut h = in_general();
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "9001", "channel_id": "2101", "content": "", "timestamp": "", "type": 7,
+            "author": {"id": "1003", "username": "linus", "bot": true},
+            "actor": {"id": "1002", "username": "grace"},
+        }),
+    );
+    h.frames_until(|rt| rt.find("msg-9001").is_some());
+    let row = client(&h)
+        .snapshot
+        .channel
+        .as_ref()
+        .unwrap()
+        .messages
+        .last()
+        .unwrap();
+    assert_eq!(row.content, "Grace added linus to the server.");
+    let people: Vec<(&str, u64)> = row
+        .formatted
+        .people
+        .iter()
+        .map(|person| (&row.content[person.start..person.end], person.id.get()))
+        .collect();
+    assert_eq!(people, [("Grace", 1002), ("linus", 1003)]);
+}
+
+#[test]
+fn a_channel_opens_at_its_newest_message() {
+    let mut h = Harness::demo();
+    h.rt.set_viewport((720.0, 320.0), 1.0);
+    h.frames_until(connected);
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "MESSAGE_CREATE",
+        serde_json::json!({
+            "id": "9001", "channel_id": "2101", "content": "first thing you hear", "timestamp": "",
+            "author": {"id": "1002", "username": "grace"},
+        }),
+    );
+    h.frames_until(|rt| {
+        let cache = rt.state.client().unwrap().session.cache();
+        cache.messages(ChannelId::new(2101)).is_some()
+    });
+    let shows = |h: &mut Harness, key: &str| {
+        for _ in 0..5 {
+            h.rt.frame(0.2);
+        }
+        h.rt.find(key)
+            .is_some_and(|(_, y)| (80.0..240.0).contains(&y))
+    };
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    assert!(shows(&mut h, "msg-9001"));
+
+    for up in [60.0, 150.0, 5000.0] {
+        let (x, y) = h.rt.find("msg-9001").unwrap();
+        h.rt.wheel(x, y, up);
+        h.rt.frame(0.2);
+        assert!(!client(&h).at_bottom);
+        h.change(|state| state.select_channel(ChannelId::new(2102)));
+        h.frames_until(|rt| {
+            let view = rt.state.client().unwrap().snapshot.channel.as_ref();
+            view.is_some_and(|view| view.id == ChannelId::new(2102) && view.history_loaded)
+        });
+        assert!(shows(&mut h, "msg-3203"));
+        h.change(|state| state.select_channel(ChannelId::new(2101)));
+        assert!(shows(&mut h, "msg-9001"));
+    }
+}
+
+#[test]
+fn sending_from_further_up_goes_down_to_the_new_message() {
+    let mut h = in_general();
+    h.rt.set_viewport((720.0, 320.0), 1.0);
+    h.rt.frame(0.2);
+    let (x, y) = h.rt.find("msg-3005").unwrap();
+    h.rt.wheel(x, y, 5000.0);
+    h.rt.frame(0.2);
+    assert!(!client(&h).at_bottom);
+    h.change(|state| {
+        state.client_mut().unwrap().composer = rune::TextEdit::new("down here");
+        state.send();
+    });
+    h.frames_until(|rt| rt.state.client().unwrap().at_bottom);
+    assert!(h.texts().iter().any(|text| text == "down here"));
+}

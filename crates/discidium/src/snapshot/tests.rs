@@ -411,3 +411,57 @@ fn embeds_keep_their_images_and_links() {
 
     assert!(embed_item(&serde_json::json!({"type": "image", "thumbnail": {"url": "http://insecure.example.com/x.png", "width": 1, "height": 1}})).is_none());
 }
+
+#[test]
+fn a_thread_opens_with_the_message_it_started_from() {
+    let mut cache = demo::cache(&Recording::demo());
+    let sam = serde_json::json!({"id": "1002", "username": "sam"});
+    let rows = |cache: &Cache| {
+        build(
+            cache,
+            &Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(2110))),
+            Instant::now(),
+            &ZonedDateTime::now(),
+        )
+        .channel
+        .unwrap()
+        .messages
+    };
+    let starter = |id: &str, original: serde_json::Value| -> discidium_core::model::Message {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "channel_id": "2110", "type": 21, "content": "", "timestamp": "",
+            "author": {"id": "1000", "username": "you"}, "referenced_message": original,
+        }))
+        .unwrap()
+    };
+    let original = serde_json::json!({
+        "id": "2110", "channel_id": "2101", "content": "the parser is slow", "timestamp": "",
+        "author": sam, "reactions": [{"emoji": {"id": null, "name": "👍"}, "count": 1, "me": false}],
+    });
+    cache.reset_messages(ChannelId::new(2110));
+    cache.merge_history(
+        ChannelId::new(2110),
+        vec![
+            starter("9000", original),
+            starter("9001", serde_json::Value::Null),
+        ],
+        true,
+    );
+    let mut parent = starter("2110", serde_json::Value::Null);
+    let shown = rows(&cache);
+    assert_eq!(shown[0].id, MessageId::new(9000));
+    assert_eq!(shown[0].content, "the parser is slow");
+    assert_eq!(shown[0].author_id, UserId::new(1002));
+    assert!(shown[0].starter && !shown[0].own && shown[0].reply.is_none());
+    assert!(shown[0].reactions.is_empty() && shown[0].thread.is_none());
+    assert!(!shown[1].starter);
+    assert_eq!(shown[1].system, Some(SystemKind::Thread));
+
+    parent.kind = 0;
+    parent.channel_id = ChannelId::new(2101);
+    parent.content = "the parser is slow".to_owned();
+    cache.merge_history(ChannelId::new(2101), vec![parent], false);
+    let shown = rows(&cache);
+    assert_eq!(shown[1].id, MessageId::new(9001));
+    assert_eq!(shown[1].content, "the parser is slow");
+}

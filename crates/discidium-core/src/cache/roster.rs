@@ -1,4 +1,4 @@
-use discidium_model::gateway::GuildMembersChunk;
+use discidium_model::gateway::{GuildMembersChunk, PresenceUpdate};
 use discidium_model::{ListGroup, ListItem, ListMember};
 
 use super::*;
@@ -43,6 +43,25 @@ impl Cache {
         self.presences
             .get(&user)
             .is_some_and(|presence| !matches!(presence.status, Status::Offline | Status::Invisible))
+    }
+
+    pub fn set_own_presence(&mut self, sent: &PresenceUpdate) {
+        let Some(me) = self.me.as_ref().map(|me| me.id) else {
+            return;
+        };
+        let client_status = self
+            .presences
+            .get(&me)
+            .map(|presence| presence.client_status.clone())
+            .unwrap_or_default();
+        self.version = self.version.wrapping_add(1);
+        self.set_presence(&Presence {
+            user: PresenceUser { id: me },
+            status: sent.status,
+            client_status,
+            activities: sent.activities.clone(),
+            guild_id: None,
+        });
     }
 
     pub(super) fn set_presence(&mut self, presence: &Presence) {

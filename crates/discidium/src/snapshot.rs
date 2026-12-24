@@ -218,6 +218,7 @@ pub struct Reactor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageItem {
     pub id: MessageId,
+    pub starter: bool,
     pub day: Option<String>,
     pub avatar: Option<String>,
     pub raw: String,
@@ -252,9 +253,31 @@ pub struct MessageItem {
     pub blocked: u32,
     pub pinned: bool,
     pub poll: Option<PollItem>,
+    pub thread: Option<ThreadItem>,
     pub components: Vec<ComponentItem>,
     pub platforms: Vec<Platform>,
     pub version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ThreadItem {
+    pub id: ChannelId,
+    pub name: String,
+    pub replies: u32,
+    pub latest: Option<LatestReply>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LatestReply {
+    pub author: String,
+    pub color: Option<u32>,
+    pub bot: bool,
+    pub initials: String,
+    pub seed: u64,
+    pub avatar: Option<String>,
+    pub text: String,
+    pub media: bool,
+    pub when: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -525,6 +548,7 @@ pub struct CacheNames<'a> {
     channel: Lookup<'a, ChannelId>,
     role: Lookup<'a, RoleId>,
     color: Box<dyn Fn(Mentioned) -> Option<u32> + 'a>,
+    avatar: Lookup<'a, UserId>,
 }
 
 impl<'a> CacheNames<'a> {
@@ -546,6 +570,9 @@ impl<'a> CacheNames<'a> {
                     .and_then(|guild| cache.guild(guild))
                     .and_then(|info| info.roles.iter().find(|role| role.id == id))
                     .map(|role| role.name.clone())
+            }),
+            avatar: Box::new(move |id| {
+                cache.user(id).and_then(|user| user.avatar_url(AVATAR_SIZE))
             }),
             color: Box::new(move |mentioned| {
                 let guild = guild?;
@@ -569,6 +596,7 @@ impl<'a> CacheNames<'a> {
             channel: &*self.channel,
             role: &*self.role,
             color: &*self.color,
+            avatar: &*self.avatar,
         }
     }
 }
@@ -704,6 +732,7 @@ mod media;
 mod members;
 mod messages;
 mod panels;
+mod system;
 #[cfg(test)]
 mod tests;
 
@@ -717,6 +746,6 @@ use media::{attachment_item, embed_item};
 use members::member_rows;
 pub use members::{MemberRow, MemberRows};
 pub use messages::ReactionChoice;
-use messages::{author_name, channel_view};
+use messages::{author_name, channel_view, person_name};
 pub use panels::{Forum, FriendItem, FriendsTab, PinItem, PostItem, ProfileView};
 use panels::{friend_items, pin_items, post_items, profile_view};

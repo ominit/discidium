@@ -7,9 +7,10 @@ permissions:
   contents: read
 env:
   APP_FILES: crates Cargo.toml Cargo.lock rust-toolchain.toml .cargo :(exclude,glob)crates/**/tests.rs :(exclude,glob)crates/**/tests/**
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  cancel-in-progress: true
 jobs:
   test:
     strategy:

@@ -116,13 +116,6 @@ impl Updates {
                 changes: self.news.about(version),
             },
             View::Installing(_) => Status::Restarting,
-            View::Downloading(version) => Status::Downloading {
-                version: version.clone(),
-                percent: snapshot
-                    .progress
-                    .and_then(|progress| progress.fraction())
-                    .map(percent),
-            },
             View::Ready(version) | View::Installed(version) => Status::Ready {
                 version: version.clone(),
                 changes: self.news.about(version),
@@ -132,6 +125,7 @@ impl Updates {
             | View::Idle
             | View::Checking
             | View::UpToDate
+            | View::Downloading(_)
             | View::Error(_) => Status::Current,
         }
     }
@@ -213,13 +207,6 @@ fn newest(view: &View) -> Option<&str> {
         | View::UpToDate
         | View::Error(_) => None,
     }
-}
-
-fn percent(fraction: f64) -> u8 {
-    (0..=100)
-        .rev()
-        .find(|step| f64::from(*step) <= fraction * 100.0)
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

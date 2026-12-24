@@ -991,3 +991,129 @@ fn batched_reactions_count_every_user() {
         .collect();
     assert_eq!(reactions, [(Some("🎉"), 3, false), (Some("blob"), 1, true)]);
 }
+
+fn text_channel(overwrites: &Value) -> Value {
+    json!({"id": "111", "type": 0, "guild_id": "100", "name": "general", "permission_overwrites": overwrites})
+}
+
+fn everyone(allow: u64, deny: u64) -> Value {
+    json!([{"id": "100", "type": 0, "allow": allow.to_string(), "deny": deny.to_string()}])
+}
+
+fn as_a_plain_member(cache: &mut Cache, permissions: Permissions) {
+    cache.apply(&event(
+        "GUILD_CREATE",
+        &json!({
+            "id": "100", "name": "guild", "owner_id": "2",
+            "roles": [{"id": "100", "name": "@everyone", "permissions": permissions.0.to_string()}],
+            "members": [{"user": user("1", "me"), "roles": []}],
+            "channels": [text_channel(&json!([]))],
+        }),
+    ));
+}
+
+#[test]
+fn threads_follow_the_rules_of_their_channel() {
+    let mut cache = ready_cache();
+    as_a_plain_member(
+        &mut cache,
+        Permissions(1 << 10 | 1 << 11 | 1 << 35 | 1 << 38),
+    );
+    cache.apply(&event("THREAD_CREATE", &thread("120", "notes")));
+    let channel = |cache: &Cache, id| cache.channel(ChannelId::new(id)).unwrap().clone();
+    assert!(cache.can_start_thread(&channel(&cache, 111)));
+    assert!(!cache.can_start_thread(&channel(&cache, 120)));
+    assert!(cache.can_send(&channel(&cache, 120)));
+
+    cache.apply(&event(
+        "CHANNEL_UPDATE",
+        &text_channel(&everyone(0, 1 << 35 | 1 << 38)),
+    ));
+    assert!(!cache.can_start_thread(&channel(&cache, 111)));
+    assert!(cache.can_send(&channel(&cache, 111)));
+    assert!(!cache.can_send(&channel(&cache, 120)));
+
+    cache.apply(&event(
+        "CHANNEL_UPDATE",
+        &text_channel(&everyone(0, 1 << 11)),
+    ));
+    assert!(!cache.can_send(&channel(&cache, 111)));
+    assert!(cache.can_send(&channel(&cache, 120)));
+
+    let mut locked = thread("120", "notes");
+    locked["thread_metadata"] = json!({"archived": false, "locked": true});
+    cache.apply(&event("THREAD_UPDATE", &locked));
+    assert!(!cache.can_send(&channel(&cache, 120)));
+}
+
+#[test]
+fn a_message_knows_its_thread_and_counts_replies() {
+    let mut cache = ready_cache();
+    let mut starter = message("130", "111", &user("2", "sam"), "it crashes");
+    let mut started = thread("130", "it crashes");
+    started["message_count"] = json!(4);
+    started["last_message_id"] = json!("140");
+    starter["thread"] = started;
+    let starter: Message = serde_json::from_value(starter).unwrap();
+    cache.merge_history(ChannelId::new(111), vec![starter.clone()], true);
+    let replies = |cache: &Cache| cache.thread_on(&starter).unwrap().message_count;
+    assert_eq!(replies(&cache), Some(4));
+
+    let reply = event(
+        "MESSAGE_CREATE",
+        &message("141", "130", &user("2", "sam"), "again"),
+    );
+    cache.apply(&reply);
+    cache.apply(&reply);
+    assert_eq!(replies(&cache), Some(5));
+
+    let other = message("131", "111", &user("2", "sam"), "no thread here");
+    assert!(
+        cache
+            .thread_on(&serde_json::from_value(other).unwrap())
+            .is_none()
+    );
+}
+
+#[test]
+fn a_thread_remembers_its_latest_reply() {
+    let mut cache = ready_cache();
+    let reply = |id: &str, text: &str| message(id, "120", &user("2", "sam"), text);
+    let latest = |cache: &Cache| {
+        cache
+            .latest_reply(ChannelId::new(120))
+            .map(|reply| reply.content.clone())
+    };
+    let mut started = thread("120", "notes");
+    started["message_count"] = json!(1);
+    started["last_message_id"] = json!("130");
+    started["most_recent_message"] = reply("130", "from the server list");
+    cache.apply(&event("THREAD_CREATE", &started));
+    assert_eq!(latest(&cache).as_deref(), Some("from the server list"));
+
+    cache.apply(&event(
+        "THREAD_LIST_SYNC",
+        &json!({"guild_id": "100", "threads": [thread("120", "notes")],
+            "most_recent_messages": [reply("131", "from a sync")]}),
+    ));
+    assert_eq!(latest(&cache).as_deref(), Some("from a sync"));
+
+    cache.apply(&event("MESSAGE_CREATE", &reply("132", "live")));
+    cache.apply(&event(
+        "MESSAGE_UPDATE",
+        &json!({"id": "132", "channel_id": "120", "content": "live, edited"}),
+    ));
+    assert_eq!(latest(&cache).as_deref(), Some("live, edited"));
+
+    cache.apply(&event(
+        "MESSAGE_DELETE",
+        &json!({"id": "132", "channel_id": "120"}),
+    ));
+    assert_eq!(latest(&cache), None);
+
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("133", "111", &user("2", "sam"), "not a thread"),
+    ));
+    assert!(cache.latest_reply(ChannelId::new(111)).is_none());
+}
