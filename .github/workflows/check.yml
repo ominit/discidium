@@ -5,6 +5,8 @@ on:
     branches: [main]
 permissions:
   contents: read
+env:
+  APP_FILES: crates Cargo.toml Cargo.lock rust-toolchain.toml .cargo :(exclude,glob)crates/**/tests.rs :(exclude,glob)crates/**/tests/**
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -33,9 +35,33 @@ jobs:
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-targets --all-features
+  version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: next
+        shell: bash
+        run: |
+          read -ra files <<< "$APP_FILES"
+          released=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          if [ -n "$released" ] && git diff --quiet "$released" HEAD -- "${files[@]}"; then
+            echo "The app is the same as in $released, so there is nothing to release"
+            exit
+          fi
+          crate=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          last=$(git tag --list "v$crate-*" | sed "s/^v$crate-//" | sort -n | tail -1)
+          echo "version=$crate-$((last + 1))" | tee -a "$GITHUB_OUTPUT"
   package:
     name: package (${{ matrix.name }})
-    if: github.event_name == 'push'
+    needs: version
+    if: needs.version.outputs.version != ''
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +85,7 @@ jobs:
       run:
         shell: bash
     env:
-      DISCIDIUM_VERSION: 0.1.${{ github.run_number }}
+      DISCIDIUM_VERSION: ${{ needs.version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: '13.0'
       OPTIONS: ${{ matrix.options }}
       RUSTFLAGS: ${{ matrix.rustflags }}
@@ -160,7 +186,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   release:
-    needs: [test, package]
+    needs: [test, version, package]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -169,7 +195,7 @@ jobs:
       contents: write
       id-token: write
     env:
-      VERSION: 0.1.${{ github.run_number }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,10 +208,11 @@ jobs:
           path: bundles
       - name: List what changed
         run: |
-          last=$(git describe --tags --abbrev=0 --match 'v0.1.*' 2>/dev/null || true)
+          read -ra files <<< "$APP_FILES"
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
           range=${last:-HEAD^}..HEAD
-          git log --format='- %s' --perl-regexp --author='^(?!dependabot)' "$range" > notes.md
-          if [ -n "$(git log --format=%h --author='^dependabot' "$range")" ]; then
+          git log --format='- %s' --perl-regexp --author='^(?!dependabot)' "$range" -- "${files[@]}" > notes.md
+          if [ -n "$(git log --format=%h --author='^dependabot' "$range" -- "${files[@]}")" ]; then
             echo '- Updated the libraries and tools Discidium is built with' >> notes.md
           fi
           cat notes.md

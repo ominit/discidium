@@ -24,7 +24,7 @@ Below is LLM generated
 
 ## Status
 
-Discidium is early, and you will run into bugs. It only runs on x86_64 Linux for now, and NixOS is the only system it's been tested on.
+Discidium is early, and you will run into bugs. It runs on Windows, macOS and x86_64 Linux. Most of the testing so far has been on NixOS, and nobody has tried it on a real Mac yet.
 
 The plugin system isn't built yet. For now every feature is compiled in, and you can turn some of them on or off in the settings.
 
@@ -45,7 +45,6 @@ What doesn't work yet:
 - Push to talk
 - Creating polls
 - Managing a server's channels, roles and settings
-- Windows and macOS
 
 ## Before you log in
 
@@ -53,9 +52,17 @@ Third-party clients break Discord's terms of service, and Discord can ban accoun
 
 Discidium keeps your login in the system keychain. On Linux that means a Secret Service provider such as GNOME Keyring or KWallet. Without one, you have to log in every time you open it.
 
-## Try it
+## Install
 
-Discidium builds with Nix and needs a few of its experimental features. On NixOS, add them to your configuration and rebuild:
+Download it from the [latest release](https://github.com/ominit/discidium/releases/latest). It downloads its own updates and installs them when you restart or close it.
+
+- Windows: run `discidium-windows-x86_64-setup.exe`. It isn't signed by a known publisher, so Windows warns you. Click "More info", then "Run anyway".
+- macOS 13 or newer: open the `.dmg` for your Mac, `aarch64` for Apple Silicon or `x86_64` for Intel, and drag Discidium to Applications. macOS blocks it the first time. Allow it in System Settings, under Privacy & Security.
+- Linux: make `discidium-linux-x86_64.AppImage` executable and run it. It needs Ubuntu 22.04, Debian 12 or something newer.
+
+## Run it with Nix
+
+The Nix version doesn't update itself. It builds from source and needs a few of Nix's experimental features. On NixOS, add them to your configuration and rebuild:
 
 ```nix
 nix.settings.experimental-features = [
