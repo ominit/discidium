@@ -9,9 +9,39 @@ pub struct Preview {
     pub height: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Lightbox {
+    pub image: Preview,
+    pub original: Option<String>,
+    pub name: String,
+}
+
 impl Preview {
     pub fn longest(&self) -> f32 {
         f32::from(u16::try_from(self.width.max(self.height)).unwrap_or(u16::MAX))
+    }
+}
+
+impl Lightbox {
+    pub fn of_file(url: String, name: String) -> Self {
+        Self {
+            image: Preview {
+                url,
+                width: FULL_WIDTH,
+                height: FULL_HEIGHT,
+            },
+            original: None,
+            name,
+        }
+    }
+
+    pub fn size(&self, loaded: Option<[u32; 2]>) -> (u32, u32) {
+        match loaded {
+            Some([width, height]) if self.original.is_none() => {
+                fit(width.max(1), height.max(1), FULL_WIDTH, FULL_HEIGHT)
+            }
+            _ => (self.image.width, self.image.height),
+        }
     }
 }
 
@@ -23,6 +53,15 @@ pub struct AttachmentItem {
     pub preview: Option<Preview>,
     pub full: Option<Preview>,
     pub spoiler: bool,
+    pub video: bool,
+    pub sound: Option<SoundItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SoundItem {
+    pub voice: bool,
+    pub length_ms: Option<u64>,
+    pub levels: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +76,8 @@ pub struct EmbedItem {
     pub url: Option<String>,
     pub image: Option<Preview>,
     pub thumbnail: Option<Preview>,
+    pub picture: Option<Lightbox>,
+    pub video: bool,
     pub media_only: bool,
     pub gif: Option<FavoriteGif>,
     pub favorite: bool,
@@ -72,7 +113,19 @@ fn fit(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
     (clamp(fitted_width), clamp(fitted_height))
 }
 
+fn may_move(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or_default();
+    [".gif", ".webp", ".avif"]
+        .iter()
+        .any(|ending| path.to_ascii_lowercase().ends_with(ending))
+}
+
 fn sized(base: &str, (width, height): (u32, u32)) -> Preview {
+    let base = if may_move(base) {
+        &animated_picture(base)
+    } else {
+        base
+    };
     let joiner = if base.contains('?') { '&' } else { '?' };
     Preview {
         url: format!("{base}{joiner}width={}&height={}", width * 2, height * 2),
@@ -81,14 +134,25 @@ fn sized(base: &str, (width, height): (u32, u32)) -> Preview {
     }
 }
 
-pub(super) fn attachment_item(attachment: &discidium_core::model::Attachment) -> AttachmentItem {
-    let is_image = attachment
-        .content_type
-        .as_deref()
-        .is_some_and(|kind| kind.starts_with("image/"));
+pub(super) fn attachment_item(
+    attachment: &discidium_core::model::Attachment,
+    voice: bool,
+) -> AttachmentItem {
+    let is = |kind: &str| {
+        attachment
+            .content_type
+            .as_deref()
+            .is_some_and(|found| found.starts_with(kind))
+    };
+    let video = is("video/");
     let base = attachment.proxy_url.as_deref().unwrap_or(&attachment.url);
-    let (preview, full) = match (is_image, attachment.width, attachment.height) {
-        (true, Some(width), Some(height)) if width > 0 && height > 0 => (
+    let (preview, full) = match (attachment.width, attachment.height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 && video => {
+            let mut poster = sized(base, fit_preview(width, height));
+            poster.url.push_str("&format=webp");
+            (Some(poster), None)
+        }
+        (Some(width), Some(height)) if width > 0 && height > 0 && is("image/") => (
             Some(sized(base, fit_preview(width, height))),
             Some(sized(base, fit(width, height, FULL_WIDTH, FULL_HEIGHT))),
         ),
@@ -99,13 +163,38 @@ pub(super) fn attachment_item(attachment: &discidium_core::model::Attachment) ->
         url: attachment.url.clone(),
         spoiler: attachment.filename.starts_with("SPOILER_"),
         size: crate::format::file_size(attachment.size),
-
+        video,
+        sound: is("audio/").then(|| SoundItem {
+            voice,
+            length_ms: attachment
+                .duration_secs
+                .and_then(|seconds| std::time::Duration::try_from_secs_f64(seconds).ok())
+                .and_then(|length| u64::try_from(length.as_millis()).ok()),
+            levels: attachment.levels(),
+        }),
         preview,
         full,
     }
 }
 
 pub(super) fn media_preview(media: &serde_json::Value) -> Option<Preview> {
+    scaled(media, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+}
+
+pub(super) fn lightbox(
+    media: &serde_json::Value,
+    link: Option<&str>,
+    name: &str,
+) -> Option<Lightbox> {
+    let original = link.or_else(|| media.get("url")?.as_str())?;
+    Some(Lightbox {
+        image: scaled(media, FULL_WIDTH, FULL_HEIGHT)?,
+        original: Some(original.to_owned()),
+        name: name.to_owned(),
+    })
+}
+
+fn scaled(media: &serde_json::Value, max_width: u32, max_height: u32) -> Option<Preview> {
     let size = |name: &str| {
         media
             .get(name)
@@ -118,7 +207,8 @@ pub(super) fn media_preview(media: &serde_json::Value) -> Option<Preview> {
         .or_else(|| media.get("url"))
         .and_then(serde_json::Value::as_str)
         .filter(|url| url.starts_with("https://"))?;
-    Some(sized(base, fit_preview(size("width")?, size("height")?)))
+    let size = fit(size("width")?, size("height")?, max_width, max_height);
+    Some(sized(base, size))
 }
 
 fn gif(embed: &serde_json::Value) -> Option<FavoriteGif> {
@@ -183,6 +273,19 @@ pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
                 .collect()
         })
         .unwrap_or_default();
+    let kind = embed.get("type").and_then(serde_json::Value::as_str);
+    let media_only = matches!(kind, Some("image" | "gifv"));
+    let (image, thumbnail) = (embed.get("image"), embed.get("thumbnail"));
+    let shown = if media_only {
+        thumbnail.or(image)
+    } else {
+        image.or(thumbnail)
+    };
+    let link = text("/url").filter(|_| media_only);
+    let opened = shown.and_then(|media| {
+        let name = text("/title").unwrap_or_else(|| "Picture".to_owned());
+        lightbox(media, link.as_deref(), &name)
+    });
     let item = EmbedItem {
         color: embed
             .get("color")
@@ -195,12 +298,11 @@ pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
         fields,
         footer: text("/footer/text"),
         url: text("/url").filter(|url| url.starts_with("https://") || url.starts_with("http://")),
-        image: embed.get("image").and_then(media_preview),
-        thumbnail: embed.get("thumbnail").and_then(media_preview),
-        media_only: matches!(
-            embed.get("type").and_then(serde_json::Value::as_str),
-            Some("image" | "gifv")
-        ),
+        image: image.and_then(media_preview),
+        thumbnail: thumbnail.and_then(media_preview),
+        picture: opened,
+        video: kind == Some("video"),
+        media_only,
         gif: gif(embed),
         favorite: false,
     };

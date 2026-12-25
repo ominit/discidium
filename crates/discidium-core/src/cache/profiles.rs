@@ -1,4 +1,4 @@
-use discidium_model::Profile;
+use discidium_model::{Profile, ProfileMember, ProfileText};
 
 use super::*;
 
@@ -33,6 +33,41 @@ impl Cache {
         self.version = self.version.wrapping_add(1);
         if let Some(known) = self.profiles.0.get_mut(&(user, guild)) {
             known.1 = Some(profile);
+        }
+    }
+}
+
+impl Cache {
+    fn own_profile(&mut self, guild: Option<GuildId>) -> Option<&mut Profile> {
+        let me = self.me.as_ref()?.id;
+        self.version = self.version.wrapping_add(1);
+        let known = self
+            .profiles
+            .0
+            .entry((me, guild))
+            .or_insert_with(|| (Instant::now(), None));
+        Some(known.1.get_or_insert_default())
+    }
+
+    pub(crate) fn set_own_profile_text(&mut self, guild: Option<GuildId>, text: ProfileText) {
+        if guild.is_none()
+            && let Some(me) = &mut self.me
+        {
+            me.banner.clone_from(&text.banner);
+            me.accent_color = text.accent_color;
+        }
+        if let Some(profile) = self.own_profile(guild) {
+            let kept = match guild {
+                Some(_) => &mut profile.guild_member_profile,
+                None => &mut profile.user_profile,
+            };
+            *kept = Some(text);
+        }
+    }
+
+    pub(crate) fn set_own_member_pictures(&mut self, guild: GuildId, member: ProfileMember) {
+        if let Some(profile) = self.own_profile(Some(guild)) {
+            profile.guild_member = Some(member);
         }
     }
 }

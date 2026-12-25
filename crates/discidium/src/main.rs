@@ -18,7 +18,9 @@ mod markdown;
 mod notify;
 mod options;
 mod palette;
+mod permissions;
 mod private_file;
+mod screens;
 mod settings;
 #[cfg(all(windows, feature = "self-update"))]
 mod setup;
@@ -43,7 +45,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::activity::Activity;
 use crate::options::Options;
-use crate::state::{Backend, State, Wake};
+use crate::state::{Backend, Pictures, State, Wake};
 
 fn data_dir() -> Option<PathBuf> {
     ProjectDirs::from("", "", "discidium").map(|dirs| dirs.data_local_dir().to_owned())
@@ -121,7 +123,11 @@ fn start() -> Result<(), String> {
         notifications: true,
         activity: Activity::system(),
         audio: true,
-        fetch_images: !demo,
+        pictures: if demo {
+            Pictures::MadeUp
+        } else {
+            Pictures::Real
+        },
         settings: crate::settings::Store::system(),
         data_dir,
         replay,

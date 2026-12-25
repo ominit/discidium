@@ -93,3 +93,20 @@ fn switching_accounts_leaves_the_call() {
     assert!(h.state().call().is_none());
     h.frames_until(|rt| connected(rt) && connections(rt) == 1);
 }
+
+#[test]
+fn an_account_saved_without_a_name_borrows_it_from_people_already_known() {
+    let mut h = in_general();
+    h.change(|state| {
+        let ada = SavedAccount {
+            account: Account {
+                kind: AccountKind::User,
+                token: "MTAwMQ.a.b".to_owned(),
+            },
+            name: None,
+        };
+        state.parked.push(ada.into());
+    });
+    h.click("status-picker");
+    assert!(h.texts().iter().any(|text| text == "Switch to Ada"));
+}

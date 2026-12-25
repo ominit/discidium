@@ -1,6 +1,7 @@
+use discidium_core::model::ChannelId;
 use rune::{Cursor, El, ScrollSpec, col, el, icon, row, text};
 
-use super::controls::{empty, spinner};
+use super::controls::{Tone, button, empty, spinner, tag};
 use crate::icons;
 use crate::palette::{Palette, SMALL, TITLE};
 use crate::snapshot::{Forum, PostItem};
@@ -52,6 +53,13 @@ fn post(item: &PostItem, p: &Palette) -> El {
                         .color(if item.unread { p.heading } else { p.muted })
                         .wrap_anywhere(),
                 )
+                .children((!item.tags.is_empty()).then(|| {
+                    row()
+                        .w_full()
+                        .gap(4.0)
+                        .flex_wrap()
+                        .children(item.tags.iter().map(|name| tag(name, p.covered)))
+                }))
                 .child(details),
         )
         .children(
@@ -60,7 +68,23 @@ fn post(item: &PostItem, p: &Palette) -> El {
         )
 }
 
-pub fn view(forum: &Forum, p: &Palette) -> El {
+pub fn view(channel: ChannelId, forum: &Forum, p: &Palette) -> El {
+    let start = forum.can_post.then(|| {
+        row().w_full().px(16.0).pt(16.0).child(
+            button("new-post", "New post", Tone::Primary, p)
+                .on_press(move |s: &mut State| s.new_post(channel)),
+        )
+    });
+    col()
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .children(start)
+        .child(posts(forum, p))
+}
+
+fn posts(forum: &Forum, p: &Palette) -> El {
     if !forum.loaded {
         return col().w_full().grow(1.0).center().child(spinner(28.0, p));
     }

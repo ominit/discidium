@@ -21,8 +21,8 @@ use tracing::debug;
 
 use crate::middleware::{self, Middleware, Outbound};
 use crate::{
-    Account, AccountKind, Cache, Capabilities, ClientEvent, ClientProperties, ConnectionState,
-    Liveness,
+    Account, AccountKind, Cache, Capabilities, CaptchaSolver, ClientEvent, ClientProperties,
+    ConnectionState, Liveness,
 };
 
 const HISTORY_PAGE: u8 = 50;
@@ -58,6 +58,7 @@ pub struct SessionConfig {
     pub compress: bool,
     pub transport: Option<Transport>,
     pub liveness: Arc<Liveness>,
+    pub solve_captcha: Option<CaptchaSolver>,
     pub goodbye: Option<mpsc::Sender<Infallible>>,
 }
 
@@ -73,6 +74,7 @@ impl SessionConfig {
             compress: true,
             transport: None,
             liveness: Arc::default(),
+            solve_captcha: None,
             goodbye: None,
         }
     }
@@ -107,12 +109,20 @@ pub enum Error {
     GameList(serde_json::Error),
     #[error("{0} is empty")]
     EmptyFile(String),
+    #[error("could not read {name}: {error}")]
+    UnreadableFile { name: String, error: std::io::Error },
     #[error("Discord did not say where to upload the file")]
     NoUploadTarget,
     #[error("Discord sent favorites this version can't read")]
     UnreadableFavorites,
+    #[error("the settings keep changing somewhere else")]
+    SettingsKeepChanging,
     #[error("Discord doesn't store that many favorites")]
     TooManyFavorites,
+    #[error(transparent)]
+    CaptchaFailed(#[from] crate::LoginError),
+    #[error("cancelled")]
+    Cancelled,
     #[error("start a session from inside a tokio runtime")]
     NoRuntime,
 }
@@ -136,11 +146,16 @@ struct Shared {
     typing: Mutex<Option<outgoing::Typing>>,
     watched: Mutex<Option<members::Watched>>,
     reactors: Mutex<reactors::Queue>,
-    favorites: tokio::sync::Mutex<()>,
+    frecency: tokio::sync::Mutex<()>,
+    emoji_uses_save: Mutex<Option<tokio::task::AbortHandle>>,
     gif_categories: tokio::sync::OnceCell<gifs::GifOverview>,
     ack_token: Mutex<Option<serde_json::Value>>,
     gateway_session: Mutex<Option<String>>,
+    checks: servers::Checks,
+    solve_captcha: Option<CaptchaSolver>,
     line: voice::Line,
+    calls: calls::Lines,
+    theater: stream::Theater,
     locale: &'static str,
 }
 
@@ -160,6 +175,12 @@ impl Shared {
         audience
             .subscribers
             .retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+
+    fn saving_emoji_uses(&self) -> std::sync::MutexGuard<'_, Option<tokio::task::AbortHandle>> {
+        self.emoji_uses_save
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn network_type(&self) -> Option<String> {
@@ -183,6 +204,15 @@ impl Shared {
             });
         };
         Ok(self.http.execute(&endpoint).await?)
+    }
+
+    async fn request_or_report(self: Arc<Self>, endpoint: Endpoint, action: &'static str) {
+        if let Err(error) = self.request(endpoint).await {
+            self.publish(&ClientEvent::RequestFailed {
+                action: action.to_owned(),
+                error: error.to_string(),
+            });
+        }
     }
 }
 
@@ -276,11 +306,16 @@ impl Session {
             typing: Mutex::new(None),
             watched: Mutex::new(None),
             reactors: Mutex::default(),
-            favorites: tokio::sync::Mutex::default(),
+            frecency: tokio::sync::Mutex::default(),
+            emoji_uses_save: Mutex::default(),
             gif_categories: tokio::sync::OnceCell::new(),
             ack_token: Mutex::new(None),
             gateway_session: Mutex::new(None),
+            checks: servers::Checks::default(),
+            solve_captcha: config.solve_captcha.filter(|_| kind == AccountKind::User),
             line,
+            calls: calls::Lines::default(),
+            theater: stream::Theater::default(),
             locale: config.properties.discord_locale(),
         });
         let access = Arc::clone(&shared);
@@ -340,7 +375,7 @@ impl Session {
         content: String,
         reply_to: Option<ReplyTo>,
     ) -> Option<MessageId> {
-        self.post(channel, content, Vec::new(), reply_to)
+        self.post_now(channel, content, Vec::new(), reply_to)
     }
 
     pub fn send_sticker(
@@ -349,7 +384,19 @@ impl Session {
         sticker: StickerItem,
         reply_to: Option<ReplyTo>,
     ) -> Option<MessageId> {
-        self.post(channel, String::new(), vec![sticker], reply_to)
+        self.post_now(channel, String::new(), vec![sticker], reply_to)
+    }
+
+    fn post_now(
+        &self,
+        channel: ChannelId,
+        content: String,
+        stickers: Vec<StickerItem>,
+        reply_to: Option<ReplyTo>,
+    ) -> Option<MessageId> {
+        let (nonce, sending) = self.post(channel, content, stickers, reply_to)?;
+        self.runtime.spawn(sending);
+        Some(nonce)
     }
 
     fn post(
@@ -358,7 +405,10 @@ impl Session {
         content: String,
         stickers: Vec<StickerItem>,
         reply_to: Option<ReplyTo>,
-    ) -> Option<MessageId> {
+    ) -> Option<(
+        MessageId,
+        impl Future<Output = Result<(), String>> + Send + use<>,
+    )> {
         let nonce = MessageId::from_timestamp_ms(now_ms());
         let sticker_ids = stickers
             .iter()
@@ -374,7 +424,7 @@ impl Session {
         self.stop_typing(channel);
         let reply = self.reply(channel, reply_to);
         let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
+        let sending = async move {
             let endpoint = Endpoint::CreateMessage {
                 channel,
                 message: CreateMessage {
@@ -387,6 +437,7 @@ impl Session {
                     allowed_mentions: reply.allowed_mentions,
                     attachments: Vec::new(),
                     sticker_ids,
+                    poll: None,
                 },
             };
             let sent = match shared.request(endpoint).await {
@@ -398,8 +449,10 @@ impl Session {
                     let id = message.id;
                     shared.cache_mut().confirm_sent(message);
                     shared.publish(&ClientEvent::MessageSent { channel, nonce, id });
+                    Ok(())
                 }
                 Err(error) => {
+                    shared.note_slow_mode(channel, &error);
                     let error = error.to_string();
                     shared
                         .cache_mut()
@@ -407,12 +460,13 @@ impl Session {
                     shared.publish(&ClientEvent::SendFailed {
                         channel,
                         nonce,
-                        error,
+                        error: error.clone(),
                     });
+                    Err(error)
                 }
             }
-        });
-        Some(nonce)
+        };
+        Some((nonce, sending))
     }
 
     pub fn edit_message(&self, channel: ChannelId, message: MessageId, content: String) {
@@ -548,7 +602,14 @@ impl Session {
 
     fn save_status(&self, action: &'static str) {
         let settings = self.cache().settings().status_only().to_proto();
-        self.background_request(Endpoint::UpdateSettingsProto { kind: 1, settings }, action);
+        self.background_request(
+            Endpoint::UpdateSettingsProto {
+                kind: 1,
+                settings,
+                based_on: None,
+            },
+            action,
+        );
     }
 
     pub fn set_collapsed(&self, guild: GuildId, category: ChannelId, collapsed: bool) {
@@ -627,35 +688,6 @@ impl Session {
         self.background_request(Endpoint::AcceptFriend { user }, "accept the friend request");
     }
 
-    pub fn load_profile(&self, user: UserId, guild: Option<GuildId>) {
-        if self.kind() == AccountKind::Bot {
-            return;
-        }
-        let wanted = self
-            .shared
-            .cache_mut()
-            .start_profile(user, guild, std::time::Instant::now());
-        if !wanted {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            let loaded = match shared.request(Endpoint::GetProfile { user, guild }).await {
-                Ok(response) => response
-                    .json::<discidium_model::Profile>()
-                    .map_err(Error::from),
-                Err(error) => Err(error),
-            };
-            match loaded {
-                Ok(profile) => {
-                    shared.cache_mut().set_profile(user, guild, profile);
-                    shared.publish(&ClientEvent::ProfileLoaded { user });
-                }
-                Err(error) => debug!(%error, "profile not loaded"),
-            }
-        });
-    }
-
     pub fn block(&self, user: UserId) {
         self.background_request(Endpoint::BlockUser { user }, "block them");
     }
@@ -676,14 +708,8 @@ impl Session {
 
     fn background_request(&self, endpoint: Endpoint, action: &'static str) {
         let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            if let Err(error) = shared.request(endpoint).await {
-                shared.publish(&ClientEvent::RequestFailed {
-                    action: action.to_owned(),
-                    error: error.to_string(),
-                });
-            }
-        });
+        self.runtime
+            .spawn(shared.request_or_report(endpoint, action));
     }
 
     pub fn toggle_reaction(
@@ -729,20 +755,8 @@ impl Session {
     pub fn open_conversation(&self, recipients: Vec<UserId>) {
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
-            let opened = match shared.request(Endpoint::OpenDm { recipients }).await {
-                Ok(response) => response
-                    .json::<discidium_model::Channel>()
-                    .map_err(Error::from),
-                Err(error) => Err(error),
-            };
-            match opened {
-                Ok(channel) => {
-                    let id = channel.id;
-                    shared
-                        .cache_mut()
-                        .apply(&Event::ChannelCreate(Box::new(channel)));
-                    shared.publish(&ClientEvent::ChannelOpened { channel: id });
-                }
+            match profiles::conversation(&shared, recipients).await {
+                Ok(channel) => shared.publish(&ClientEvent::ChannelOpened { channel }),
                 Err(error) => shared.publish(&ClientEvent::RequestFailed {
                     action: "open the conversation".to_owned(),
                     error: error.to_string(),
@@ -1134,6 +1148,8 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
                 }
                 shared.cache_mut().apply(&event);
                 voice::observe(&shared, &event);
+                calls::observe(&shared, &event);
+                stream::observe(&shared, &event);
                 shared.publish(&ClientEvent::Gateway(Arc::new(event)));
                 if ready {
                     shared.publish(&ClientEvent::Connection(ConnectionState::Connected));
@@ -1190,17 +1206,35 @@ pub fn now_ms() -> u64 {
 }
 
 mod bot;
+mod calls;
 mod favorites;
+mod frecency;
 mod gifs;
+mod groups;
 mod interact;
 mod members;
+mod notes;
 mod outgoing;
 mod people;
+mod polls;
+mod posts;
+mod profile;
+mod profiles;
 mod reactors;
+mod servers;
+mod stickers;
+mod stream;
 mod voice;
+pub use calls::CallRefusal;
 pub use gifs::{Gif, GifCategory, GifOverview, GifQuery, GifResults};
-pub use outgoing::OutgoingFile;
+pub use outgoing::{OutgoingFile, VoiceMessage};
 pub use people::PeopleSearch;
+pub use polls::NewPoll;
+pub use posts::PostDraft;
+pub use profile::{Picture, ProfileChanges};
+pub use profiles::SendFailure;
+pub use servers::{ActionId, CheckRequest, ServerEvent};
+pub use stream::{CallVideo, Feed, Refusal, StreamStage, StreamState};
 pub use voice::{CallAudio, CallEnd, CallState};
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use crate::snapshot::CacheNames;
 use crate::state::{Inbox, Wake};
 
 const BODY_LIMIT: usize = 200;
+const CALL_MESSAGE: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alert {
@@ -19,7 +20,7 @@ pub struct Alert {
 }
 
 pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
-    if !cache.should_alert(message) {
+    if message.kind == CALL_MESSAGE || !cache.should_alert(message) {
         return None;
     }
     let channel = cache.channel(message.channel_id)?;
@@ -52,6 +53,10 @@ pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
         title,
         body,
     })
+}
+
+pub fn withdraw(id: String) {
+    std::thread::spawn(move || rune_notify::remove(&[id.as_str()]));
 }
 
 pub fn post(alert: Alert) {

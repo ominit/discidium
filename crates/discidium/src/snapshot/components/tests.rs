@@ -77,7 +77,7 @@ fn polls_show_shares_and_time_left() {
         "question": {"text": "Tabs?"},
         "answers": [
             {"answer_id": 1, "poll_media": {"text": "Yes", "emoji": {"name": "👍"}}},
-            {"answer_id": 2, "poll_media": {"text": "No"}},
+            {"answer_id": 2, "poll_media": {"text": "No", "emoji": {"name": "nope", "id": "77"}}},
         ],
         "expiry": "1970-01-01T02:00:00+00:00",
         "results": {"answer_counts": [
@@ -87,13 +87,27 @@ fn polls_show_shares_and_time_left() {
     .unwrap();
     let open = poll_item(&poll, 0);
     assert!(open.open);
-    assert_eq!(open.footer, "4 votes, 2 hours left");
-    assert_eq!(open.answers[0].label, "👍 Yes");
+    assert_eq!(
+        (open.votes.as_str(), open.time.as_str()),
+        ("4 votes", "2h left")
+    );
+    assert!(open.voted() && !open.is_winner(&open.answers[0]));
+    assert_eq!(open.answers[0].label, "Yes");
+    assert_eq!(open.answers[0].emoji.as_deref(), Some("👍"));
+    assert_eq!(open.answers[0].image, None);
+    assert_eq!(
+        (open.answers[1].label.as_str(), &open.answers[1].emoji),
+        ("No", &None)
+    );
+    let picture = open.answers[1].image.as_deref().unwrap();
+    assert!(picture.contains("/emojis/77."), "{picture}");
     assert_eq!((open.answers[0].percent, open.answers[1].percent), (75, 25));
     assert!(open.answers[0].mine);
     let closed = poll_item(&poll, 3 * 60 * 60 * 1000);
     assert!(!closed.open);
-    assert_eq!(closed.footer, "4 votes, poll closed");
+    assert_eq!(closed.time, "Poll closed");
+    let winners = closed.answers.iter().map(|answer| closed.is_winner(answer));
+    assert_eq!(winners.collect::<Vec<_>>(), [true, false]);
 }
 
 #[test]

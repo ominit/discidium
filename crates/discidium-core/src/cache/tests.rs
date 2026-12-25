@@ -4,7 +4,7 @@ use discidium_model::GuildFolder;
 
 use super::*;
 
-fn event(name: &str, data: &Value) -> Event {
+pub(super) fn event(name: &str, data: &Value) -> Event {
     let raw = RawValue::from_string(data.to_string()).unwrap();
     Event::parse(name, &raw).unwrap()
 }
@@ -23,7 +23,7 @@ fn message(id: &str, channel: &str, author: &Value, content: &str) -> Value {
     })
 }
 
-fn ready_cache() -> Cache {
+pub(super) fn ready_cache() -> Cache {
     let mut cache = Cache::default();
     cache.apply(&event(
         "READY",
@@ -1116,4 +1116,27 @@ fn a_thread_remembers_its_latest_reply() {
         &message("133", "111", &user("2", "sam"), "not a thread"),
     ));
     assert!(cache.latest_reply(ChannelId::new(111)).is_none());
+}
+
+#[test]
+fn super_reactions_are_counted_and_never_taken_for_normal_ones() {
+    let mut cache = ready_cache();
+    let mut sent = message("80", "111", &user("2", "friend"), "a");
+    sent["reactions"] = json!([{
+        "emoji": {"id": null, "name": "🎉"}, "count": 3, "me": false, "me_burst": false,
+        "count_details": {"burst": 1, "normal": 2},
+    }]);
+    cache.apply(&event("MESSAGE_CREATE", &sent));
+    let mine = json!({"channel_id": "111", "message_id": "80", "user_id": "1", "type": 1,
+        "emoji": {"id": null, "name": "🎉"}});
+    let counts = |cache: &Cache| {
+        let messages = cache.messages(ChannelId::new(111)).unwrap();
+        let reaction = &messages.entries()[0].message.reactions[0];
+        let supers = reaction.count_details.burst;
+        (reaction.count, supers, reaction.me, reaction.me_burst)
+    };
+    cache.apply(&event("MESSAGE_REACTION_ADD", &mine));
+    assert_eq!(counts(&cache), (4, 2, false, true));
+    cache.apply(&event("MESSAGE_REACTION_REMOVE", &mine));
+    assert_eq!(counts(&cache), (3, 1, false, false));
 }

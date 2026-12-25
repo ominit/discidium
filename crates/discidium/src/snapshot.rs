@@ -32,6 +32,18 @@ pub struct Person {
     pub status: Option<Status>,
 }
 
+impl Person {
+    pub fn new(user: &User) -> Self {
+        Self {
+            id: user.id,
+            avatar: user.avatar_url(AVATAR_SIZE),
+            name: user.display_name().to_owned(),
+            initials: initials(user.display_name()),
+            status: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuildItem {
     pub id: GuildId,
@@ -139,6 +151,7 @@ pub struct ChannelItem {
     pub muted: bool,
     pub typing: bool,
     pub voice: Vec<VoiceUser>,
+    pub call: Option<CallMark>,
     pub joinable: bool,
     pub capacity: Option<u32>,
     pub collapsed: bool,
@@ -172,11 +185,13 @@ pub enum SystemKind {
     Arrive,
     Leave,
     Call,
+    MissedCall,
     Edit,
     Pin,
     Boost,
     Follow,
     Thread,
+    Poll,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +203,7 @@ pub struct VoiceUser {
     pub muted: bool,
     pub deafened: bool,
     pub streaming: bool,
+    pub camera: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -201,6 +217,7 @@ pub enum Delivery {
 pub struct ReactionItem {
     pub label: String,
     pub count: u32,
+    pub supers: u32,
     pub me: bool,
     pub image: Option<String>,
     pub emoji: discidium_core::model::ReactionEmoji,
@@ -236,6 +253,7 @@ pub struct MessageItem {
     pub time: String,
     pub content: String,
     pub formatted: Rendered,
+    pub media_link: Option<Rendered>,
     pub embeds: Vec<EmbedItem>,
     pub reactions: Vec<ReactionItem>,
     pub header: bool,
@@ -244,6 +262,7 @@ pub struct MessageItem {
     pub attachments: Vec<AttachmentItem>,
     pub reply: Option<ReplyItem>,
     pub system: Option<SystemKind>,
+    pub call: Option<CallAction>,
     pub reply_to: Option<MessageId>,
     pub clock: String,
     pub stickers: Vec<(String, String)>,
@@ -296,13 +315,18 @@ pub struct ChannelView {
     pub typing: Option<String>,
     pub can_send: bool,
     pub can_attach: bool,
+    pub can_record: bool,
+    pub can_poll: bool,
     pub forum: Option<Forum>,
     pub detached: bool,
     pub threadable: bool,
     pub can_pin: bool,
     pub can_moderate: bool,
     pub slowmode: Option<String>,
+    pub silenced: Option<String>,
     pub joinable: bool,
+    pub callable: bool,
+    pub call: Option<CallView>,
     pub reaction_choices: Vec<ReactionChoice>,
 }
 
@@ -382,11 +406,8 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
     let profile = profile.and_then(|user| profile_view(cache, guild_of, user, today));
 
     let me = cache.me().map(|me| Person {
-        id: me.id,
-        avatar: me.avatar_url(AVATAR_SIZE),
-        name: me.display_name().to_owned(),
-        initials: initials(me.display_name()),
         status: cache.presence(me.id).map(|presence| presence.status),
+        ..Person::new(me)
     });
     let rail_guild = |guild: &GuildInfo| {
         let name = guild
@@ -527,7 +548,10 @@ fn direct_item(cache: &Cache, channel: &Channel) -> DirectItem {
         id: channel.id,
         initials: initials(&name),
         seed: only.map_or(channel.id.get(), |user| user.id.get()),
-        avatar: only.and_then(|user| user.avatar_url(AVATAR_SIZE)),
+        avatar: only.map_or_else(
+            || channel.icon_url(AVATAR_SIZE),
+            |user| user.avatar_url(AVATAR_SIZE),
+        ),
         mentions: cache.mentions(channel.id),
         name,
     }
@@ -618,7 +642,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         id: channel.id,
         avatar: match recipients.as_slice() {
             [only] => only.avatar_url(AVATAR_SIZE),
-            _ => None,
+            _ => channel.icon_url(AVATAR_SIZE),
         },
         seed: match recipients.as_slice() {
             [only] => only.id.get(),
@@ -640,6 +664,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         muted: cache.is_channel_muted(channel.id),
         typing: !cache.typing(channel.id, Instant::now()).is_empty(),
         voice: Vec::new(),
+        call: calls::call_mark(cache, channel),
         joinable: false,
         capacity: None,
         collapsed: false,
@@ -689,25 +714,9 @@ fn guild_item(
         voice: cache
             .voice_members(channel)
             .into_iter()
-            .map(|state| {
-                let user = cache.user(state.user_id);
-                let name = channel
-                    .guild_id
-                    .and_then(|guild| cache.nickname(guild, state.user_id))
-                    .or_else(|| user.map(User::display_name))
-                    .unwrap_or("someone")
-                    .to_owned();
-                VoiceUser {
-                    id: state.user_id,
-                    initials: initials(&name),
-                    name,
-                    avatar: user.and_then(|user| user.avatar_url(AVATAR_SIZE)),
-                    muted: state.muted(),
-                    deafened: state.deafened(),
-                    streaming: state.streaming(),
-                }
-            })
+            .map(|state| calls::voice_user(cache, channel.guild_id, state.user_id, Some(state)))
             .collect(),
+        call: None,
     }
 }
 
@@ -727,6 +736,7 @@ pub const fn channel_look(channel: &Channel) -> ChannelLook {
 }
 
 mod activity;
+mod calls;
 mod components;
 mod media;
 mod members;
@@ -736,16 +746,22 @@ mod system;
 #[cfg(test)]
 mod tests;
 
-pub use activity::{Playing, activity_line, playing};
-pub use components::{ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollItem};
+pub use activity::{Doing, Playing, activity_line, playing};
+pub use calls::{CallAction, CallMark, CallView};
+pub use components::{
+    ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollAnswerItem, PollItem, votes,
+};
 use components::{component_items, deactivate, poll_item};
 #[cfg(test)]
 use media::fit_preview;
-pub use media::{AttachmentItem, EmbedItem, Preview};
+pub use media::{AttachmentItem, EmbedItem, Lightbox, Preview, SoundItem};
 use media::{attachment_item, embed_item};
 use members::member_rows;
 pub use members::{MemberRow, MemberRows};
 pub use messages::ReactionChoice;
 use messages::{author_name, channel_view, person_name};
-pub use panels::{Forum, FriendItem, FriendsTab, PinItem, PostItem, ProfileView};
-use panels::{friend_items, pin_items, post_items, profile_view};
+pub use panels::{Forum, FriendItem, FriendsTab, PinItem, PostItem, tag_label};
+use panels::{friend_items, pin_items, post_items};
+mod profile;
+pub use profile::ProfileView;
+use profile::profile_view;

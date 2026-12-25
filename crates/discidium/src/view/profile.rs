@@ -1,207 +1,142 @@
-use discidium_core::model::RelationshipKind;
-use rune::{El, ScrollSpec, Side, col, el, row, text};
+mod full;
+mod menu;
+mod parts;
 
-use super::controls::{
-    Tone, at_spot, button, divider, icon_button, popover, section, server_tag, slider, status_dot,
-    tag,
-};
-use super::{avatar, avatar_color, discord_color};
+use rune::{Align, Cursor, El, ScrollSpec, Side, auto_grow, col, el, icon, row, text, text_input};
+
+use discidium_core::model::{ChannelId, RelationshipKind, UserId};
+
+use self::parts::{Skin, Stage};
+use super::controls::{Tone, at_spot, button, note, popover, slider, text_button};
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{HEADLINE, Palette, SMALL, SMALL_STRONG};
-use crate::snapshot::ProfileView;
-use crate::state::State;
+use crate::palette::{DETAIL, Palette, SMALL};
+use crate::snapshot::{Playing, ProfileView};
+use crate::state::profile::{Delivery, OpenProfile};
+use crate::state::{ClientScreen, State};
 
-const LISTED: usize = 6;
-const PICTURE: f32 = 80.0;
+const WIDTH: f32 = 300.0;
+const TALLEST: f32 = 700.0;
+const GAP: f32 = 8.0;
+const ROLES: usize = 12;
 
-fn shortened(names: &[String]) -> String {
-    let shown = names
-        .iter()
-        .take(LISTED)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    match names.len().saturating_sub(LISTED) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
+pub fn view(s: &State, client: &ClientScreen, members_left: Option<f32>, p: &Palette) -> Vec<El> {
+    let (Some(open), Some(shown)) = (&client.profile, &client.snapshot.profile) else {
+        return Vec::new();
+    };
+    let mut profile = shown.clone();
+    if profile.own {
+        describe_self(&mut profile, s, client);
     }
+    let platforms = s.settings.platform_indicators;
+    let mut layers = vec![match open.full {
+        Some(tab) => full::view(&profile, tab, client.note.as_ref(), platforms, &s.images, p),
+        None => place(
+            card(s, client, &profile, open, p),
+            open.member_row.zip(members_left),
+        ),
+    }];
+    if open.menu {
+        layers.push(menu::view(&profile, open.full.is_some(), p));
+    }
+    layers
 }
 
-fn block(title: &str, body: El, p: &Palette) -> El {
-    col().w_full().gap(4.0).child(section(title, p)).child(body)
+fn describe_self(profile: &mut ProfileView, s: &State, client: &ClientScreen) {
+    profile.status = Some(client.session.presence().status);
+    profile
+        .custom_status
+        .clone_from(&client.snapshot.custom_status);
+    profile.playing = s
+        .games
+        .playing()
+        .filter(|_| s.settings.share_games)
+        .map(|(game, since)| Playing::game(game.name.clone(), since))
+        .into_iter()
+        .collect();
 }
 
-fn words(value: String, p: &Palette) -> El {
-    text(value).font(SMALL).color(p.text).wrap_anywhere()
+fn watch(id: UserId, channel: ChannelId, p: &Palette) -> El {
+    button("profile-watch", "Watch stream", Tone::Primary, p)
+        .w_full()
+        .on_press(move |s: &mut State| s.watch_stream(channel, id))
 }
 
-fn actions(profile: &ProfileView, p: &Palette) -> El {
-    let id = profile.id;
-    let mut actions = row().w_full().gap(8.0).flex_wrap().child(
-        button("profile-message", "Message", Tone::Primary, p)
-            .on_press(move |s: &mut State| s.open_dm(id)),
-    );
-    if profile.relationship == Some(RelationshipKind::Incoming) {
-        actions = actions.child(
-            button("profile-accept", "Accept request", Tone::Secondary, p)
-                .on_press(move |s: &mut State| s.accept_friend(id)),
-        );
-    }
-    if profile.relationship == Some(RelationshipKind::Friend) {
-        actions = actions.child(
-            button("profile-unfriend", "Remove friend", Tone::Secondary, p)
-                .on_press(move |s: &mut State| s.unfriend(id)),
-        );
-    }
-    if !profile.can_block {
-        return actions;
-    }
-    actions.child(if profile.relationship == Some(RelationshipKind::Blocked) {
-        button("profile-unblock", "Unblock", Tone::Secondary, p)
-            .on_press(move |s: &mut State| s.remove_friend(id))
-    } else {
-        button("profile-block", "Block", Tone::Secondary, p)
-            .on_press(move |s: &mut State| s.block(id))
-    })
+fn volume(s: &State, client: &ClientScreen, profile: &ProfileView) -> Option<u16> {
+    let (_, call) = s.call().filter(|_| !profile.own)?;
+    let cache = client.session.cache();
+    let heard = cache
+        .voice_members(cache.channel(call.channel)?)
+        .into_iter()
+        .any(|state| state.user_id == profile.id);
+    drop(cache);
+    heard.then(|| s.volume_of(profile.id))
 }
 
-fn picture(profile: &ProfileView, images: &Images, p: &Palette) -> El {
-    let image = profile.avatar.as_deref().and_then(|url| images.get(url));
-    el().size(PICTURE + 10.0, PICTURE + 10.0)
-        .radius(PICTURE / 2.0 + 5.0)
-        .fill(p.popover)
-        .center()
-        .child(avatar(&profile.initials, profile.id.get(), PICTURE, image))
+fn place(card: El, beside_members: Option<(f32, f32)>) -> El {
+    match beside_members {
+        Some((row, left)) => card
+            .anchored_rect_fit([left, row, 0.0, 0.0], Side::Left, Align::Start, GAP)
+            .anchored_flip(false),
+        None => at_spot(card, Side::Right),
+    }
+    .anchored_flip_align(false)
+}
+
+fn card(
+    s: &State,
+    client: &ClientScreen,
+    profile: &ProfileView,
+    open: &OpenProfile,
+    p: &Palette,
+) -> El {
+    let images = &s.images;
+    let platforms = s.settings.platform_indicators;
+    let skin = Skin::of(profile, p.popover);
+    let mut body = col()
+        .w_full()
+        .px(16.0)
+        .pt(12.0)
+        .pb(if profile.can_message { 8.0 } else { 16.0 })
+        .gap(16.0)
         .child(
-            status_dot(profile.status, 16.0, p.popover, p).absolute(PICTURE - 16.0, PICTURE - 16.0),
+            col()
+                .key("profile-names")
+                .w_full()
+                .gap(8.0)
+                .child(parts::name(profile, Stage::Card, platforms, images, p))
+                .child(parts::handle(profile, images, p)),
         )
-}
-
-fn details(profile: &ProfileView, images: &Images, p: &Palette) -> El {
-    let mut list = col().w_full().gap(14.0);
+        .children(parts::mutual_line(profile, skin, images, p))
+        .children(request(profile, p))
+        .children(
+            s.stream_of(profile.id)
+                .map(|channel| watch(profile.id, channel, p)),
+        );
+    if let Some(playing) = profile.playing.first() {
+        body = body.child(parts::activity(playing, images, p).key("profile-activity"));
+    }
+    if let Some(volume) = volume(s, client, profile) {
+        body = body.child(call_volume(profile, volume, p));
+    }
+    if !profile.roles.is_empty() {
+        body = body.child(parts::block(
+            "Roles",
+            parts::roles(profile, Some(ROLES), p),
+            p,
+        ));
+    }
     if let Some(bio) = &profile.bio {
-        list = list.child(block(
+        body = body.child(parts::block(
             "About me",
             super::message::small_rendered(bio, images, p),
             p,
         ));
     }
-    list = list.child(block(
-        "On Discord since",
-        words(profile.created.clone(), p),
-        p,
-    ));
-    if !profile.roles.is_empty() {
-        list = list.child(block(
-            "Roles",
-            row()
-                .w_full()
-                .gap(4.0)
-                .flex_wrap()
-                .children(profile.roles.iter().map(|(name, color)| {
-                    row()
-                        .h(24.0)
-                        .px(8.0)
-                        .gap(6.0)
-                        .center_y()
-                        .radius(6.0)
-                        .fill(p.selected)
-                        .child(
-                            el().size(10.0, 10.0)
-                                .radius(5.0)
-                                .fill(color.and_then(discord_color).unwrap_or(p.muted)),
-                        )
-                        .child(text(name.as_str()).font(SMALL).color(p.text))
-                })),
-            p,
-        ));
-    }
-    for (title, names) in [
-        ("Mutual servers", &profile.mutual_guilds),
-        ("Mutual friends", &profile.mutual_friends),
-        ("Badges", &profile.badges),
-    ] {
-        if !names.is_empty() {
-            list = list.child(block(title, words(shortened(names), p), p));
-        }
-    }
-    if !profile.connections.is_empty() {
-        let names: Vec<String> = profile
-            .connections
-            .iter()
-            .map(|(service, name)| format!("{name} ({service})"))
-            .collect();
-        list = list.child(block("Connections", words(shortened(&names), p), p));
-    }
-    list
-}
-
-pub fn view(
-    profile: &ProfileView,
-    platforms: bool,
-    volume: Option<u16>,
-    images: &Images,
-    p: &Palette,
-) -> El {
-    let mut name = row().w_full().gap(8.0).center_y().child(
-        text(profile.name.as_str())
-            .font(HEADLINE)
-            .color(p.heading)
-            .truncate()
-            .shrink()
-            .min_w(0.0),
-    );
-    if profile.bot {
-        name = name.child(tag("APP", p.accent));
-    }
-    if let Some(tag) = &profile.tag {
-        name = name.child(server_tag(tag, images, p));
-    }
-    if platforms && !profile.platforms.is_empty() {
-        name = name.child(super::sidebar::platform_badges(&profile.platforms, p));
-    }
-    let subtitle = match &profile.pronouns {
-        Some(pronouns) => format!("{} ({pronouns})", profile.username),
-        None => profile.username.clone(),
-    };
-    let mut body = col().w_full().px(16.0).pb(16.0).gap(14.0).child(
-        col()
-            .w_full()
-            .child(name)
-            .child(
-                text(subtitle)
-                    .font(SMALL_STRONG)
-                    .color(p.muted)
-                    .wrap_anywhere(),
-            )
-            .children(
-                profile
-                    .activity
-                    .clone()
-                    .map(|activity| words(activity, p).pt(6.0)),
-            ),
-    );
-    if !profile.own {
-        body = body.child(actions(profile, p));
-    }
-    if let Some(volume) = volume {
-        let id = profile.id;
-        body = body.child(block(
-            "Call volume",
-            slider(
-                "profile-volume".to_owned(),
-                "Call volume",
-                volume,
-                200,
-                p,
-                move |s: &mut State, volume| s.set_volume(id, volume),
-            ),
-            p,
-        ));
-    }
+    body = body.children(client.note.as_ref().map(|note| super::note::block(note, p)));
     let card = popover("profile", p)
-        .w(320.0)
+        .w(WIDTH)
+        .max_h(TALLEST)
         .clip_rounded(10.0)
         .role("dialog")
         .label(format!("{}'s profile", profile.name))
@@ -211,23 +146,126 @@ pub fn view(
             col()
                 .key("profile-scroll")
                 .w_full()
-                .max_h(560.0)
+                .clip_corners(Stage::Card.corners())
                 .shrink()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(
-                    el().w_full()
-                        .h(68.0)
-                        .fill(avatar_color(profile.id.get()).mix(p.popover, 0.45)),
-                )
-                .child(el().px(11.0).mt(-45.0).child(picture(profile, images, p)))
-                .child(body.child(divider(p)).child(details(profile, images, p))),
+                .child(parts::header(profile, Stage::Card, skin, images, p))
+                .child(body),
         )
+        .child(parts::more_button(p).pin(None, Some(10.0), Some(12.0), None));
+    skin.paint(if profile.can_message {
+        card.child(message_box(profile, open, images, p))
+    } else {
+        card
+    })
+}
+
+fn request(profile: &ProfileView, p: &Palette) -> Option<El> {
+    let id = profile.id;
+    (profile.relationship == Some(RelationshipKind::Incoming)).then(|| {
+        button("profile-accept", "Accept friend request", Tone::Primary, p)
+            .w_full()
+            .on_press(move |s: &mut State| s.accept_friend(id))
+    })
+}
+
+fn call_volume(profile: &ProfileView, volume: u16, p: &Palette) -> El {
+    let id = profile.id;
+    parts::block(
+        "Call volume",
+        slider(
+            "profile-volume".to_owned(),
+            "Call volume",
+            volume,
+            200,
+            p,
+            move |s: &mut State, volume| s.set_volume(id, volume),
+        ),
+        p,
+    )
+}
+
+fn message_box(profile: &ProfileView, open: &OpenProfile, images: &Images, p: &Palette) -> El {
+    let id = profile.id;
+    let hint = format!("Message @{}", profile.name);
+    let field = text_input(&open.message, DETAIL)
+        .key("profile-message")
+        .label(hint.clone())
+        .placeholder(hint, p.faint)
+        .color(p.text)
+        .w_full()
+        .on_edit(|s: &mut State| s.profile_message())
+        .on_submit(|s: &mut State, _tx| s.send_from_profile())
+        .pill_inline_image(super::composer::pill_images(&open.message, images));
+    let status = match &open.delivery {
+        Delivery::Idle => None,
+        Delivery::Sending => Some(note("Sending", p)),
+        Delivery::Sent => Some(
+            row()
+                .w_full()
+                .justify_between()
+                .child(note("Message sent", p))
+                .child(
+                    text_button("profile-open-chat", "Open chat", p)
+                        .on_press(move |s: &mut State| s.open_dm(id)),
+                ),
+        ),
+        Delivery::Failed(error) => Some(
+            text(error.as_str())
+                .font(SMALL)
+                .color(p.danger_text)
+                .wrap_anywhere(),
+        ),
+    };
+    col()
+        .w_full()
+        .px(16.0)
+        .pt(8.0)
+        .pb(16.0)
+        .gap(6.0)
         .child(
-            icon_button("profile-close", "Close", &icons::CLOSE, 28.0, p)
-                .fill(p.scrim.alpha(0.4))
-                .pin(None, Some(8.0), Some(8.0), None)
-                .on_press(|s: &mut State| s.close_profile()),
-        );
-    at_spot(card, Side::Right)
+            row()
+                .key("profile-message-box")
+                .w_full()
+                .min_h(45.0)
+                .pl(15.0)
+                .pr(8.0)
+                .gap(8.0)
+                .items_end()
+                .radius(8.0)
+                .fill(p.scrim.alpha(0.12))
+                .border(1.0, p.outline)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .py(12.5)
+                        .child(auto_grow(field, 1, 5)),
+                )
+                .child(
+                    el().py(6.0).child(
+                        el().key("profile-emoji")
+                            .size(32.0, 32.0)
+                            .radius(8.0)
+                            .center()
+                            .hover(p.hover)
+                            .press(p.selected)
+                            .hover_group()
+                            .cursor(Cursor::Pointer)
+                            .role("button")
+                            .label("Emoji")
+                            .help("Emoji")
+                            .focusable(true)
+                            .on_press(|s: &mut State| s.pick_profile_emoji())
+                            .child(
+                                icon(&icons::EMOJI_SOLID, 20.0)
+                                    .color(p.muted)
+                                    .group_color(p.heading),
+                            ),
+                    ),
+                ),
+        )
+        .children(status)
 }

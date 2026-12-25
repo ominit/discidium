@@ -364,7 +364,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                     item(
                         Item {
                             key: "add-server".to_owned(),
-                            label: "Join a server",
+                            label: "Add a server",
                             face: icon(&icons::PLUS, 20.0).color(p.online),
                             fill: p.card,
                             context: None,

@@ -1,0 +1,22 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-video"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+discidium-voice = { workspace = true }
+rust_h264 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+vp8-decoder = { workspace = true }
+
+[dev-dependencies]
+discidium-model = { workspace = true }
+discidium-replay = { workspace = true }
+vp8-encoder = { workspace = true }

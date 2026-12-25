@@ -22,17 +22,43 @@ fn reads_the_messages_a_call_needs() {
         Signal::Video {
             user: UserId::new(9),
             audio: 7,
-            streams: Vec::new()
+            layers: Vec::new()
         }
     );
     assert_eq!(
         signal(
-            r#"{"op":12,"d":{"user_id":"9","audio_ssrc":7,"video_ssrc":8,"streams":[{"ssrc":8,"rtx_ssrc":9},{"ssrc":10}]}}"#
+            r#"{"op":12,"d":{"user_id":"9","audio_ssrc":7,"video_ssrc":8,"streams":[{"ssrc":8,"rtx_ssrc":99,"quality":100,"active":true},{"ssrc":10,"quality":50,"active":false}]}}"#
         ),
         Signal::Video {
             user: UserId::new(9),
             audio: 7,
-            streams: vec![8, 10]
+            layers: vec![
+                Layer {
+                    ssrc: 8,
+                    rtx: 99,
+                    quality: 100,
+                    active: true
+                },
+                Layer {
+                    ssrc: 10,
+                    rtx: 11,
+                    quality: 50,
+                    active: false
+                }
+            ]
+        }
+    );
+    assert_eq!(
+        signal(r#"{"op":12,"d":{"user_id":"9","audio_ssrc":7,"video_ssrc":8}}"#),
+        Signal::Video {
+            user: UserId::new(9),
+            audio: 7,
+            layers: vec![Layer {
+                ssrc: 8,
+                rtx: 9,
+                quality: 100,
+                active: true
+            }]
         }
     );
     assert_eq!(
@@ -70,10 +96,22 @@ fn asks_for_a_connection_the_way_the_web_client_does() {
 }
 
 #[test]
-fn turning_video_away_keeps_audio() {
-    let sent: Value = serde_json::from_str(&without_video(&[8, 10])).unwrap();
+fn asks_only_for_the_video_on_screen() {
+    let sent = |quality: &[(u32, u8)], pixels: &[(u32, f64)]| -> Value {
+        let message = wants(&Wants {
+            quality: quality.iter().copied().collect(),
+            pixels: pixels.iter().copied().collect(),
+        });
+        serde_json::from_str(&message).unwrap()
+    };
     assert_eq!(
-        sent,
+        sent(&[(8, 0), (10, 0)], &[]),
         json!({ "op": 15, "d": { "any": 100, "8": 0, "10": 0 } })
+    );
+    assert_eq!(
+        sent(&[(8, 0), (10, 50)], &[(10, 57_600.0)]),
+        json!({ "op": 15, "d": {
+            "any": 100, "8": 0, "10": 50, "pixelCounts": { "10": 57_600.0 }
+        } })
     );
 }

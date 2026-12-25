@@ -4,15 +4,15 @@ use super::*;
 
 impl Cache {
     pub fn voice_members(&self, channel: &Channel) -> Vec<&VoiceState> {
-        let Some(guild) = channel.guild_id else {
-            return Vec::new();
+        let mut states: Vec<&VoiceState> = match channel.guild_id {
+            Some(guild) => self
+                .voice
+                .range((guild, UserId::new(0))..=(guild, UserId::new(u64::MAX)))
+                .map(|(_, state)| state)
+                .filter(|state| state.channel_id == Some(channel.id))
+                .collect(),
+            None => self.call_members(channel.id).collect(),
         };
-        let mut states: Vec<&VoiceState> = self
-            .voice
-            .range((guild, UserId::new(0))..=(guild, UserId::new(u64::MAX)))
-            .map(|(_, state)| state)
-            .filter(|state| state.channel_id == Some(channel.id))
-            .collect();
         states.sort_by_cached_key(|state| {
             self.users
                 .get(&state.user_id)

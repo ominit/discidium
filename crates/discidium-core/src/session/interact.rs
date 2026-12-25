@@ -23,7 +23,7 @@ impl Session {
             .map(|entry| entry.message.clone())
     }
 
-    pub fn vote(&self, channel: ChannelId, message: MessageId, answer: u32) {
+    pub fn vote(&self, channel: ChannelId, message: MessageId, answers: Vec<u32>) {
         if self.refuse_bot("vote") {
             return;
         }
@@ -34,14 +34,6 @@ impl Session {
             return;
         };
         let before = poll.my_votes();
-        let mut answers = before.clone();
-        if answers.contains(&answer) {
-            answers.retain(|mine| *mine != answer);
-        } else if poll.allow_multiselect {
-            answers.push(answer);
-        } else {
-            answers = vec![answer];
-        }
         self.shared
             .cache_mut()
             .set_my_votes(channel, message, &answers);

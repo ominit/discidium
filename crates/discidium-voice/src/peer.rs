@@ -4,13 +4,17 @@ use std::time::Instant;
 
 use discidium_model::UserId;
 use str0m::config::Fingerprint;
-use str0m::media::{MediaKind, Mid, Pt};
+use str0m::format::CodecConfig;
+use str0m::media::{KeyframeRequestKind, MediaKind, Mid, Pt};
 use str0m::net::{Protocol, Receive};
-use str0m::rtp::{Extension, ExtensionMap, ExtensionValues, RtpWrite, SeqNo, Ssrc};
+use str0m::rtp::{
+    Extension, ExtensionMap, ExtensionValues, RtpPacket, RtpWrite, SeqNo, Ssrc, VideoOrientation,
+};
 use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
 use tracing::debug;
 
-use crate::{Frame, Heard};
+use crate::video::{Layer, Packet};
+use crate::{Codec, Frame, Heard, Turn};
 
 pub const OPUS: u8 = 111;
 pub const VP8: u8 = 96;
@@ -22,6 +26,8 @@ const UFRAG: usize = 4;
 const FIRST_SEQUENCE: u16 = 1 << 15;
 const AUDIO_LEVEL: u8 = 1;
 const TRANSPORT_SEQUENCE: u8 = 3;
+const ORIENTATION: u8 = 13;
+const BASELINE: u32 = 0x42_E0_1F;
 
 const EXTENSIONS: &str = "a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level
 a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time
@@ -98,6 +104,7 @@ pub enum Step {
     Connected,
     Disconnected,
     Heard(Heard),
+    Video { ssrc: u32, packet: Packet },
     Wait(Instant),
 }
 
@@ -107,6 +114,39 @@ pub struct Peer {
     sequence: SeqNo,
     listeners: u32,
     users: BTreeMap<u32, (UserId, Mid)>,
+    videos: BTreeMap<u32, Mid>,
+}
+
+fn codecs(config: &mut CodecConfig) {
+    config.enable_opus(true, false);
+    config.enable_vp8(true);
+    config.add_h264(Pt::from(H264), Some(Pt::from(H264_RTX)), true, BASELINE);
+}
+
+fn video(packet: &RtpPacket) -> Option<Packet> {
+    let codec = match *packet.header.payload_type {
+        H264 => Codec::H264,
+        VP8 => Codec::Vp8,
+        _ => return None,
+    };
+    let turn = packet
+        .header
+        .ext_vals
+        .video_orientation
+        .map(|orientation| match orientation {
+            VideoOrientation::Deg0 => Turn::Upright,
+            VideoOrientation::Deg90 => Turn::Right,
+            VideoOrientation::Deg180 => Turn::Half,
+            VideoOrientation::Deg270 => Turn::Left,
+        });
+    Some(Packet {
+        sequence: *packet.seq_no,
+        time: packet.time.numer(),
+        marker: packet.header.marker,
+        codec,
+        turn,
+        payload: std::sync::Arc::clone(&packet.payload),
+    })
 }
 
 impl Peer {
@@ -114,18 +154,20 @@ impl Peer {
         let mut extensions = ExtensionMap::empty();
         extensions.set(AUDIO_LEVEL, Extension::AudioLevel);
         extensions.set(TRANSPORT_SEQUENCE, Extension::TransportSequenceNumber);
-        let mut rtc = Rtc::builder()
+        extensions.set(ORIENTATION, Extension::VideoOrientation);
+        let mut config = Rtc::builder()
             .set_rtp_mode(true)
             .clear_codecs()
-            .enable_opus(true, false)
-            .set_extension_map(extensions)
-            .build(now);
+            .set_extension_map(extensions);
+        codecs(config.codec_config());
+        let mut rtc = config.build(now);
         let mid = Mid::from("0");
         let mut api = rtc.direct_api();
         let mut credentials = api.local_ice_credentials();
         credentials.ufrag.truncate(UFRAG);
         api.set_local_ice_credentials(credentials);
         api.set_ice_controlling(true);
+        api.enable_twcc_feedback();
         api.declare_media(mid, MediaKind::Audio);
         let ssrc = api.new_ssrc();
         api.declare_stream_tx(ssrc, None, mid, None);
@@ -135,6 +177,35 @@ impl Peer {
             sequence: u64::from(fastrand::u16(..FIRST_SEQUENCE)).into(),
             listeners: 0,
             users: BTreeMap::new(),
+            videos: BTreeMap::new(),
+        }
+    }
+
+    fn next_mid(&mut self) -> Mid {
+        self.listeners += 1;
+        Mid::from(self.listeners.to_string().as_str())
+    }
+
+    pub fn watch(&mut self, layer: Layer) {
+        if self.videos.contains_key(&layer.ssrc) {
+            return;
+        }
+        let mid = self.next_mid();
+        self.videos.insert(layer.ssrc, mid);
+        let mut api = self.rtc.direct_api();
+        api.declare_media(mid, MediaKind::Video);
+        api.expect_stream_rx(layer.ssrc.into(), Some(layer.rtx.into()), mid, None);
+    }
+
+    pub fn unwatch(&mut self, ssrc: u32) {
+        if let Some(mid) = self.videos.remove(&ssrc) {
+            self.rtc.direct_api().remove_media(mid);
+        }
+    }
+
+    pub fn ask_keyframe(&mut self, ssrc: u32) {
+        if let Some(stream) = self.rtc.direct_api().stream_rx(&ssrc.into()) {
+            stream.request_keyframe(KeyframeRequestKind::Pli);
         }
     }
 
@@ -172,8 +243,7 @@ impl Peer {
         }
         debug!(%user, ssrc, "listening to someone");
         self.forget(user);
-        self.listeners += 1;
-        let mid = Mid::from(self.listeners.to_string().as_str());
+        let mid = self.next_mid();
         self.users.insert(ssrc, (user, mid));
         let mut api = self.rtc.direct_api();
         api.declare_media(mid, MediaKind::Audio);
@@ -237,8 +307,15 @@ impl Peer {
             if let Event::IceConnectionStateChange(IceConnectionState::Disconnected) = event {
                 return Ok(Step::Disconnected);
             }
-            if let Event::RtpPacket(packet) = event
-                && let Some((user, _)) = self.users.get(&*packet.header.ssrc)
+            let Event::RtpPacket(packet) = event else {
+                continue;
+            };
+            let ssrc = *packet.header.ssrc;
+            if self.videos.contains_key(&ssrc) {
+                if let Some(packet) = video(&packet) {
+                    return Ok(Step::Video { ssrc, packet });
+                }
+            } else if let Some((user, _)) = self.users.get(&ssrc)
                 && *packet.header.payload_type == OPUS
                 && !packet.payload.is_empty()
             {

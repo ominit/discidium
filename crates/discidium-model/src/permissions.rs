@@ -9,7 +9,12 @@ use crate::{GuildId, Id, Role, RoleId, UserId};
 pub struct Permissions(pub u64);
 
 impl Permissions {
+    pub const CREATE_INVITE: Self = Self(1 << 0);
+    pub const KICK_MEMBERS: Self = Self(1 << 1);
+    pub const BAN_MEMBERS: Self = Self(1 << 2);
     pub const ADMINISTRATOR: Self = Self(1 << 3);
+    pub const MANAGE_CHANNELS: Self = Self(1 << 4);
+    pub const MANAGE_GUILD: Self = Self(1 << 5);
     pub const VIEW_CHANNEL: Self = Self(1 << 10);
     pub const ATTACH_FILES: Self = Self(1 << 15);
     pub const SEND_MESSAGES: Self = Self(1 << 11);
@@ -21,7 +26,17 @@ impl Permissions {
     pub const PIN_MESSAGES: Self = Self(1 << 51);
     pub const CONNECT: Self = Self(1 << 20);
     pub const SPEAK: Self = Self(1 << 21);
+    pub const MUTE_MEMBERS: Self = Self(1 << 22);
+    pub const DEAFEN_MEMBERS: Self = Self(1 << 23);
+    pub const MOVE_MEMBERS: Self = Self(1 << 24);
+    pub const CHANGE_NICKNAME: Self = Self(1 << 26);
+    pub const MANAGE_NICKNAMES: Self = Self(1 << 27);
+    pub const MANAGE_ROLES: Self = Self(1 << 28);
+    pub const MODERATE_MEMBERS: Self = Self(1 << 40);
+    pub const SEND_VOICE_MESSAGES: Self = Self(1 << 46);
+    pub const SEND_POLLS: Self = Self(1 << 49);
     pub const BYPASS_SLOWMODE: Self = Self(1 << 52);
+    pub const NONE: Self = Self(0);
     pub const ALL: Self = Self(u64::MAX);
 
     pub const fn contains(self, other: Self) -> bool {

@@ -14,12 +14,21 @@ use tracing::warn;
 use crate::chime::{Chime, Playing};
 use crate::device::{Error, Input, Output};
 use crate::microphone::{Gate, Microphone, decibels};
+use crate::player::{Playback, Player, Progress};
+use crate::recorder::{Recorder, Recording};
+use crate::ring::{Ring, Ringing};
 use crate::speaker::Speaker;
 use crate::{BLOCK, RATE};
 
 const TICK: Duration = Duration::from_millis(4);
 const RETRY: Duration = Duration::from_secs(5);
 const METER: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    Voice(UserId),
+    Stream(UserId),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -34,8 +43,11 @@ pub struct Settings {
     pub muted: bool,
     pub deafened: bool,
     pub volumes: BTreeMap<UserId, f32>,
+    pub stream_volumes: BTreeMap<UserId, f32>,
+    pub file_volume: f32,
     pub bitrate: i32,
     pub meter: bool,
+    pub listen: bool,
 }
 
 impl Default for Settings {
@@ -52,9 +64,22 @@ impl Default for Settings {
             muted: false,
             deafened: false,
             volumes: BTreeMap::new(),
+            stream_volumes: BTreeMap::new(),
+            file_volume: 1.0,
             bitrate: 64_000,
             meter: false,
+            listen: true,
         }
+    }
+}
+
+impl Settings {
+    fn volume(&self, source: Source) -> f32 {
+        let known = match source {
+            Source::Voice(user) => self.volumes.get(&user),
+            Source::Stream(user) => self.stream_volumes.get(&user),
+        };
+        known.copied().unwrap_or(1.0)
     }
 }
 
@@ -64,14 +89,24 @@ pub enum AudioEvent {
     Level(f32),
     InputFailed(String),
     OutputFailed(String),
+    Playing(Progress),
+    Recording { seconds: f64, level: u8 },
+    Recorded(Recording),
 }
 
 enum Command {
     Send(UnboundedSender<Frame>),
-    Hear(Heard),
-    Leave(UserId),
+    Hear(Source, Heard),
+    Leave(Source),
     Set(Box<Settings>),
     Chime(Chime),
+    Ring(Option<Ring>),
+    Play(Playback),
+    Seek(f64),
+    Speed(u16),
+    StopPlaying,
+    Record,
+    StopRecording { keep: bool },
 }
 
 #[derive(Clone)]
@@ -106,11 +141,19 @@ impl Engine {
     }
 
     pub fn hear(&self, heard: Heard) {
-        self.tell(Command::Hear(heard));
+        self.tell(Command::Hear(Source::Voice(heard.user), heard));
     }
 
     pub fn leave(&self, user: UserId) {
-        self.tell(Command::Leave(user));
+        self.tell(Command::Leave(Source::Voice(user)));
+    }
+
+    pub fn hear_stream(&self, heard: Heard) {
+        self.tell(Command::Hear(Source::Stream(heard.user), heard));
+    }
+
+    pub fn leave_stream(&self, user: UserId) {
+        self.tell(Command::Leave(Source::Stream(user)));
     }
 
     pub fn set(&self, settings: Settings) {
@@ -119,6 +162,34 @@ impl Engine {
 
     pub fn chime(&self, chime: Chime) {
         self.tell(Command::Chime(chime));
+    }
+
+    pub fn ring(&self, ring: Option<Ring>) {
+        self.tell(Command::Ring(ring));
+    }
+
+    pub fn play(&self, source: Playback) {
+        self.tell(Command::Play(source));
+    }
+
+    pub fn seek(&self, seconds: f64) {
+        self.tell(Command::Seek(seconds));
+    }
+
+    pub fn set_speed(&self, percent: u16) {
+        self.tell(Command::Speed(percent));
+    }
+
+    pub fn stop_playing(&self) {
+        self.tell(Command::StopPlaying);
+    }
+
+    pub fn record(&self) {
+        self.tell(Command::Record);
+    }
+
+    pub fn stop_recording(&self, keep: bool) {
+        self.tell(Command::StopRecording { keep });
     }
 }
 
@@ -164,8 +235,11 @@ struct Worker {
     frames: Option<UnboundedSender<Frame>>,
     processing: AudioProcessing,
     microphone: Microphone,
-    speakers: BTreeMap<UserId, (Speaker, bool)>,
+    speakers: BTreeMap<Source, (Speaker, bool)>,
     chimes: Vec<Playing>,
+    ringing: Option<Ringing>,
+    player: Option<Player>,
+    recorder: Option<Recorder>,
     clip: SoftClip,
     input: Port<Input>,
     output: Port<Output>,
@@ -173,6 +247,7 @@ struct Worker {
     input_error: Option<String>,
     output_error: Option<String>,
     metered: Instant,
+    told: Instant,
 }
 
 fn processing(settings: &Settings) -> Config {
@@ -202,6 +277,9 @@ impl Worker {
             frames: None,
             speakers: BTreeMap::new(),
             chimes: Vec::new(),
+            ringing: None,
+            player: None,
+            recorder: None,
             clip: SoftClip::new(opus::Channels::Stereo),
             input: Port::new(),
             output: Port::new(),
@@ -209,6 +287,7 @@ impl Worker {
             input_error: None,
             output_error: None,
             metered: Instant::now(),
+            told: Instant::now(),
         })
     }
 
@@ -231,9 +310,11 @@ impl Worker {
     fn obey(&mut self, command: Command) {
         match command {
             Command::Send(frames) => self.frames = Some(frames),
-            Command::Hear(heard) => self.hear(heard),
-            Command::Leave(user) => {
-                if self.speakers.remove(&user).is_some_and(|(_, on)| on) {
+            Command::Hear(source, heard) => self.hear(source, heard),
+            Command::Leave(source) => {
+                if self.speakers.remove(&source).is_some_and(|(_, on)| on)
+                    && let Source::Voice(user) = source
+                {
                     (self.notify)(AudioEvent::Talking {
                         user: Some(user),
                         on: false,
@@ -242,11 +323,45 @@ impl Worker {
             }
             Command::Set(settings) => self.apply(*settings),
             Command::Chime(chime) => self.chimes.push(Playing::new(chime)),
+            Command::Ring(ring) => {
+                if self.ringing.as_ref().map(|ringing| ringing.ring) != ring {
+                    self.ringing = ring.map(Ringing::new);
+                }
+            }
+            Command::Play(source) => match Player::start(source) {
+                Ok(player) => self.player = Some(player),
+                Err(error) => {
+                    let failed = Progress::Failed(error.to_string());
+                    (self.notify)(AudioEvent::Playing(failed));
+                }
+            },
+            Command::Seek(seconds) => {
+                if let Some(player) = &self.player {
+                    player.seek(seconds);
+                }
+            }
+            Command::Speed(percent) => {
+                if let Some(player) = &self.player {
+                    player.set_speed(percent);
+                }
+            }
+            Command::StopPlaying => self.player = None,
+            Command::Record => match Recorder::new() {
+                Ok(recorder) => self.recorder = Some(recorder),
+                Err(error) => (self.notify)(AudioEvent::InputFailed(error.to_string())),
+            },
+            Command::StopRecording { keep } => {
+                if let Some(recorder) = self.recorder.take()
+                    && keep
+                {
+                    (self.notify)(AudioEvent::Recorded(recorder.finish()));
+                }
+            }
         }
     }
 
     fn apply(&mut self, settings: Settings) {
-        if settings.input != self.settings.input {
+        if settings.input != self.settings.input || !settings.listen {
             self.input.close();
         }
         if settings.output != self.settings.output {
@@ -259,9 +374,8 @@ impl Worker {
         self.settings = settings;
     }
 
-    fn hear(&mut self, heard: Heard) {
-        let user = heard.user;
-        let speaker = match self.speakers.entry(user) {
+    fn hear(&mut self, source: Source, heard: Heard) {
+        let speaker = match self.speakers.entry(source) {
             std::collections::btree_map::Entry::Occupied(known) => known.into_mut(),
             std::collections::btree_map::Entry::Vacant(new) => match Speaker::new() {
                 Ok(speaker) => new.insert((speaker, false)),
@@ -275,14 +389,8 @@ impl Worker {
     }
 
     fn check_devices(&mut self) {
-        let id = self.settings.input.as_deref();
-        let result = self.input.check(Input::is_broken, || Input::open(id));
-        let error = result.err().map(|error| error.to_string());
-        if error.is_some() && error != self.input_error {
-            (self.notify)(AudioEvent::InputFailed(error.clone().unwrap_or_default()));
-        }
-        if error.is_some() || self.input.device.is_some() {
-            self.input_error = error;
+        if self.settings.listen {
+            self.check_input();
         }
         let id = self.settings.output.as_deref();
         let result = self.output.check(Output::is_broken, || Output::open(id));
@@ -292,6 +400,18 @@ impl Worker {
         }
         if error.is_some() || self.output.device.is_some() {
             self.output_error = error;
+        }
+    }
+
+    fn check_input(&mut self) {
+        let id = self.settings.input.as_deref();
+        let result = self.input.check(Input::is_broken, || Input::open(id));
+        let error = result.err().map(|error| error.to_string());
+        if error.is_some() && error != self.input_error {
+            (self.notify)(AudioEvent::InputFailed(error.clone().unwrap_or_default()));
+        }
+        if error.is_some() || self.input.device.is_some() {
+            self.input_error = error;
         }
     }
 
@@ -319,17 +439,19 @@ impl Worker {
 
     fn mix(&mut self) -> [f32; BLOCK * 2] {
         let mut mixed = [0.0; BLOCK * 2];
-        for (user, (speaker, was_talking)) in &mut self.speakers {
+        for (source, (speaker, was_talking)) in &mut self.speakers {
             let heard = speaker.pull();
             let talking = speaker.is_talking();
             if talking != *was_talking {
                 *was_talking = talking;
-                (self.notify)(AudioEvent::Talking {
-                    user: Some(*user),
-                    on: talking,
-                });
+                if let Source::Voice(user) = source {
+                    (self.notify)(AudioEvent::Talking {
+                        user: Some(*user),
+                        on: talking,
+                    });
+                }
             }
-            let volume = self.settings.volumes.get(user).copied().unwrap_or(1.0);
+            let volume = self.settings.volume(*source);
             if let Some(heard) = heard
                 && !self.settings.deafened
             {
@@ -338,10 +460,24 @@ impl Worker {
                 }
             }
         }
+        if let Some(player) = &self.player {
+            player.mix(&mut mixed, self.settings.file_volume, |progress| {
+                if matches!(progress, Progress::At(_)) {
+                    if self.told.elapsed() < METER {
+                        return;
+                    }
+                    self.told = Instant::now();
+                }
+                (self.notify)(AudioEvent::Playing(progress));
+            });
+        }
         for sample in &mut mixed {
             *sample *= self.settings.output_volume;
         }
         self.chimes.retain_mut(|chime| chime.mix(&mut mixed));
+        if let Some(ringing) = &mut self.ringing {
+            ringing.mix(&mut mixed);
+        }
         self.clip.apply(&mut mixed);
         mixed
     }
@@ -362,6 +498,14 @@ impl Worker {
             }
             for sample in &mut clean {
                 *sample *= self.settings.input_volume;
+            }
+            if let Some(recorder) = &mut self.recorder
+                && let Some(level) = recorder.add(&clean)
+            {
+                (self.notify)(AudioEvent::Recording {
+                    seconds: recorder.seconds(),
+                    level,
+                });
             }
             if self.settings.meter && self.metered.elapsed() >= METER {
                 self.metered = Instant::now();
@@ -384,3 +528,6 @@ impl Worker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

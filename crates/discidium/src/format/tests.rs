@@ -108,3 +108,37 @@ fn says_how_long_ago_something_started() {
     assert_eq!(ago(1000, 1000), "now");
     assert_eq!(ago(1000, 1000 + 3 * 60_000), "3m ago");
 }
+
+#[test]
+fn says_how_long_something_lasted() {
+    let minute = 60_000;
+    for (ms, wanted) in [
+        (0, "a few seconds"),
+        (44_999, "a few seconds"),
+        (45_000, "a minute"),
+        (89_000, "a minute"),
+        (90_000, "2 minutes"),
+        (44 * minute, "44 minutes"),
+        (45 * minute, "an hour"),
+        (89 * minute, "an hour"),
+        (90 * minute, "2 hours"),
+        (600 * minute, "10 hours"),
+    ] {
+        assert_eq!(lasted(ms), wanted, "{ms}");
+    }
+}
+
+#[test]
+fn countdowns_grow_with_the_wait() {
+    for (seconds, shown) in [(5, "0:05"), (90, "1:30"), (3_725, "1:02:05")] {
+        assert_eq!(countdown(seconds), shown);
+    }
+}
+
+#[test]
+fn stopwatches_count_seconds() {
+    assert_eq!(stopwatch(1000, 1000), "0:00");
+    assert_eq!(stopwatch(1000, 66_000), "1:05");
+    assert_eq!(stopwatch(0, 3_723_000), "1:02:03");
+    assert_eq!(stopwatch(5000, 1000), "0:00");
+}

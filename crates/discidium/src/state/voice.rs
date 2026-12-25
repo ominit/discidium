@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use discidium_audio::{AudioEvent, Chime, Devices, Engine};
+use discidium_audio::{AudioEvent, Chime, Devices, Engine, Ring};
 use discidium_core::model::UserId;
 use discidium_core::voice::{Frame, Heard, Status};
 use discidium_core::{CallAudio, CallEnd, CallState};
@@ -14,7 +14,7 @@ const LAST_SOUND: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct Desk {
-    engine: Option<Engine>,
+    pub(super) engine: Option<Engine>,
     session: Option<SessionId>,
     status: Option<Status>,
     bitrate: Option<i32>,
@@ -25,6 +25,7 @@ pub struct Desk {
     pub level: Option<f32>,
     pub problem: Option<String>,
     pub testing: bool,
+    pub calls: calls::Ringing,
 }
 
 struct Speakers(Option<Engine>);
@@ -62,7 +63,7 @@ impl State {
             .and_then(|client| client.session.call())
     }
 
-    fn start_engine(&mut self) {
+    pub(super) fn start_engine(&mut self) {
         self.voice.closing = None;
         if self.voice.engine.is_some() || !self.backend.audio {
             return;
@@ -83,18 +84,47 @@ impl State {
         self.settings.voice.audio(
             self.voice.bitrate.unwrap_or(USUAL_BITRATE),
             self.voice.testing,
+            self.wants_microphone(),
         )
     }
 
-    fn refresh_audio(&self) {
+    pub(super) fn ring(&mut self, ring: Option<Ring>) {
+        if self.voice.calls.sound == ring {
+            return;
+        }
+        self.voice.calls.sound = ring;
+        if ring.is_some() {
+            self.start_engine();
+        }
+        if let Some(engine) = &self.voice.engine {
+            engine.ring(ring);
+        }
+        self.stop_engine_if_unused();
+    }
+
+    pub(super) fn refresh_audio(&self) {
         if let Some(engine) = &self.voice.engine {
             engine.set(self.audio_settings());
         }
     }
 
-    fn stop_engine_if_unused(&mut self) {
-        if self.voice.session.is_none() && !self.voice.testing {
+    fn wants_microphone(&self) -> bool {
+        self.voice.session.is_some()
+            || self.voice.testing
+            || self
+                .voice_note
+                .as_ref()
+                .is_some_and(super::recording::VoiceNote::is_running)
+    }
+
+    pub(super) fn stop_engine_if_unused(&mut self) {
+        self.refresh_audio();
+        let playing = self.listening.now.as_ref().is_some_and(|now| now.playing);
+        let ringing = self.voice.calls.sound.is_some();
+        if !playing && !ringing && !self.wants_microphone() {
             self.voice.closing = Some(Instant::now() + LAST_SOUND);
+        } else {
+            self.refresh_audio();
         }
     }
 
@@ -128,6 +158,11 @@ impl State {
 
     pub fn join_voice(&mut self, channel: ChannelId) {
         self.select_channel(channel);
+        self.enter_voice(channel);
+    }
+
+    pub(super) fn enter_voice(&mut self, channel: ChannelId) {
+        self.voice.calls.asking = None;
         if self.call_here().is_some_and(|call| call.channel == channel) {
             return;
         }
@@ -148,12 +183,13 @@ impl State {
             return;
         };
         self.voice.bitrate = bitrate;
+        self.voice.session = Some(session.id());
         self.start_engine();
         self.refresh_audio();
-        self.voice.session = Some(session.id());
         self.voice.status = None;
         self.voice.talking.clear();
         self.voice.present.clear();
+        self.close_video();
         let audio = Arc::new(Speakers(self.voice.engine.clone()));
         let VoiceSettings {
             muted, deafened, ..
@@ -174,6 +210,7 @@ impl State {
         self.voice.status = None;
         self.voice.talking.clear();
         self.voice.present.clear();
+        self.close_video();
         self.stop_engine_if_unused();
     }
 
@@ -273,14 +310,22 @@ impl State {
             AudioEvent::Level(level) => self.voice.level = Some(level),
             AudioEvent::InputFailed(error) => {
                 self.voice.problem = Some(format!("Your microphone isn't working: {error}"));
+                self.recording_failed();
             }
             AudioEvent::OutputFailed(error) => {
                 self.voice.problem = Some(format!("Your speakers aren't working: {error}"));
             }
+            AudioEvent::Playing(progress) => self.sound_progress(progress),
+            AudioEvent::Recording { seconds, level } => self.recording_grew(seconds, level),
+            AudioEvent::Recorded(recording) => self.recorded(recording),
         }
     }
 
     pub(super) fn call_event(&mut self, session: SessionId, event: &ClientEvent) {
+        if let ClientEvent::CallAnswer { channel, answer } = event {
+            self.answer_to_calling(session, *channel, answer);
+            return;
+        }
         if self.voice.session != Some(session) {
             return;
         }

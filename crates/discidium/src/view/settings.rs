@@ -1,20 +1,28 @@
-use rune::{Color, Cursor, El, Icon, ScrollSpec, col, el, icon, row, text};
+use rune::{Cursor, El, Icon, col, el, icon, row, text};
 
+mod profile;
 mod voice;
 
-use super::controls::{Face, Tone, button, dialog, divider, face, icon_button, strong, switch};
+use super::controls::{Face, Tone, button, divider, face, icon_button, strong, switch};
+use super::window::{self, Window, tab};
 use crate::format::masked;
 use crate::icons;
-use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
+use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::settings::Settings;
 use crate::state::{ClientScreen, SettingsPage, State};
 
-const PAGES: [(SettingsPage, &str, &str, &Icon); 7] = [
+const PAGES: [(SettingsPage, &str, &str, &Icon); 8] = [
     (
         SettingsPage::Account,
         "settings-account",
         "My account",
         &icons::PERSON,
+    ),
+    (
+        SettingsPage::Profile,
+        "settings-profile",
+        "Profile",
+        &icons::ID,
     ),
     (
         SettingsPage::Appearance,
@@ -89,37 +97,11 @@ fn whoami(s: &State, client: &ClientScreen, p: &Palette) -> Option<El> {
 }
 
 fn navigation(s: &State, client: &ClientScreen, current: SettingsPage, p: &Palette) -> El {
-    col()
-        .w(232.0)
-        .h_full()
-        .padding(12.0)
-        .gap(2.0)
-        .fill(p.sidebar)
+    window::navigation(p)
         .children(whoami(s, client, p))
         .children(PAGES.map(|(page, key, label, glyph)| {
-            let selected = page == current;
-            let ink = if selected { p.heading } else { p.muted };
-            row()
-                .key(key)
-                .w_full()
-                .h(36.0)
-                .px(10.0)
-                .gap(10.0)
-                .center_y()
-                .radius(8.0)
-                .fill(if selected {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
-                .cursor(Cursor::Pointer)
-                .role("tab")
-                .label(label)
-                .focusable(true)
+            tab(key, label, glyph, page == current, p)
                 .on_press(move |s: &mut State| s.show_settings(Some(page)))
-                .child(icon(glyph, 18.0).color(ink))
-                .child(text(label).font(SMALL_STRONG).color(ink))
         }))
         .child(el().py(8.0).w_full().child(divider(p)))
         .child(
@@ -161,7 +143,7 @@ struct Toggle {
     field: fn(&mut Settings) -> &mut bool,
 }
 
-const APPEARANCE: [Toggle; 5] = [
+const APPEARANCE: [Toggle; 6] = [
     Toggle {
         key: "compact",
         title: "Compact messages",
@@ -192,6 +174,12 @@ const APPEARANCE: [Toggle; 5] = [
         detail: "Shows the avatars of people who reacted. Asks Discord for each reaction on screen, which its own app doesn't do.",
         field: |s| &mut s.who_reacted,
     },
+    Toggle {
+        key: "media-links",
+        title: "Links above pictures and GIFs",
+        detail: "Keeps showing the link when a message is only a link to a picture or a GIF.",
+        field: |s| &mut s.media_links,
+    },
 ];
 
 const MESSAGES: [Toggle; 4] = [
@@ -216,7 +204,7 @@ const MESSAGES: [Toggle; 4] = [
     Toggle {
         key: "hide-file-names",
         title: "Hide file names",
-        detail: "Gives attachments a random name. You can switch it off for each file before sending.",
+        detail: "Gives new attachments a random name. You can change it for each file before sending.",
         field: |s| &mut s.hide_file_names,
     },
 ];
@@ -463,6 +451,7 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         .map_or("Settings", |(_, _, title, _)| *title);
     let content = match page {
         SettingsPage::Account => account(client, p),
+        SettingsPage::Profile => profile::view(s, client, p),
         SettingsPage::Appearance => toggles(s, &APPEARANCE, p),
         SettingsPage::Messages => toggles(s, &MESSAGES, p),
         SettingsPage::Voice => voice::view(s, p),
@@ -470,54 +459,18 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         SettingsPage::Notifications => toggles(s, &NOTIFICATIONS, p),
         SettingsPage::Plugins => plugins(s, client, p),
     };
-    let heading = row()
-        .w_full()
-        .h(52.0)
-        .pl(24.0)
-        .pr(10.0)
-        .center_y()
-        .justify_between()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-        .child(text(title).font(TITLE).color(p.heading))
-        .child(
-            icon_button("close-settings", "Close settings", &icons::CLOSE, 34.0, p)
-                .on_press(|s: &mut State| s.show_settings(None)),
-        );
-    let window = row()
-        .w_full()
-        .h_full()
-        .max_w(1040.0)
-        .max_h(760.0)
-        .clip_rounded(12.0)
-        .child(navigation(s, client, page, p))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .h_full()
-                .min_h(0.0)
-                .fill(p.chat)
-                .child(heading)
-                .child(
-                    col()
-                        .key("settings-page")
-                        .w_full()
-                        .grow(1.0)
-                        .shrink()
-                        .min_h(0.0)
-                        .items_center()
-                        .px(24.0)
-                        .py(20.0)
-                        .scroll(ScrollSpec::default())
-                        .child(col().w_full().max_w(720.0).child(content)),
-                ),
-        );
-    dialog(
-        "settings",
-        "Settings",
+    window::view(
+        &Window {
+            key: "settings",
+            label: "Settings",
+            title,
+        },
+        navigation(s, client, page, p),
+        content,
+        (page == SettingsPage::Profile)
+            .then(|| profile::actions(client, p))
+            .flatten(),
         p,
         |s: &mut State| s.show_settings(None),
-        window,
     )
 }

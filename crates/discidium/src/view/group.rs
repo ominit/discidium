@@ -1,5 +1,5 @@
 use discidium_core::model::RelationshipKind;
-use rune::{Color, Cursor, El, ScrollSpec, col, el, icon, row, text, text_input};
+use rune::{Color, Cursor, El, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
 
 use super::controls::{Face, Tone, button, dialog, face, note};
 use crate::icons;
@@ -9,7 +9,7 @@ use crate::snapshot::FriendItem;
 use crate::state::groups::MOST_PEOPLE;
 use crate::state::{ClientScreen, GroupDialog, State};
 
-fn person(friend: &FriendItem, chosen: bool, images: &Images, p: &Palette) -> El {
+pub(super) fn person(friend: &FriendItem, chosen: bool, images: &Images, p: &Palette) -> El {
     let id = friend.id;
     row()
         .key(format!("invite-{id}"))
@@ -25,7 +25,6 @@ fn person(friend: &FriendItem, chosen: bool, images: &Images, p: &Palette) -> El
         .label(friend.name.clone())
         .checked(chosen)
         .focusable(true)
-        .on_press(move |s: &mut State| s.toggle_recipient(id))
         .child(face(
             &Face {
                 initials: &friend.initials,
@@ -64,6 +63,20 @@ fn person(friend: &FriendItem, chosen: bool, images: &Images, p: &Palette) -> El
         )
 }
 
+pub(super) fn search_field(query: &TextEdit, key: &'static str, p: &Palette) -> El {
+    text_input(query, BODY)
+        .single_line()
+        .key(key)
+        .label("Search friends")
+        .placeholder("Search friends", p.faint)
+        .color(p.text)
+        .w_full()
+        .padding(10.0)
+        .radius(8.0)
+        .fill(p.chat)
+        .border(1.0, p.outline)
+}
+
 pub fn view(group: &GroupDialog, client: &ClientScreen, images: &Images, p: &Palette) -> El {
     let friends: Vec<&FriendItem> = client
         .snapshot
@@ -90,11 +103,11 @@ pub fn view(group: &GroupDialog, client: &ClientScreen, images: &Images, p: &Pal
     list = if friends.is_empty() {
         list.child(note("No friends by that name", p).padding(8.0))
     } else {
-        list.children(
-            friends
-                .into_iter()
-                .map(|friend| person(friend, group.chosen.contains(&friend.id), images, p)),
-        )
+        list.children(friends.into_iter().map(|friend| {
+            let id = friend.id;
+            person(friend, group.chosen.contains(&id), images, p)
+                .on_press(move |s: &mut State| s.toggle_recipient(id))
+        }))
     };
     let action = if group.chosen.len() > 1 {
         "Create group"
@@ -108,18 +121,8 @@ pub fn view(group: &GroupDialog, client: &ClientScreen, images: &Images, p: &Pal
         .child(text("New conversation").font(TITLE).color(p.heading))
         .child(note(&hint, p))
         .child(
-            text_input(&group.query, BODY)
-                .single_line()
-                .key("group-field")
-                .label("Search friends")
-                .placeholder("Search friends", p.faint)
-                .color(p.text)
-                .w_full()
+            search_field(&group.query, "group-field", p)
                 .mt(10.0)
-                .padding(10.0)
-                .radius(8.0)
-                .fill(p.chat)
-                .border(1.0, p.outline)
                 .on_edit(|s: &mut State| s.group_field())
                 .on_submit(|s: &mut State, _tx| s.start_conversation()),
         )

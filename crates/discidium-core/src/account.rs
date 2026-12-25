@@ -1,3 +1,7 @@
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use discidium_model::UserId;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AccountKind {
     User,
@@ -8,6 +12,15 @@ pub enum AccountKind {
 pub struct Account {
     pub kind: AccountKind,
     pub token: String,
+}
+
+impl Account {
+    pub fn user_id(&self) -> Option<UserId> {
+        let part = self.token.split('.').next()?.trim_end_matches('=');
+        let bytes = URL_SAFE_NO_PAD.decode(part).ok()?;
+        let digits = String::from_utf8(bytes).ok()?;
+        digits.parse().ok().map(UserId::new)
+    }
 }
 
 impl std::fmt::Debug for Account {
@@ -25,6 +38,8 @@ pub struct Capabilities {
     pub relationships: bool,
     pub search: bool,
     pub join_by_invite: bool,
+    pub calls: bool,
+    pub video: bool,
 }
 
 impl AccountKind {
@@ -35,6 +50,8 @@ impl AccountKind {
             relationships: user,
             search: user,
             join_by_invite: user,
+            calls: user,
+            video: user,
         }
     }
 
@@ -45,3 +62,6 @@ impl AccountKind {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

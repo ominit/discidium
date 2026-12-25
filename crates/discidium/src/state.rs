@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,12 +24,13 @@ use tracing::warn;
 
 use self::accounts::{Kept, Parked, SavedAccount};
 use crate::activity::Activity;
+use crate::emoji::Purpose;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
 use crate::links::{self, Links};
 use crate::markdown::Rendered;
 use crate::settings::{Settings, Store};
-use crate::snapshot::{self, Place, Snapshot};
+use crate::snapshot::{self, Lightbox, Place, Snapshot};
 use crate::switcher::{Scope, Switcher, Target};
 use crate::{cookies, keychain, notify, web_app};
 
@@ -62,6 +64,11 @@ pub enum Inbox {
         attempt: u64,
         url: String,
     },
+    ServerIcon(Result<(Vec<u8>, String), String>),
+    ServerCaptcha {
+        session: SessionId,
+        url: String,
+    },
     Avatar {
         url: String,
         bytes: Vec<u8>,
@@ -70,6 +77,15 @@ pub enum Inbox {
     RunningGame(Option<discidium_core::Game>),
     LinkRules(Vec<links::Provider>),
     Audio(discidium_audio::AudioEvent),
+    Picture {
+        wanted: pictures::PictureFor,
+        picture: Result<discidium_core::Picture, String>,
+    },
+    Sound {
+        url: String,
+        download: listening::Download,
+    },
+    Saved(Result<(), String>),
     AudioDevices(discidium_audio::Devices),
 }
 
@@ -170,7 +186,12 @@ impl From<rune::PointerPress> for Spot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Delete(MessageId),
+    EndPoll(MessageId),
+    HandOver(ChannelId, discidium_core::model::UserId),
+    RemoveFromGroup(ChannelId, discidium_core::model::UserId),
     Leave(GuildId),
+    DeleteChannel(ChannelId),
+    DeleteRole(GuildId, discidium_core::model::RoleId),
     Block(discidium_core::model::UserId),
     Unfriend(discidium_core::model::UserId),
 }
@@ -178,6 +199,7 @@ pub enum Confirm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
     Account,
+    Profile,
     Appearance,
     Messages,
     Activity,
@@ -209,6 +231,7 @@ pub struct ClientScreen {
     pub status_field: TextEdit,
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
+    pub ballots: HashMap<MessageId, votes::Ballot>,
     pub open_folders: std::collections::BTreeSet<i64>,
     pub rail_seen: std::collections::BTreeSet<String>,
     drafts: std::collections::BTreeMap<ChannelId, Unsent>,
@@ -221,7 +244,7 @@ pub struct ClientScreen {
     pub highlight: Option<MessageId>,
     jump: Option<Jump>,
     pub context: Option<ContextTarget>,
-    pub profile: Option<discidium_core::model::UserId>,
+    pub profile: Option<profile::OpenProfile>,
     pub emoji: Option<crate::emoji::Panel>,
     pub form: Option<crate::form::Form>,
     pub forwarding: Option<(ChannelId, MessageId)>,
@@ -230,6 +253,12 @@ pub struct ClientScreen {
     pub friend_field: TextEdit,
     pub friend_search: TextEdit,
     pub group: Option<GroupDialog>,
+    pub manage: servers::Manage,
+    pub attach_menu: bool,
+    pub poll: Option<polls::PollDraft>,
+    pub note: Option<notes::NoteEdit>,
+    pub profile_edit: Option<profile_edit::ProfileEdit>,
+    pub group_edit: Option<group_edit::GroupEdit>,
     shown_minute: u64,
     pub revealed_account: bool,
     pub open_plugin: Option<&'static str>,
@@ -241,6 +270,7 @@ pub struct ClientScreen {
     caught_up: bool,
     pub notice: Option<String>,
     seen_version: Option<u64>,
+    counting_down: bool,
     last_draft: String,
     save_on_connect: bool,
     connected_once: bool,
@@ -254,6 +284,7 @@ pub enum ContextTarget {
     Guild(GuildId),
     Channel(ChannelId),
     Friend(discidium_core::model::UserId),
+    Member(discidium_core::model::UserId),
 }
 
 pub struct GroupDialog {
@@ -268,13 +299,6 @@ enum Jump {
     Newest,
     Message { id: MessageId, requested: bool },
     Unread,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lightbox {
-    pub image: crate::snapshot::Preview,
-    pub original: String,
-    pub name: String,
 }
 
 pub struct JoinDialog {
@@ -297,6 +321,13 @@ impl Screen {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pictures {
+    Off,
+    MadeUp,
+    Real,
+}
+
 pub struct Backend {
     pub runtime: Handle,
     pub wake: Wake,
@@ -304,7 +335,7 @@ pub struct Backend {
     pub notifications: bool,
     pub activity: Activity,
     pub audio: bool,
-    pub fetch_images: bool,
+    pub pictures: Pictures,
     pub settings: Store,
     pub data_dir: Option<PathBuf>,
     pub replay: Option<FakeDiscord>,
@@ -342,9 +373,14 @@ pub struct State {
     last_input: Option<Instant>,
     shift: bool,
     conversations: conversations::Saved,
+    emoji_uses: emoji_uses::Saved,
     awaiting_properties: Option<Vec<PendingSession>>,
     pub voice: voice::Desk,
+    viewer: video::Viewer,
+    pub listening: listening::Desk,
+    pub voice_note: Option<recording::VoiceNote>,
     pub updating: updating::Updating,
+    pub resizing: Option<u16>,
     goodbye: Option<mpsc::Sender<Infallible>>,
     goodbyes: mpsc::Receiver<Infallible>,
 }
@@ -368,7 +404,14 @@ impl State {
             backend.runtime.clone(),
             inbox_tx.clone(),
             Arc::clone(&backend.wake),
-            transport.clone().filter(|_| backend.fetch_images),
+            transport
+                .clone()
+                .filter(|_| backend.pictures != Pictures::Off),
+            backend
+                .replay
+                .as_ref()
+                .filter(|_| backend.pictures == Pictures::MadeUp)
+                .map(FakeDiscord::pictures_url),
         );
         let settings = backend.settings.load();
         let updating = updating::Updating::new(backend.updates.take());
@@ -377,6 +420,12 @@ impl State {
                 .data_dir
                 .as_ref()
                 .map(|dir| dir.join("bot-conversations.json")),
+        );
+        let emoji_uses = emoji_uses::Saved::load(
+            backend
+                .data_dir
+                .as_ref()
+                .map(|dir| dir.join("emoji-uses.json")),
         );
         let (goodbye, goodbyes) = mpsc::channel(1);
         let mut state = Self {
@@ -404,10 +453,15 @@ impl State {
             shift: false,
             awaiting_properties: None,
             voice: voice::Desk::default(),
+            viewer: video::Viewer::default(),
+            listening: listening::Desk::default(),
+            voice_note: None,
             updating,
+            resizing: None,
             goodbye: Some(goodbye),
             goodbyes,
             conversations,
+            emoji_uses,
         };
         if let Some(app) = state.backend.web_app.clone()
             && let Some(transport) = transport
@@ -502,9 +556,18 @@ impl State {
         }
         changed |= self.previews_ready();
         changed |= self.images.cut_faces();
+        if self.images.animations.step() {
+            tx.wake_after(crate::images::FRAME);
+        }
         self.open_captcha(tx);
+        changed |= self.follow_calls(tx);
+        self.open_server_captcha(tx);
+        self.show_new_server();
+        self.follow_listening();
+        self.follow_recording();
         self.close_audio_when_due(tx);
         changed |= self.updating.poll(tx);
+        changed |= self.update_video(tx);
         let input = rune::last_input();
         if input > self.last_input {
             self.last_input = input;
@@ -536,6 +599,7 @@ impl State {
         let silent = self.settings.silent_typing;
         let who_reacted = self.settings.who_reacted;
         let attentive = self.is_attentive();
+        let own_game = self.settings.share_games && self.games.playing().is_some();
         let Some(client) = self.client_mut() else {
             return changed;
         };
@@ -566,6 +630,13 @@ impl State {
         if dnd_idle.settings().enabled {
             tx.wake_after(Duration::from_secs(15));
         }
+        let ends = client.next_unlock();
+        let ticked = ends.is_some() || client.counting_down;
+        client.counting_down = ends.is_some();
+        if let Some(ends) = ends {
+            let left = Duration::from_millis(ends.saturating_sub(unix_ms()) + 1);
+            tx.wake_after(left.min(Duration::from_secs(1)));
+        }
         let stale = client.seen_version != Some(client.session.cache().version());
         let typing = client
             .snapshot
@@ -573,7 +644,7 @@ impl State {
             .as_ref()
             .is_some_and(|channel| channel.typing.is_some())
             || client.snapshot.channels.iter().any(|item| item.typing);
-        if stale || typing {
+        if stale || typing || ticked {
             client.refresh();
             client.load_reactors(who_reacted);
             changed = true;
@@ -588,6 +659,7 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         changed |= client.follow_jump(tx);
+        changed |= client.tick_profile(own_game, tx);
         if client.shows_ages() {
             tx.wake_after(Duration::from_mins(1));
             let minute = unix_ms() / 60_000;
@@ -597,6 +669,7 @@ impl State {
                 changed = true;
             }
         }
+        client.keep_lists();
         if client.pins_open
             && let Some(channel) = client.channel
             && client.session.cache().pins(channel).is_none()
@@ -709,6 +782,13 @@ impl State {
                 let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
                 crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
             }))
+            .chain(
+                snapshot
+                    .channel
+                    .iter()
+                    .flat_map(|channel| &channel.reaction_choices)
+                    .filter_map(|choice| choice.image.clone()),
+            )
             .chain(snapshot.guilds().filter_map(|guild| guild.icon.clone()))
             .chain(
                 snapshot
@@ -735,6 +815,7 @@ impl State {
                     .flat_map(|item| &item.voice)
                     .filter_map(|user| user.avatar.clone()),
             )
+            .chain(self.call_faces())
             .chain(
                 client
                     .switcher
@@ -752,6 +833,12 @@ impl State {
                     .map(|(url, size)| (url.into_owned(), size)),
             )
             .chain(elsewhere.iter().copied().flat_map(Rendered::images))
+            .chain(
+                snapshot
+                    .profile
+                    .iter()
+                    .flat_map(crate::snapshot::ProfileView::images),
+            )
             .chain(
                 client
                     .lightbox
@@ -797,6 +884,15 @@ impl State {
             Inbox::CodeLogin { attempt, update } => self.code_update(attempt, update),
             Inbox::PasswordLogin { attempt, update } => self.password_update(attempt, update),
             Inbox::Captcha { attempt, url } => self.captcha_ready(attempt, url),
+            Inbox::ServerIcon(loaded) => self.icon_loaded(loaded),
+            Inbox::ServerCaptcha { session, url } => {
+                if self
+                    .client()
+                    .is_some_and(|client| client.session.id() == session)
+                {
+                    self.server_captcha(url);
+                }
+            }
             Inbox::OpenChannel(channel) => self.reveal_channel(channel),
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
             Inbox::GameList(games) => self.games.list_loaded(games),
@@ -807,6 +903,9 @@ impl State {
             }
             Inbox::LinkRules(rules) => self.links.loaded(rules),
             Inbox::Audio(event) => self.audio_event(event),
+            Inbox::Picture { wanted, picture } => self.picture_ready(wanted, picture),
+            Inbox::Sound { url, download } => self.sound_loaded(&url, download),
+            Inbox::Saved(saved) => self.file_saved(saved),
             Inbox::AudioDevices(devices) => self.voice.devices = devices,
         }
     }
@@ -817,6 +916,7 @@ impl State {
             && !self.dnd_idle.suppresses_notifications();
         let attentive = self.is_attentive();
         self.remember_conversations(session, &event);
+        self.remember_emoji_uses(session, &event);
         self.call_event(session, &event);
         let dnd_idle = Arc::clone(&self.dnd_idle);
         if let ClientEvent::Gateway(gateway) = &event
@@ -842,6 +942,22 @@ impl State {
         {
             notify::post(alert);
         }
+        if let ClientEvent::ProfileSaved { problem } = event {
+            self.profile_saved(problem);
+            return;
+        }
+        if matches!(event, ClientEvent::ProfileLoaded { .. }) {
+            self.own_profile_loaded();
+            return;
+        }
+        if matches!(event, ClientEvent::NoteLoaded { .. }) {
+            client.fill_note();
+            return;
+        }
+        if let ClientEvent::PollSent { problem } = event {
+            self.poll_sent(problem);
+            return;
+        }
         if let ClientEvent::ChannelOpened { channel } = &event {
             let channel = *channel;
             self.reveal_channel(channel);
@@ -849,6 +965,14 @@ impl State {
         }
         if let ClientEvent::RequestFailed { action, error } = &event {
             client.notice = Some(format!("Couldn't {action}: {error}"));
+        }
+        if let ClientEvent::PersonMessaged {
+            user,
+            content,
+            failure,
+        } = &event
+        {
+            client.person_messaged(*user, content, failure.as_ref());
         }
         if let ClientEvent::HistoryFailed { channel, error } = &event {
             client.history_error = Some((*channel, error.clone()));
@@ -862,6 +986,14 @@ impl State {
         {
             client.load_open_channel();
         }
+        if let ClientEvent::Gateway(gateway) = &event
+            && let Event::ChannelDelete(gone) | Event::ThreadDelete(gone) = gateway.as_ref()
+        {
+            client.channel_gone(gone.id);
+        }
+        if let ClientEvent::Server(event) = &event {
+            client.server_event(event);
+        }
         client.receive_search(&event);
         if let ClientEvent::GifsLoaded { query, results } = &event
             && let Some(panel) = &mut client.emoji
@@ -872,6 +1004,13 @@ impl State {
             || matches!(&event, ClientEvent::Gateway(gateway) if matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_)))
         {
             client.show_favorite_gifs();
+        }
+        if matches!(
+            event,
+            ClientEvent::EmojiUsesChanged | ClientEvent::StickerPacksLoaded
+        ) && let Some(panel) = &mut client.emoji
+        {
+            panel.forget();
         }
         if let ClientEvent::FormOpened(form) = &event {
             client.open_modal(Arc::clone(form));
@@ -1000,6 +1139,8 @@ impl State {
             config.endpoints.gateway = replay.gateway_url();
             config.compress = false;
         }
+        let known_id = Arc::new(std::sync::OnceLock::new());
+        config.solve_captcha = Some(self.server_captcha_solver(Arc::clone(&known_id)));
         let started = {
             let _entered = self.backend.runtime.enter();
             Session::start(config)
@@ -1011,10 +1152,12 @@ impl State {
                 return;
             }
         };
+        self.show_video(&session);
         let mut events = session.subscribe();
         let inbox = self.inbox_tx.clone();
         let wake = Arc::clone(&self.backend.wake);
         let id = session.id();
+        let _ = known_id.set(id);
         self.backend.runtime.spawn(async move {
             while let Some(event) = events.recv().await {
                 if inbox.send(Inbox::Client { session: id, event }).is_err() {
@@ -1047,6 +1190,7 @@ impl State {
 
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
+            ballots: HashMap::new(),
             open_folders: std::collections::BTreeSet::new(),
             rail_seen: std::collections::BTreeSet::new(),
             drafts: std::collections::BTreeMap::new(),
@@ -1070,6 +1214,12 @@ impl State {
             friend_field: TextEdit::new(""),
             friend_search: TextEdit::new(""),
             group: None,
+            manage: servers::Manage::default(),
+            attach_menu: false,
+            poll: None,
+            note: None,
+            profile_edit: None,
+            group_edit: None,
             shown_minute: 0,
             revealed_account: false,
             open_plugin: None,
@@ -1084,6 +1234,7 @@ impl State {
 
             notice: None,
             seen_version: None,
+            counting_down: false,
             last_draft: String::new(),
             save_on_connect,
             connected_once: false,
@@ -1125,6 +1276,10 @@ impl ClientScreen {
             .me()
             .is_some_and(|me| me.premium_type == Some(NITRO));
         if nitro { 4000 } else { 2000 }
+    }
+
+    fn characters_over(&self, content: &str) -> usize {
+        content.chars().count().saturating_sub(self.message_limit())
     }
 
     pub fn characters_left(&self) -> Option<i64> {
@@ -1204,7 +1359,7 @@ impl ClientScreen {
             &cache,
             &snapshot::Focus {
                 unread_from: self.unread_from,
-                profile: self.profile,
+                profile: self.profile.as_ref().map(|open| open.user),
                 pins: self.pins_open,
                 show_blocked: self.show_blocked,
                 ..snapshot::Focus::at(self.place, self.channel)
@@ -1247,11 +1402,15 @@ impl ClientScreen {
         self.show_blocked = false;
         self.seen_reactions.clear();
         self.emoji = None;
+        self.attach_menu = false;
+        self.poll = None;
+        self.ballots.clear();
         self.settings = None;
         self.menu = None;
         self.confirm = None;
         self.search = None;
-        self.profile = None;
+        self.hide_profile();
+        self.group_edit = None;
         self.history_error = None;
         self.at_bottom = true;
         self.channel = Some(channel);
@@ -1286,6 +1445,7 @@ impl ClientScreen {
             return;
         }
         self.history_error = None;
+        self.session.find_call(channel);
         if let Place::Guild(guild) = self.place {
             self.session.subscribe_members(guild, channel);
         }
@@ -1401,10 +1561,15 @@ impl ClientScreen {
         }
     }
 
-    fn open_emoji(&mut self, purpose: crate::emoji::Purpose, tab: crate::emoji::Tab) {
+    fn open_emoji(&mut self, purpose: Purpose, habits: crate::emoji::Habits) {
         let cache = self.session.cache();
-        let guild = self.guild_here(&cache);
-        let panel = crate::emoji::Panel::new(purpose, tab, guild, &cache);
+        let guild = match purpose {
+            Purpose::Profile => None,
+            Purpose::Compose | Purpose::Edit | Purpose::Answer(_) | Purpose::React(_) => {
+                self.guild_here(&cache)
+            }
+        };
+        let panel = crate::emoji::Panel::new(purpose, habits, guild, &cache);
         drop(cache);
         self.composer.focused = false;
         self.emoji = Some(panel);
@@ -1517,20 +1682,37 @@ pub fn unix_ms() -> u64 {
 }
 
 pub mod accounts;
+pub mod calls;
+pub mod channels;
 mod code_login;
 pub mod completion;
 mod conversations;
-mod emoji;
+mod downloads;
+pub mod emoji;
+mod emoji_uses;
 pub mod files;
 mod forms;
+pub mod group_edit;
 pub mod groups;
+pub mod guilds;
+pub mod listening;
 mod messages;
 mod navigation;
+pub mod notes;
 mod password_login;
+pub mod pictures;
+pub mod polls;
+pub mod posts;
 mod preferences;
+pub mod profile;
+pub mod profile_edit;
+pub mod recording;
 pub mod search;
+pub mod servers;
 mod status;
 #[cfg(test)]
 mod tests;
 mod updating;
+pub mod video;
 mod voice;
+pub mod votes;

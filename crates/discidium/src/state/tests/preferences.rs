@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::SIDEBAR_WIDTH;
 
 fn client(h: &Harness) -> &ClientScreen {
     h.state().client().unwrap()
@@ -77,6 +78,22 @@ fn attachments_get_a_random_name_unless_switched_off() {
 }
 
 #[test]
+fn one_attachment_can_hide_its_name_with_the_setting_off() {
+    let mut h = in_general();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secret plans.txt");
+    std::fs::write(&path, "words").unwrap();
+    h.change(|state| state.stage(vec![path]));
+    h.click("composer");
+    let id = client(&h).files[0].id;
+    assert_eq!(client(&h).files[0].name, "secret plans.txt");
+    h.click(&format!("file-name-{id}"));
+    assert!(!client(&h).files[0].name.contains("secret"));
+    h.click(&format!("file-name-{id}"));
+    assert_eq!(client(&h).files[0].name, "secret plans.txt");
+}
+
+#[test]
 fn links_are_cleaned_when_sending_only_if_turned_on() {
     let mut h = in_general();
     let rules = r#"{"providers": {"all": {"urlPattern": ".*", "rules": ["utm_source"]}}}"#;
@@ -140,4 +157,25 @@ fn a_preview_shows_once_its_image_has_loaded() {
     });
     assert!(ready);
     assert!(!h.change(|state| state.previews_ready()));
+}
+
+#[test]
+fn the_channel_list_can_be_dragged_wider_and_put_back() {
+    fn drag(h: &mut Harness, to: f32) {
+        let (x, y) = h.rt.find("sidebar-grip").unwrap();
+        h.rt.pointer_down(x, y);
+        h.rt.pointer_move(to, y);
+        h.rt.pointer_up(to, y);
+        h.rt.frame(0.5);
+    }
+    let mut h = in_general();
+    let (usual, _) = h.rt.find("sidebar-grip").unwrap();
+    drag(&mut h, usual + 60.0);
+    assert_eq!(h.state().settings.sidebar_width, SIDEBAR_WIDTH + 60);
+    drag(&mut h, 10.0);
+    assert_eq!(h.state().settings.sidebar_width, 180);
+    h.click("sidebar-grip");
+    h.click("sidebar-grip");
+    h.rt.frame(0.5);
+    assert_eq!(h.state().settings.sidebar_width, SIDEBAR_WIDTH);
 }

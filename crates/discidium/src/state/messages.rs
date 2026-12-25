@@ -1,3 +1,5 @@
+use discidium_core::model::UsedIn;
+
 use super::*;
 use crate::shortcodes;
 
@@ -18,28 +20,35 @@ fn thread_name(line: &str) -> String {
 }
 
 impl State {
+    pub(super) fn written(&self, field: &TextEdit, here: Option<GuildId>) -> String {
+        let content = completion::expand_pills(field).trim().to_owned();
+        let Some(client) = self.client() else {
+            return content;
+        };
+        let cache = client.session.cache();
+        let content =
+            shortcodes::replace_all(&content, |name| shortcodes::find(&cache, here, name));
+        drop(cache);
+        if self.settings.clean_links {
+            self.links.clean(&content)
+        } else {
+            content
+        }
+    }
+
     pub fn send(&mut self) {
         let Some(client) = self.client() else {
             return;
         };
-        let mut content = completion::expand_pills(&client.composer).trim().to_owned();
-        let cache = client.session.cache();
-        let here = client.guild_here(&cache);
-        content = shortcodes::replace_all(&content, |name| shortcodes::find(&cache, here, name));
-        drop(cache);
-        if self.settings.clean_links {
-            content = self.links.clean(&content);
-        }
+        let here = client.guild_here(&client.session.cache());
+        let content = self.written(&client.composer, here);
         let Some(client) = self.client_mut() else {
             return;
         };
         let Some(channel) = client.channel else {
             return;
         };
-        let excess = content
-            .chars()
-            .count()
-            .saturating_sub(client.message_limit());
+        let excess = client.characters_over(&content);
         if excess > 0 {
             client.notice = Some(format!("That message is {excess} characters too long."));
             return;
@@ -47,6 +56,9 @@ impl State {
         client.completion = None;
         let editing = matches!(client.draft, Draft::Edit { .. });
         if content.is_empty() && (editing || client.files.is_empty()) {
+            return;
+        }
+        if !editing && client.must_wait(channel) {
             return;
         }
         client.composer.clear();
@@ -69,11 +81,14 @@ impl State {
             Draft::Reply { id, ping, .. } => Some(discidium_core::ReplyTo { message: id, ping }),
             Draft::Message => None,
         };
+        client
+            .session
+            .note_emoji(crate::emoji::keys::in_text(&content), UsedIn::Message);
         client.unread_from = None;
         client.hold_ack = None;
         client.jump = Some(Jump::Newest);
         if !client.files.is_empty() {
-            let files = super::files::outgoing(std::mem::take(&mut client.files));
+            let files = super::files::outgoing(&std::mem::take(&mut client.files));
             client.uploading += 1;
             client.session.send_files(channel, content, files, reply_to);
             client.refresh();
@@ -125,6 +140,7 @@ impl State {
 
     pub fn open_message_menu(&mut self, message: MessageId, spot: Spot) {
         if let Some(client) = self.client_mut() {
+            client.session.load_emoji_uses();
             client.menu = Some(message);
             client.spot = spot;
         }
@@ -133,6 +149,7 @@ impl State {
     pub fn hover_message(&mut self, message: MessageId, inside: bool, tx: &mut Tx) {
         if let Some(client) = self.client_mut() {
             if inside {
+                client.session.load_emoji_uses();
                 client.hovered = Some(message);
             } else if client.hovered == Some(message) {
                 client.hovered = None;
@@ -257,14 +274,7 @@ impl State {
         else {
             return;
         };
-        let mine = client.message(message).is_some_and(|item| {
-            item.reactions
-                .iter()
-                .any(|reaction| reaction.me && reaction.emoji.same(&emoji))
-        });
-        client
-            .session
-            .toggle_reaction(channel, message, &emoji, mine);
+        client.react(channel, message, &emoji);
     }
 
     pub fn see_reactions(&mut self, message: MessageId, visible: bool) {
@@ -298,9 +308,7 @@ impl State {
         else {
             return;
         };
-        client
-            .session
-            .toggle_reaction(channel, message, &reaction.emoji, reaction.me);
+        client.react(channel, message, &reaction.emoji);
     }
 
     pub fn edit_last(&mut self) -> bool {
@@ -377,6 +385,9 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.menu = None;
             client.context = None;
+            if client.hide_profile() {
+                client.refresh();
+            }
             client.session.open_dm(user);
         }
     }
@@ -434,14 +445,6 @@ impl State {
         {
             client.menu = None;
             client.session.set_pinned(channel, message, pinned);
-        }
-    }
-
-    pub fn vote(&mut self, message: MessageId, answer: u32) {
-        if let Some(client) = self.client()
-            && let Some(channel) = client.channel
-        {
-            client.session.vote(channel, message, answer);
         }
     }
 

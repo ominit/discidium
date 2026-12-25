@@ -32,7 +32,7 @@ const PROCESSING: [Toggle; 4] = [
     Toggle {
         key: "call-sounds",
         title: "Call sounds",
-        detail: "Plays a short sound when someone joins or leaves, and when you mute.",
+        detail: "Rings when someone calls you, and plays a short sound when someone joins or leaves and when you mute.",
         field: |s| &mut s.voice.sounds,
     },
 ];

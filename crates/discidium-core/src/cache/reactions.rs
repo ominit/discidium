@@ -1,4 +1,4 @@
-use discidium_model::ReactionEmoji;
+use discidium_model::{ReactionCounts, ReactionEmoji};
 
 use super::*;
 
@@ -96,7 +96,19 @@ impl Cache {
                     } else {
                         reaction.count.saturating_sub(1)
                     };
-                    if mine {
+                    let kind = if change.is_super() {
+                        &mut reaction.count_details.burst
+                    } else {
+                        &mut reaction.count_details.normal
+                    };
+                    *kind = if added {
+                        kind.saturating_add(1)
+                    } else {
+                        kind.saturating_sub(1)
+                    };
+                    if mine && change.is_super() {
+                        reaction.me_burst = added;
+                    } else if mine {
                         reaction.me = added;
                     }
                     if reaction.count == 0 {
@@ -107,8 +119,12 @@ impl Cache {
             }
             None if added => reactions.push(Reaction {
                 count: 1,
-                burst_count: 0,
-                me: mine,
+                count_details: ReactionCounts {
+                    burst: u32::from(change.is_super()),
+                    normal: u32::from(!change.is_super()),
+                },
+                me: mine && !change.is_super(),
+                me_burst: mine && change.is_super(),
                 emoji: emoji.clone(),
             }),
             None => {}
@@ -165,8 +181,8 @@ impl Cache {
                 }),
             }
             wanted.push(ReactorQuery {
-                normal: reaction.count > reaction.burst_count,
-                burst: reaction.burst_count > 0,
+                normal: reaction.count > reaction.count_details.burst,
+                burst: reaction.count_details.burst > 0,
                 emoji: reaction.emoji,
             });
         }

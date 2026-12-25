@@ -41,3 +41,13 @@ fn never_alerts_for_your_own_messages() {
     );
     assert_eq!(alert_for(&cache, &own), None);
 }
+
+#[test]
+fn a_call_message_is_not_announced_twice() {
+    let cache = demo::cache(&Recording::demo());
+    let call = message(json!({
+        "id": "9010", "channel_id": "5000", "type": 3, "content": "", "timestamp": "",
+        "author": {"id": "1001", "username": "ada"},
+    }));
+    assert_eq!(alert_for(&cache, &call), None);
+}

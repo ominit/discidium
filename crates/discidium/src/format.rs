@@ -49,6 +49,18 @@ pub fn invite_code(input: &str) -> Option<String> {
         .then(|| code.to_owned())
 }
 
+pub fn length(seconds: f64) -> String {
+    let whole = std::time::Duration::try_from_secs_f64(seconds)
+        .unwrap_or_default()
+        .as_secs();
+    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 pub fn file_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
@@ -108,6 +120,37 @@ pub fn elapsed(since_ms: u64, now_ms: u64) -> String {
         (0, minutes) => format!("{minutes}m"),
         (hours, _) if hours < 24 => format!("{hours}h"),
         (hours, _) => format!("{}d", hours / 24),
+    }
+}
+
+pub fn lasted(ms: u64) -> String {
+    let minutes = (ms + 30_000) / 60_000;
+    let hours = (minutes + 30) / 60;
+    match (ms / 1_000, minutes, hours) {
+        (0..45, ..) => "a few seconds".to_owned(),
+        (_, 0..=1, _) => "a minute".to_owned(),
+        (_, 2..45, _) => format!("{minutes} minutes"),
+        (_, _, 0..=1) => "an hour".to_owned(),
+        _ => format!("{hours} hours"),
+    }
+}
+
+pub fn countdown(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+pub fn stopwatch(since_ms: u64, now_ms: u64) -> String {
+    let seconds = now_ms.saturating_sub(since_ms) / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours == 0 {
+        format!("{minutes}:{seconds:02}")
+    } else {
+        format!("{hours}:{minutes:02}:{seconds:02}")
     }
 }
 

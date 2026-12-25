@@ -11,6 +11,7 @@ pub struct Guild {
     pub threads: Vec<Channel>,
     pub roles: Vec<Role>,
     pub owner_id: Option<UserId>,
+    pub features: Vec<String>,
     pub members: Vec<Member>,
     pub emojis: Vec<GuildEmoji>,
     pub stickers: Vec<GuildSticker>,
@@ -39,6 +40,17 @@ pub struct GuildSticker {
     pub tags: String,
     #[serde(default = "available")]
     pub available: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerPack {
+    pub id: crate::Id<StickerPack>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub cover_sticker_id: Option<crate::Id<StickerItem>>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub stickers: Vec<GuildSticker>,
 }
 
 const fn available() -> bool {
@@ -70,6 +82,8 @@ struct Properties {
     icon: Option<String>,
     #[serde(default)]
     owner_id: Option<UserId>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    features: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +104,8 @@ struct Wire {
     #[serde(default)]
     owner_id: Option<UserId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
+    features: Vec<String>,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     members: Vec<Member>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     emojis: Vec<GuildEmoji>,
@@ -108,13 +124,14 @@ struct Wire {
 impl<'de> Deserialize<'de> for Guild {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        let (name, icon, owner_id) = match wire.properties {
+        let (name, icon, owner_id, features) = match wire.properties {
             Some(properties) => (
                 properties.name.or(wire.name),
                 properties.icon.or(wire.icon),
                 properties.owner_id.or(wire.owner_id),
+                properties.features,
             ),
-            None => (wire.name, wire.icon, wire.owner_id),
+            None => (wire.name, wire.icon, wire.owner_id, wire.features),
         };
         let mut channels = wire.channels;
         let mut threads = wire.threads;
@@ -129,6 +146,7 @@ impl<'de> Deserialize<'de> for Guild {
             threads,
             roles: wire.roles,
             owner_id,
+            features,
             members: wire.members,
             emojis: wire.emojis,
             stickers: wire.stickers,

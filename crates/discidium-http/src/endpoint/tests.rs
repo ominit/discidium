@@ -130,3 +130,58 @@ fn attachments_name_their_type() {
     assert_eq!(body("cat.png")["file_size"], 9);
     assert_eq!(body("notes")["original_content_type"], "");
 }
+
+#[test]
+fn call_requests_match_the_official_client() {
+    let channel = ChannelId::new(7);
+    let user = discidium_model::UserId::new(9);
+    let sent = |endpoint: Endpoint| {
+        (
+            endpoint.method(Caller::User),
+            endpoint.path(Caller::User),
+            endpoint.body(Caller::User).unwrap(),
+        )
+    };
+    assert_eq!(
+        sent(Endpoint::GetCall { channel }),
+        (Method::Get, "/channels/7/call".to_owned(), None)
+    );
+    let ring = |recipients| {
+        sent(Endpoint::RingCall {
+            channel,
+            recipients,
+        })
+    };
+    let ring_path = "/channels/7/call/ring".to_owned();
+    assert_eq!(
+        ring(None),
+        (
+            Method::Post,
+            ring_path.clone(),
+            Some(r#"{"recipients":null}"#.to_owned())
+        )
+    );
+    assert_eq!(
+        ring(Some(vec![user])),
+        (
+            Method::Post,
+            ring_path,
+            Some(r#"{"recipients":["9"]}"#.to_owned())
+        )
+    );
+    let stop = |recipients| {
+        sent(Endpoint::StopRinging {
+            channel,
+            recipients,
+        })
+    };
+    assert_eq!(
+        stop(None),
+        (
+            Method::Post,
+            "/channels/7/call/stop-ringing".to_owned(),
+            Some("{}".to_owned())
+        )
+    );
+    assert_eq!(stop(Some(vec![user])).2.unwrap(), r#"{"recipients":["9"]}"#);
+}

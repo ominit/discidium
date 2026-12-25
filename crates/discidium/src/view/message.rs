@@ -7,6 +7,7 @@ use rune::{
 use discidium_core::model::MessageId;
 
 use super::avatar;
+use super::components::Voting;
 use super::controls::{icon_button, open_url, text_button};
 use crate::icons;
 use crate::images::Images;
@@ -15,9 +16,10 @@ use crate::palette::{
     BADGE, BODY, BODY_STRONG, CODE, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE,
 };
 use crate::snapshot::{
-    AttachmentItem, ChannelView, Delivery, EmbedItem, LatestReply, MessageItem, Preview,
+    AttachmentItem, ChannelView, Delivery, EmbedItem, LatestReply, Lightbox, MessageItem, Preview,
     ReactionItem, Reactor, ReplyItem, SystemKind, ThreadItem,
 };
+use crate::state::listening::{Listening, Playable};
 use crate::state::{Spot, State};
 
 const AVATAR: f32 = 40.0;
@@ -27,6 +29,7 @@ const THREAD_CARD: f32 = 620.0;
 const REACTION: f32 = 30.0;
 const REACTION_EMOJI: TextStyle = TextStyle::new(17.0, 400.0).lh(22.0);
 const QUICK_REACTIONS: usize = 3;
+const STICKER: f32 = 160.0;
 
 pub(super) struct RowView<'a> {
     pub(super) channel: &'a ChannelView,
@@ -38,6 +41,9 @@ pub(super) struct RowView<'a> {
     pub(super) images: &'a Images,
     pub(super) highlighted: bool,
     pub(super) compact: bool,
+    pub(super) sound: (Option<&'a Listening>, u16, u16),
+    pub(super) media_links: bool,
+    pub(super) voting: Voting<'a>,
     pub(super) revealed: bool,
 }
 
@@ -68,11 +74,13 @@ const fn system_icon(kind: SystemKind) -> &'static Icon {
         SystemKind::Arrive => &icons::ARROW_RIGHT,
         SystemKind::Leave => &icons::LOG_OUT,
         SystemKind::Call => &icons::PHONE,
+        SystemKind::MissedCall => &icons::HANG_UP,
         SystemKind::Edit => &icons::PENCIL,
         SystemKind::Pin => &icons::PIN,
         SystemKind::Boost => &icons::STAR,
         SystemKind::Follow => &icons::ANNOUNCEMENT,
         SystemKind::Thread => &icons::THREAD,
+        SystemKind::Poll => &icons::POLL,
     }
 }
 
@@ -145,6 +153,11 @@ fn reply_line(message: &MessageItem, reply: &ReplyItem, view: &RowView<'_>, p: &
         .child(line.child(preview))
 }
 
+fn shown_text<'a>(message: &'a MessageItem, view: &RowView<'_>) -> &'a str {
+    let link = message.media_link.as_ref().filter(|_| view.media_links);
+    &link.unwrap_or(&message.formatted).text
+}
+
 fn content(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let color = match message.delivery {
         Delivery::Sent if message.system.is_some() => p.muted,
@@ -153,6 +166,9 @@ fn content(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         Delivery::Failed(_) => p.danger_text,
     };
     let mut formatted = message.formatted.clone();
+    if let Some(link) = message.media_link.as_ref().filter(|_| view.media_links) {
+        formatted = link.clone();
+    }
     if message.edited {
         let start = formatted.text.len();
         formatted.text.push_str(" (edited)");
@@ -233,7 +249,19 @@ fn attachment(
                     .child(text("Spoiler").font(LABEL).color(Color::WHITE)),
             );
     }
+    if let Some(sound) = &attachment.sound {
+        let what = Playable {
+            message: id,
+            index,
+            url: attachment.url.clone(),
+            name: attachment.name.clone(),
+        };
+        return super::sound::player(&what, attachment, sound, view.sound, p);
+    }
     let item = match &attachment.preview {
+        Some(preview) if attachment.video => media(preview, view.images, 1.0, p)
+            .center()
+            .child(play_badge(56.0, p)),
         Some(preview) => media(preview, view.images, 1.0, p),
         None => file_card(attachment, p),
     };
@@ -319,6 +347,8 @@ fn reaction(
             1.0,
             if reaction.me {
                 p.accent
+            } else if reaction.supers > 0 {
+                p.idle
             } else {
                 Color::TRANSPARENT
             },
@@ -332,7 +362,11 @@ fn reaction(
         .cursor(Cursor::Pointer)
         .role("button")
         .label(format!("{} {}", reaction.label, reaction.count))
-        .help(reaction.label.clone())
+        .help(match reaction.supers {
+            0 => reaction.label.clone(),
+            1 => format!("{}, 1 super reaction", reaction.label),
+            supers => format!("{}, {supers} super reactions", reaction.label),
+        })
         .on_press(move |s: &mut State| s.toggle_reaction(id, index))
         .child(image.map_or_else(
             || {
@@ -349,6 +383,7 @@ fn reaction(
                 .font(NAME)
                 .color(if reaction.me { p.mention } else { p.muted }),
         )
+        .children((reaction.supers > 0).then(|| icon(&icons::STAR, 13.0).color(p.idle).ml(-2.0)))
         .children(faces.then(|| reactors(id, index, reaction, cutout, images, p)))
 }
 
@@ -416,7 +451,13 @@ fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
                 .gap(2.0)
                 .center_y()
                 .child(text(replies).font(SMALL_STRONG).color(p.link))
-                .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(p.link)),
+                .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(p.link))
+                .child(el().h(1.0).fill(Color::TRANSPARENT).group_fill(p.link).pin(
+                    Some(0.0),
+                    None,
+                    Some(0.0),
+                    Some(1.0),
+                )),
         );
     col()
         .key(format!("open-thread-{id}"))
@@ -427,9 +468,9 @@ fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
         .py(10.0)
         .gap(4.0)
         .radius(8.0)
-        .fill(p.card)
+        .fill(p.sidebar)
         .border(1.0, p.separator)
-        .hover(p.hover)
+        .hover_group()
         .cursor(Cursor::Pointer)
         .role("button")
         .label(format!("Open the thread {}", thread.name))
@@ -528,7 +569,10 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                         .font(TIME)
                         .color(p.faint)
                         .mt(3.0),
-                ),
+                )
+                .children(message.call.map(|call| {
+                    super::private_call::message_action(message.id, view.channel.id, call, p)
+                })),
         );
     }
     if message.header && !view.compact {
@@ -557,22 +601,15 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     }
     if view.compact {
         let mut line = row().gap(8.0).child(author_name(message, p));
-        if !message.formatted.text.is_empty() {
+        if !shown_text(message, view).is_empty() {
             line = line.child(content(message, view, p).grow(1.0).shrink().min_w(0.0));
         }
         body = body.child(line);
-    } else if !message.formatted.text.is_empty() {
+    } else if !shown_text(message, view).is_empty() {
         body = body.child(content(message, view, p));
     }
     for (name, url) in &message.stickers {
-        let frame = el().size(160.0, 160.0).radius(8.0);
-        body = body.child(match view.images.get(url) {
-            Some(image) => frame.pixels(image.pixels()).role("img").label(name.clone()),
-            None => frame
-                .fill(p.card)
-                .center()
-                .child(text(name.as_str()).font(SMALL).color(p.muted)),
-        });
+        body = body.child(sticker(message.id, name, url, view.images, p));
     }
     body = body
         .children(
@@ -588,12 +625,9 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 .iter()
                 .map(|item| super::components::component(message.id, item, view.images, p)),
         )
-        .children(
-            message
-                .poll
-                .as_ref()
-                .map(|poll| super::components::poll_card(message.id, poll, p)),
-        )
+        .children(message.poll.as_ref().map(|poll| {
+            super::components::poll_card(message.id, poll, &view.voting, view.images, p)
+        }))
         .children(
             message
                 .attachments
@@ -614,6 +648,33 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         body = body.child(failure(message, error, p));
     }
     body
+}
+
+fn sticker(id: MessageId, name: &str, url: &str, images: &Images, p: &Palette) -> El {
+    let frame = el().size(STICKER, STICKER).radius(8.0);
+    if let Some(image) = images.get(url) {
+        return frame
+            .pixels(image.pixels())
+            .role("img")
+            .label(name.to_owned());
+    }
+    if let Some(control) = images.animations.get(url) {
+        let url = url.to_owned();
+        return frame
+            .key(format!("sticker-{id}"))
+            .on_visible(move |s: &mut State, visible, _tx: &mut Tx| {
+                s.images.animations.play(&url, visible);
+            })
+            .child(
+                rune::lottie(control)
+                    .size(STICKER, STICKER)
+                    .label(name.to_owned()),
+            );
+    }
+    frame
+        .fill(p.card)
+        .center()
+        .child(text(name.to_owned()).font(SMALL).color(p.muted))
 }
 
 fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
@@ -666,7 +727,12 @@ fn quick_tools(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) 
                 .role("button")
                 .label(format!("React with {}", choice.label))
                 .on_press(move |s: &mut State| s.react(id, index))
-                .child(text(choice.label.as_str()).font(TITLE))
+                .child(
+                    match choice.image.as_deref().and_then(|url| view.images.get(url)) {
+                        Some(image) => el().size(20.0, 20.0).pixels(image.pixels()),
+                        None => text(choice.label.as_str()).font(TITLE),
+                    },
+                )
         }))
         .child(el().size(1.0, 18.0).mx(3.0).fill(p.outline))
         .child(
@@ -1220,7 +1286,7 @@ fn gif_card(
     view: &RowView<'_>,
     p: &Palette,
 ) -> El {
-    let card = embed_card(embed, view.images, p);
+    let card = embed_card((message, index), embed, view.images, p);
     match &embed.gif {
         Some(gif) => card.hover_group().child(super::emoji::favorite_star(
             format!("star-{message}-{index}"),
@@ -1232,11 +1298,49 @@ fn gif_card(
     }
 }
 
-fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
+fn play_badge(size: f32, p: &Palette) -> El {
+    el().size(size, size)
+        .radius(size / 2.0)
+        .center()
+        .fill(p.scrim)
+        .child(icon(&icons::PLAY, size * 0.46).color(Color::WHITE))
+}
+
+pub(super) fn opens(face: El, key: String, picture: Option<&Lightbox>) -> El {
+    let Some(picture) = picture.cloned() else {
+        return face;
+    };
+    face.key(key)
+        .cursor(Cursor::Pointer)
+        .role("link")
+        .label(format!("Open {}", picture.name))
+        .on_press(move |s: &mut State| s.open_picture(picture.clone()))
+}
+
+fn embed_card(
+    (message, index): (MessageId, usize),
+    embed: &EmbedItem,
+    images: &Images,
+    p: &Palette,
+) -> El {
+    let key = format!("picture-{message}-{index}");
+    let open = |face: El, badge: f32| match (&embed.url, embed.video) {
+        (Some(url), true) => {
+            let url = url.clone();
+            face.key(key.clone())
+                .center()
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label("Open the video in the browser")
+                .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&url, tx))
+                .child(play_badge(badge, p))
+        }
+        _ => opens(face, key.clone(), embed.picture.as_ref()),
+    };
     if embed.media_only
         && let Some(preview) = embed.thumbnail.as_ref().or(embed.image.as_ref())
     {
-        return media(preview, images, 1.0, p);
+        return open(media(preview, images, 1.0, p), 56.0);
     }
     let small = embed
         .thumbnail
@@ -1244,7 +1348,7 @@ fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
         .filter(|_| embed.image.is_none())
         .map(|thumbnail| {
             let longest = preview_size(thumbnail.width.max(thumbnail.height)).max(1.0);
-            media(thumbnail, images, (80.0 / longest).min(1.0), p)
+            open(media(thumbnail, images, (80.0 / longest).min(1.0), p), 28.0)
         });
     let mut card = col()
         .max_w(520.0)
@@ -1274,7 +1378,7 @@ fn embed_card(embed: &EmbedItem, images: &Images, p: &Palette) -> El {
                 .children(small),
         );
     if let Some(image) = &embed.image {
-        card = card.child(media(image, images, 1.0, p));
+        card = card.child(open(media(image, images, 1.0, p), 56.0));
     }
     if let Some(footer) = &embed.footer {
         card = card.child(

@@ -20,6 +20,7 @@ discidium-core = { workspace = true }
 discidium-dnd-idle = { workspace = true }
 discidium-replay = { workspace = true }
 discidium-update = { workspace = true }
+discidium-video = { workspace = true }
 emojis = { workspace = true }
 fastrand = { workspace = true }
 jiff = { workspace = true }

@@ -115,6 +115,7 @@ async fn retries_after_a_429() {
                 flags: 0,
                 attachments: Vec::new(),
                 sticker_ids: Vec::new(),
+                poll: None,
             },
         })
         .await

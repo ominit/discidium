@@ -97,8 +97,14 @@ impl State {
         self.client().into_iter().chain(self.behind.as_deref())
     }
 
-    pub fn other_accounts(&self) -> impl Iterator<Item = Option<&str>> {
-        self.parked.iter().map(|other| other.saved.name.as_deref())
+    pub fn other_accounts(&self) -> impl Iterator<Item = Option<String>> {
+        self.parked.iter().map(|other| {
+            other.saved.name.clone().or_else(|| {
+                let id = other.saved.account.user_id()?;
+                let cache = self.client()?.session.cache();
+                cache.user(id).map(|user| user.display_name().to_owned())
+            })
+        })
     }
 
     pub(super) fn has_other_accounts(&self) -> bool {

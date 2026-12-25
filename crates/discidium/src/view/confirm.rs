@@ -1,4 +1,4 @@
-use discidium_core::model::UserId;
+use discidium_core::model::{ChannelKind, UserId};
 use rune::{El, col, row, text};
 
 use super::controls::{Tone, button, dialog};
@@ -47,6 +47,25 @@ fn question(client: &ClientScreen, asked: Confirm, images: &Images, p: &Palette)
                     .child(small_rendered(&message.formatted, images, p))
             }),
         },
+        Confirm::EndPoll(_) => Question {
+            title: "End poll".to_owned(),
+            detail: "Nobody can vote after this, and everyone sees the result.".to_owned(),
+            action: "End poll",
+            preview: None,
+        },
+        Confirm::HandOver(_, user) => Question {
+            title: format!("Make {} the owner", name_of(client, user)),
+            detail: "Only they can remove people after this. You can't take it back yourself."
+                .to_owned(),
+            action: "Hand over",
+            preview: None,
+        },
+        Confirm::RemoveFromGroup(_, user) => Question {
+            title: format!("Remove {}", name_of(client, user)),
+            detail: "They leave the group and stop seeing its messages.".to_owned(),
+            action: "Remove",
+            preview: None,
+        },
         Confirm::Leave(guild) => {
             let name = client
                 .session
@@ -58,6 +77,46 @@ fn question(client: &ClientScreen, asked: Confirm, images: &Images, p: &Palette)
                 title: format!("Leave {name}"),
                 detail: "You'll need a new invite to come back.".to_owned(),
                 action: "Leave server",
+                preview: None,
+            }
+        }
+        Confirm::DeleteRole(guild, role) => {
+            let name = client
+                .session
+                .cache()
+                .roles(guild)
+                .into_iter()
+                .find(|known| known.id == role)
+                .map_or_else(|| "this role".to_owned(), |role| role.name.clone());
+            Question {
+                title: format!("Delete the role {name}"),
+                detail: "Everyone who has it loses it, along with its permissions. You can't undo this."
+                    .to_owned(),
+                action: "Delete role",
+                preview: None,
+            }
+        }
+        Confirm::DeleteChannel(channel) => {
+            let cache = client.session.cache();
+            let (name, category) = cache.channel(channel).map_or_else(
+                || ("this channel".to_owned(), false),
+                |channel| {
+                    (
+                        cache.channel_label(channel),
+                        channel.kind == ChannelKind::Category,
+                    )
+                },
+            );
+            drop(cache);
+            Question {
+                title: format!("Delete {name}"),
+                detail: if category {
+                    "Its channels stay and move out of the category. You can't undo this."
+                } else {
+                    "This deletes the channel and all its messages for everyone. You can't undo it."
+                }
+                .to_owned(),
+                action: "Delete",
                 preview: None,
             }
         }

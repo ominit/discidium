@@ -9,6 +9,8 @@ use discidium_dnd_idle::Settings as DndIdleSettings;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+pub const SIDEBAR_WIDTH: u16 = 248;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceSettings {
@@ -24,6 +26,8 @@ pub struct VoiceSettings {
     pub muted: bool,
     pub deafened: bool,
     pub volumes: BTreeMap<UserId, u16>,
+    pub stream_volumes: BTreeMap<UserId, u16>,
+    pub file_volume: u16,
 }
 
 impl Default for VoiceSettings {
@@ -41,13 +45,21 @@ impl Default for VoiceSettings {
             muted: false,
             deafened: false,
             volumes: BTreeMap::new(),
+            stream_volumes: BTreeMap::new(),
+            file_volume: 100,
         }
     }
 }
 
 impl VoiceSettings {
-    pub fn audio(&self, bitrate: i32, meter: bool) -> AudioSettings {
+    pub fn audio(&self, bitrate: i32, meter: bool, listen: bool) -> AudioSettings {
         let share = |percent: u16| f32::from(percent) / 100.0;
+        let shares = |volumes: &BTreeMap<UserId, u16>| {
+            let volumes = volumes.iter();
+            volumes
+                .map(|(user, percent)| (*user, share(*percent)))
+                .collect()
+        };
         AudioSettings {
             input: self.input.clone(),
             output: self.output.clone(),
@@ -59,13 +71,12 @@ impl VoiceSettings {
             automatic_gain: self.automatic_gain,
             muted: self.muted,
             deafened: self.deafened,
-            volumes: self
-                .volumes
-                .iter()
-                .map(|(user, percent)| (*user, share(*percent)))
-                .collect(),
+            volumes: shares(&self.volumes),
+            stream_volumes: shares(&self.stream_volumes),
+            file_volume: share(self.file_volume),
             bitrate,
             meter,
+            listen,
         }
     }
 }
@@ -75,10 +86,12 @@ impl VoiceSettings {
 pub struct Settings {
     pub compact: bool,
     pub show_members: bool,
+    pub sidebar_width: u16,
     pub member_counts: bool,
     pub role_colors: bool,
     pub platform_indicators: bool,
     pub who_reacted: bool,
+    pub media_links: bool,
     pub desktop_notifications: bool,
     pub reply_pings: bool,
     pub typing_button: bool,
@@ -90,6 +103,7 @@ pub struct Settings {
     pub dnd_idle: bool,
     pub idle_minutes: u64,
     pub push_while_idle: bool,
+    pub picker: crate::emoji::Habits,
     pub voice: VoiceSettings,
 }
 
@@ -98,10 +112,12 @@ impl Default for Settings {
         Self {
             compact: false,
             show_members: true,
+            sidebar_width: SIDEBAR_WIDTH,
             member_counts: false,
             role_colors: false,
             platform_indicators: false,
             who_reacted: false,
+            media_links: false,
             desktop_notifications: true,
             reply_pings: true,
             typing_button: false,
@@ -113,6 +129,7 @@ impl Default for Settings {
             dnd_idle: false,
             idle_minutes: 10,
             push_while_idle: true,
+            picker: crate::emoji::Habits::default(),
             voice: VoiceSettings::default(),
         }
     }

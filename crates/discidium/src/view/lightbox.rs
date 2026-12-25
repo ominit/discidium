@@ -5,20 +5,38 @@ use super::message::preview_size;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{Palette, SMALL_STRONG};
-use crate::state::{Lightbox, State};
+use crate::snapshot::Lightbox;
+use crate::state::State;
 
 pub fn view(lightbox: &Lightbox, images: &Images, p: &Palette) -> El {
-    let width = preview_size(lightbox.image.width);
-    let height = preview_size(lightbox.image.height);
+    let loaded = images.get(&lightbox.image.url);
+    let (width, height) = lightbox.size(loaded.and_then(rune::image::Image::size));
+    let (width, height) = (preview_size(width), preview_size(height));
     let frame = rune::el().size(width, height).radius(6.0);
-    let picture = match images.get(&lightbox.image.url) {
+    let picture = match loaded {
         Some(image) => frame.pixels(image.pixels()),
         None => frame
             .fill(p.card)
             .center()
             .child(super::controls::spinner(28.0, p)),
     };
-    let original = lightbox.original.clone();
+    let link = lightbox.original.clone().map(|original| {
+        row()
+            .key("lightbox-original")
+            .gap(6.0)
+            .center_y()
+            .cursor(rune::Cursor::Pointer)
+            .role("link")
+            .label("Open original")
+            .focusable(true)
+            .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&original, tx))
+            .child(
+                text("Open in browser")
+                    .font(SMALL_STRONG)
+                    .color(Color::WHITE),
+            )
+            .child(icon(&icons::EXTERNAL, 14.0).color(Color::WHITE))
+    });
     col()
         .key("lightbox")
         .absolute(0.0, 0.0)
@@ -35,23 +53,7 @@ pub fn view(lightbox: &Lightbox, images: &Images, p: &Palette) -> El {
                 .on_background_press(|_s: &mut State| {})
                 .gap(10.0)
                 .child(picture)
-                .child(
-                    row()
-                        .key("lightbox-original")
-                        .gap(6.0)
-                        .center_y()
-                        .cursor(rune::Cursor::Pointer)
-                        .role("link")
-                        .label("Open original")
-                        .focusable(true)
-                        .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&original, tx))
-                        .child(
-                            text("Open in browser")
-                                .font(SMALL_STRONG)
-                                .color(Color::WHITE),
-                        )
-                        .child(icon(&icons::EXTERNAL, 14.0).color(Color::WHITE)),
-                ),
+                .children(link),
         )
         .child(
             icon_button("lightbox-close", "Close", &icons::CLOSE, 40.0, p)

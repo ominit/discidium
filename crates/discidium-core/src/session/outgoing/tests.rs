@@ -255,3 +255,40 @@ async fn a_recorded_session_keeps_secrets_out() {
     assert!(!recorded.contains("my-secret"), "{recorded}");
     assert!(!recorded.contains("/api/stored/"), "{recorded}");
 }
+
+async fn voice_message(kind: AccountKind) -> (FakeDiscord, serde_json::Value) {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, _events) = connected(&fake, kind).await;
+    let message = VoiceMessage {
+        ogg: b"OggS".to_vec(),
+        seconds: 2.5,
+        waveform: vec![0, 128, 255],
+    };
+    session.send_voice_message(GENERAL, message, None);
+    let sent = wait_sent(&fake, "POST", "/channels/2101/messages").await;
+    (fake, sent.body.unwrap())
+}
+
+#[tokio::test]
+async fn a_voice_message_carries_its_length_and_waveform() {
+    let (fake, body) = voice_message(AccountKind::User).await;
+    assert_eq!(body["flags"], 8192);
+    assert_eq!(body["content"], "");
+    let attached = &body["attachments"][0];
+    assert_eq!(attached["filename"], "voice-message.ogg");
+    assert_eq!(attached["duration_secs"], 2.5);
+    assert_eq!(attached["waveform"], "AID/");
+    let asked = sent(&fake, "POST", "/channels/2101/attachments").remove(0);
+    let file = &asked.body.unwrap()["files"][0];
+    assert_eq!(file["original_content_type"], "audio/ogg");
+}
+
+#[tokio::test]
+async fn bots_send_the_voice_message_with_its_file() {
+    let (fake, body) = voice_message(AccountKind::Bot).await;
+    assert_eq!(body["flags"], 8192);
+    let attached = &body["attachments"][0];
+    assert_eq!(attached["duration_secs"], 2.5);
+    assert_eq!(attached["waveform"], "AID/");
+    assert!(sent(&fake, "POST", "/channels/2101/attachments").is_empty());
+}

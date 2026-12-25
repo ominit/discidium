@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::{GuildId, RoleId, Status, User};
+use crate::{GuildId, RoleId, Status, TimeOut, User};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ListGroup {
@@ -21,6 +21,8 @@ pub struct ListMember {
     pub roles: Vec<RoleId>,
     #[serde(default)]
     pub nick: Option<String>,
+    #[serde(default, deserialize_with = "crate::lenient::present")]
+    pub communication_disabled_until: Option<TimeOut>,
     #[serde(default)]
     pub presence: Option<ListPresence>,
 }

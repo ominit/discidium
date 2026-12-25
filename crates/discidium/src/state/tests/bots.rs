@@ -132,3 +132,63 @@ fn a_bot_sees_its_own_game_come_and_go() {
     play(&[]);
     assert!(!playing());
 }
+
+#[test]
+fn bots_are_not_offered_video() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    h.click("guild-2000");
+    h.click("channel-2201");
+    h.frames_until(|rt| rt.find("caller-1002").is_some() && rt.state.call_here().is_some());
+    h.rt.frame(0.0);
+    assert!(h.texts().iter().any(|text| text == "LIVE"));
+    assert!(h.rt.find("live-1002").is_none());
+    assert!(h.rt.find("watch-1002").is_none());
+    assert!(h.state().scene().is_none());
+}
+
+#[test]
+fn a_bot_picks_gifs_and_stickers_and_keeps_its_emoji_counts() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("emoji-button");
+    h.click("picker-gifs");
+    h.frames_until(|rt| rt.find("gif-trending").is_some());
+    assert!(h.rt.find("gif-favorites").is_none());
+    h.click("gif-trending");
+    h.frames_until(|rt| rt.find("gif-0").is_some());
+    h.click("gif-0");
+    let path = "/channels/2101/messages";
+    h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
+
+    h.click("emoji-button");
+    h.click("picker-stickers");
+    h.frames_until(|rt| rt.find("sticker-7301").is_some());
+    let panel = h.state().client().unwrap().emoji.as_ref().unwrap();
+    let ids: Vec<&str> = panel
+        .stickers
+        .sections
+        .iter()
+        .map(|section| section.id.as_str())
+        .collect();
+    assert_eq!(ids, ["server-2000", "pack-7300", "pack-7400"]);
+    h.click("sticker-7101");
+    h.frames_until(|rt| posted(rt, "POST", path).len() == 2);
+
+    h.change(|state| state.composer_field().insert("🔥"));
+    h.change(State::send);
+    let file = data.path().join("emoji-uses.json");
+    h.frames_until(|_| std::fs::read_to_string(&file).is_ok_and(|text| text.contains("fire")));
+    let settings = "/users/@me/settings-proto/2";
+    assert!(posted(&h.rt, "GET", settings).is_empty());
+    assert!(posted(&h.rt, "POST", "/gifs/select").is_empty());
+
+    let mut h = bot(data.path());
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("emoji-button");
+    h.click("picker-emoji");
+    assert!(h.rt.find("fold-frequent").is_some());
+}

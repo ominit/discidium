@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU16;
 
 use davey::{DaveSession, MediaType, ProposalsOperationType};
-use discidium_model::{ChannelId, UserId};
+use discidium_model::UserId;
 use tracing::{debug, warn};
 
 use crate::signal::{self, COMMIT_WELCOME, KEY_PACKAGE};
@@ -25,7 +25,7 @@ pub enum Reply {
 
 pub struct Dave {
     user: UserId,
-    channel: ChannelId,
+    group: u64,
     version: u16,
     session: Option<DaveSession>,
     others: BTreeSet<UserId>,
@@ -36,10 +36,10 @@ fn failed(error: &impl ToString) -> Error {
 }
 
 impl Dave {
-    pub const fn new(user: UserId, channel: ChannelId) -> Self {
+    pub const fn new(user: UserId, group: u64) -> Self {
         Self {
             user,
-            channel,
+            group,
             version: 0,
             session: None,
             others: BTreeSet::new(),
@@ -62,16 +62,16 @@ impl Dave {
             return Err(Error::Version(version));
         }
         self.version = version;
-        let (user, channel) = (self.user.get(), self.channel.get());
+        let (user, group) = (self.user.get(), self.group);
         let session = match self.session.take() {
             Some(mut session) => {
                 session
-                    .reinit(wanted, user, channel, None)
+                    .reinit(wanted, user, group, None)
                     .map_err(|error| failed(&error))?;
                 self.session.insert(session)
             }
             None => self.session.insert(
-                DaveSession::new(wanted, user, channel, None).map_err(|error| failed(&error))?,
+                DaveSession::new(wanted, user, group, None).map_err(|error| failed(&error))?,
             ),
         };
         let package = session
@@ -186,6 +186,10 @@ impl Dave {
             .map(str::to_owned)
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.session.as_ref().is_some_and(DaveSession::is_ready)
+    }
+
     pub fn encrypt(&mut self, opus: &[u8]) -> Option<Vec<u8>> {
         let session = self
             .session
@@ -203,6 +207,14 @@ impl Dave {
             .as_mut()?
             .decrypt(user.get(), MediaType::AUDIO, frame)
             .inspect_err(|error| debug!(%error, %user, "incoming audio not decrypted"))
+            .ok()
+    }
+
+    pub fn decrypt_video(&mut self, user: UserId, frame: &[u8]) -> Option<Vec<u8>> {
+        self.session
+            .as_mut()?
+            .decrypt(user.get(), MediaType::VIDEO, frame)
+            .inspect_err(|error| debug!(%error, %user, "incoming video not decrypted"))
             .ok()
     }
 }

@@ -1,6 +1,6 @@
 use discidium_core::ConnectionState;
-use discidium_core::model::ChannelId;
-use rune::{Color, Cursor, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use discidium_core::model::{ChannelId, Permissions};
+use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{Face, face, icon_button, server_tag, tag, talking_ring};
 use super::title_bar::HEIGHT;
@@ -8,16 +8,48 @@ use super::{avatar, badge, rail};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
-use crate::snapshot::{ChannelItem, ChannelLook, Place, Platform, VoiceUser};
+use crate::snapshot::{CallMark, ChannelItem, ChannelLook, Place, Platform, VoiceUser};
 use crate::state::{ClientScreen, ContextTarget, SettingsPage, Spot, State};
 
-const WIDTH: f32 = 248.0;
 const TOOL: f32 = 32.0;
 
-pub(super) fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
+const NARROWEST: f32 = 180.0;
+const WIDEST: f32 = 480.0;
+const ROOM_FOR_CHAT: f32 = 400.0;
+const GRIP: f32 = 6.0;
+
+pub(super) fn width(s: &State, window: f32) -> f32 {
+    let wanted = s.resizing.unwrap_or(s.settings.sidebar_width);
+    let most = (window - rail::WIDTH - ROOM_FOR_CHAT).clamp(NARROWEST, WIDEST);
+    f32::from(wanted).clamp(NARROWEST, most)
+}
+
+pub(super) fn grip(s: &State, window: f32, p: &Palette) -> El {
+    el().key("sidebar-grip")
+        .w(GRIP)
+        .h_full()
+        .absolute(rail::WIDTH + width(s, window) - GRIP / 2.0, 0.0)
+        .center()
+        .cursor(Cursor::ResizeColumn)
+        .role("separator")
+        .label("Resize the channel list")
+        .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+            let most = (window - rail::WIDTH - ROOM_FOR_CHAT).clamp(NARROWEST, WIDEST);
+            let width = (drag.window_point()[0] - rail::WIDTH).clamp(NARROWEST, most);
+            s.resize_sidebar(drag, width);
+        })
+        .child(el().w(2.0).h_full().fill(if s.resizing.is_some() {
+            p.accent
+        } else {
+            Color::TRANSPARENT
+        }))
+}
+
+pub(super) fn view(s: &State, client: &ClientScreen, window: f32, p: &Palette) -> El {
+    let width = width(s, window);
     col()
         .key("left")
-        .w(rail::WIDTH + WIDTH)
+        .w(rail::WIDTH + width)
         .h_full()
         .min_h(0.0)
         .child(
@@ -27,28 +59,22 @@ pub(super) fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
                 .shrink()
                 .min_h(0.0)
                 .child(rail::view(client, &s.images, p))
-                .child(channels(s, client, p)),
+                .child(channels(s, client, width, p)),
         )
         .child(
-            col()
-                .key("dock")
-                .w_full()
-                .fill(p.sidebar)
-                .child(el().absolute(0.0, 0.0).w(rail::WIDTH).h_full().fill(p.rail))
-                .padding(8.0)
-                .child(
-                    col()
-                        .key("user-panel")
-                        .w_full()
-                        .radius(10.0)
-                        .fill(p.card)
-                        .children(super::call::strip(s, p))
-                        .child(user_panel(s, client, p)),
-                ),
+            col().key("dock").w_full().fill(p.rail).padding(8.0).child(
+                col()
+                    .key("user-panel")
+                    .w_full()
+                    .radius(10.0)
+                    .fill(p.card)
+                    .children(super::call::strip(s, p))
+                    .child(user_panel(s, client, p)),
+            ),
         )
 }
 
-fn channels(s: &State, client: &ClientScreen, p: &Palette) -> El {
+fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
     let images = &s.images;
     let snapshot = &client.snapshot;
     let mut channels = col()
@@ -105,15 +131,26 @@ fn channels(s: &State, client: &ClientScreen, p: &Palette) -> El {
         }
     }
     let platforms = s.settings.platform_indicators;
+    let sorting = match client.place {
+        Place::Guild(guild) => Sorting {
+            allowed: client
+                .session
+                .cache()
+                .guild_permissions(guild)
+                .contains(Permissions::MANAGE_CHANNELS),
+            over: client.manage.drop_on,
+        },
+        Place::Home => Sorting::default(),
+    };
     channels = channels.children(
         snapshot
             .channels
             .iter()
-            .map(|item| channel_row(s, item, platforms, images, p)),
+            .map(|item| sortable(channel_row(s, item, platforms, images, p), item, sorting, p)),
     );
     col()
         .key("sidebar")
-        .w(WIDTH)
+        .w(width)
         .h_full()
         .min_h(0.0)
         .fill(p.sidebar)
@@ -233,6 +270,44 @@ pub(super) const fn channel_icon(look: ChannelLook) -> &'static Icon {
         ChannelLook::Category => &icons::CHEVRON_DOWN,
         ChannelLook::Person => &icons::PERSON,
         ChannelLook::Group => &icons::FRIENDS,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sorting {
+    allowed: bool,
+    over: Option<ChannelId>,
+}
+
+fn sortable(entry: El, item: &ChannelItem, sorting: Sorting, p: &Palette) -> El {
+    if !sorting.allowed || item.look == ChannelLook::Thread {
+        return entry;
+    }
+    let id = item.id;
+    let entry = entry
+        .drag_payload(id)
+        .drag_preview_label(item.label.clone())
+        .on_payload_drag_end(|s: &mut State, _outcome, _tx: &mut Tx| s.drag_over(None))
+        .on_payload_hover(
+            move |s: &mut State, hover: &rune::PayloadHover, _tx: &mut Tx| {
+                let left = hover.phase() == rune::PayloadHoverPhase::Leave;
+                s.drag_over((!left).then_some(id));
+            },
+        )
+        .on_payload_drop_as(
+            move |s: &mut State, dragged: &ChannelId, _at, _tx: &mut Tx| {
+                s.move_channel(*dragged, id);
+            },
+        );
+    if sorting.over == Some(id) {
+        entry.child(el().h(2.0).radius(1.0).fill(p.accent).pin(
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            None,
+        ))
+    } else {
+        entry
     }
 }
 
@@ -370,6 +445,9 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
     if platforms && !item.platforms.is_empty() {
         entry = entry.child(platform_badges(&item.platforms, p));
     }
+    if let Some(call) = &item.call {
+        entry = entry.child(call_mark(call, p));
+    }
     if item.typing && !item.selected {
         entry = entry.child(icon(&icons::PENCIL, 13.0).color(p.muted));
     }
@@ -425,14 +503,29 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
         .child(entry)
         .children(item.voice.iter().map(|user| {
             let talking = s.voice.talking.contains(&user.id);
-            voice_row(id, user, talking, images, p)
+            let watchable = s.can_watch(item.into(), user) && !s.is_watching(user.id);
+            voice_row(id, user, (talking, watchable), images, p)
         }))
+}
+
+fn call_mark(call: &CallMark, p: &Palette) -> El {
+    let label = match (call.ringing_me, call.people) {
+        (true, _) => "Calling you".to_owned(),
+        (false, 1) => "Call going on, 1 person".to_owned(),
+        (false, people) => format!("Call going on, {people} people"),
+    };
+    el().size(16.0, 16.0)
+        .center()
+        .role("img")
+        .label(label.clone())
+        .help(label)
+        .child(icon(&icons::PHONE, 14.0).color(p.online))
 }
 
 fn voice_row(
     channel: ChannelId,
     user: &VoiceUser,
-    talking: bool,
+    (talking, watchable): (bool, bool),
     images: &Images,
     p: &Palette,
 ) -> El {
@@ -452,6 +545,9 @@ fn voice_row(
         .role("button")
         .label(user.name.clone())
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
+            s.open_member_menu(id, Spot::from(press));
+        })
         .child(talking_ring(
             avatar(&user.initials, id.get(), 20.0, image),
             20.0,
@@ -468,7 +564,20 @@ fn voice_row(
                 .min_w(0.0),
         );
     if user.streaming {
-        line = line.child(tag("LIVE", p.danger));
+        let live = tag("LIVE", p.danger);
+        line = line.child(if watchable {
+            let label = format!("Watch {}'s stream", user.name);
+            live.key(format!("live-{id}"))
+                .hover(p.selected)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(label.clone())
+                .help(label)
+                .focusable(true)
+                .on_press(move |s: &mut State| s.watch_stream(channel, id))
+        } else {
+            live
+        });
     }
     if user.muted {
         line = line.child(icon(&icons::MUTED, 14.0).color(p.faint));

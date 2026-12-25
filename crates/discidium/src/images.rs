@@ -11,6 +11,9 @@ use tracing::debug;
 
 use crate::state::{Inbox, Wake};
 
+mod lottie;
+pub use lottie::{Animations, FRAME};
+
 const PARALLEL_FETCHES: usize = 6;
 pub const AVATAR_PT: f32 = 48.0;
 pub const EMOJI_PT: f32 = 48.0;
@@ -23,6 +26,7 @@ pub struct Images {
     images: HashMap<String, Image>,
     requested: HashMap<String, f32>,
     faces: HashMap<String, Option<Pixels>>,
+    pub animations: Animations,
 }
 
 struct Fetch {
@@ -31,6 +35,7 @@ struct Fetch {
     inbox: Sender<Inbox>,
     wake: Wake,
     limit: Arc<Semaphore>,
+    stand_in: Option<String>,
 }
 
 impl Images {
@@ -39,14 +44,17 @@ impl Images {
         inbox: Sender<Inbox>,
         wake: Wake,
         transport: Option<Transport>,
+        stand_in: Option<String>,
     ) -> Self {
         let redraw = Arc::clone(&wake);
+        let animations = Animations::new(Arc::clone(&wake));
         let fetch = transport.map(|transport| Fetch {
             transport,
             runtime,
             inbox,
             wake,
             limit: Arc::new(Semaphore::new(PARALLEL_FETCHES)),
+            stand_in,
         });
         Self {
             fetch,
@@ -54,11 +62,16 @@ impl Images {
             images: HashMap::new(),
             requested: HashMap::new(),
             faces: HashMap::new(),
+            animations,
         }
     }
 
     pub fn get(&self, url: &str) -> Option<&Image> {
         self.images.get(url)
+    }
+
+    pub fn is_loaded(&self, url: &str) -> bool {
+        self.images.contains_key(url) || self.animations.get(url).is_some()
     }
 
     pub fn face(&self, url: &str) -> Option<&Pixels> {
@@ -90,6 +103,10 @@ impl Images {
         if self.requested.insert(url.to_owned(), size_pt).is_some() {
             return;
         }
+        let address = fetch.stand_in.as_ref().map_or_else(
+            || url.to_owned(),
+            |stand_in| format!("{stand_in}/{}", url.trim_start_matches("https://")),
+        );
         let url = url.to_owned();
         let transport = fetch.transport.clone();
         let inbox = fetch.inbox.clone();
@@ -99,7 +116,7 @@ impl Images {
             let Ok(_permit) = limit.acquire().await else {
                 return;
             };
-            let bytes = match transport.image(&url).send().await {
+            let bytes = match transport.image(&address).send().await {
                 Ok(response) if response.status().is_success() => response.bytes().await,
                 Ok(response) => {
                     debug!(status = %response.status(), %url, "avatar not found");
@@ -124,6 +141,10 @@ impl Images {
         });
     }
 
+    pub fn is_expected(&self, key: &str) -> bool {
+        self.requested.contains_key(key)
+    }
+
     pub fn expect(&mut self, key: &str, size_pt: f32) {
         self.requested.insert(key.to_owned(), size_pt);
     }
@@ -131,13 +152,14 @@ impl Images {
     pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
         let size_pt = self.requested.get(&url).copied().unwrap_or(AVATAR_PT);
         let path = url.split('?').next().unwrap_or_default();
-        let image = if path.ends_with(".gif") || path.contains("/stickers/") {
-            let limits = ImageLimits::new().with_stream_animations_over(STREAM_OVER);
-            self.cache
-                .load_scaled_with_limits(bytes, size_pt, SCALE, limits)
-        } else {
-            self.cache.load_scaled(bytes, size_pt, SCALE)
-        };
+        if path.ends_with(".json") {
+            self.animations.load(url, bytes);
+            return;
+        }
+        let limits = ImageLimits::new().with_stream_animations_over(STREAM_OVER);
+        let image = self
+            .cache
+            .load_scaled_with_limits(bytes, size_pt, SCALE, limits);
         self.images.insert(url, image);
     }
 }

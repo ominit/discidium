@@ -103,3 +103,17 @@ fn keeps_the_selection_when_more_people_arrive() {
     assert_eq!(switcher.hits.len(), 2);
     assert_eq!(switcher.chosen(), Some(Target::Person(UserId::new(77))));
 }
+
+#[test]
+fn an_at_sign_alone_lists_everyone_already_known() {
+    let mut cache = Cache::default();
+    for number in 0..20 {
+        let id = (5000 + number).to_string();
+        with_member(&mut cache, &id, &format!("someone{number:02}"), None);
+    }
+    let everyone = targets(&cache, "@", Scope::Everything);
+    assert_eq!(everyone.len(), 20);
+    assert_eq!(everyone.first(), Some(&Target::Person(UserId::new(5000))));
+    assert!(targets(&cache, "", Scope::Everything).is_empty());
+    assert!(targets(&cache, "@", Scope::ExistingConversations).is_empty());
+}

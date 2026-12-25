@@ -6,8 +6,8 @@ use super::palette;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{Palette, TITLE};
-use crate::snapshot::{ChannelView, Delivery, MessageItem};
-use crate::state::{ClientScreen, State};
+use crate::snapshot::{ChannelView, Delivery, MessageItem, Place};
+use crate::state::{ClientScreen, Spot, State};
 
 const QUICK: usize = 4;
 
@@ -86,6 +86,16 @@ fn answers(message: &MessageItem, channel: &ChannelView) -> Vec<El> {
         false,
         move |s, _tx| s.start_edit(id),
     );
+    let end = item(
+        "end-poll",
+        id,
+        "End poll",
+        &icons::POLL,
+        false,
+        move |s, _tx| {
+            s.end_poll(id);
+        },
+    );
     let thread = item(
         "thread",
         id,
@@ -98,6 +108,7 @@ fn answers(message: &MessageItem, channel: &ChannelView) -> Vec<El> {
         (sent && channel.can_send).then_some(reply),
         sent.then_some(forward),
         message.editable().then_some(edit),
+        (sent && message.own && message.poll.as_ref().is_some_and(|poll| poll.open)).then_some(end),
         (sent && channel.threadable && message.thread.is_none() && message.system.is_none())
             .then_some(thread),
     ]
@@ -196,10 +207,28 @@ pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Optio
             move |s, _tx| s.delete(id),
         )]
     });
+    let author = message.author_id;
+    let manage = match client.place {
+        Place::Guild(guild) if sent => {
+            let powers = client.session.cache().member_powers(guild, author);
+            (powers.any() && !message.own).then(|| {
+                vec![item(
+                    "manage",
+                    id,
+                    &format!("Manage {}", message.author),
+                    &icons::SHIELD,
+                    false,
+                    move |s, tx| s.open_member_menu(author, Spot::of(tx)),
+                )]
+            })
+        }
+        Place::Guild(_) | Place::Home => None,
+    };
     let groups = [
         react.unwrap_or_default(),
         answers(message, channel),
         tools(message, channel),
+        manage.unwrap_or_default(),
         delete.unwrap_or_default(),
     ];
     let mut list = menu("message-actions", p)

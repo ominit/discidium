@@ -17,7 +17,8 @@ use tracing::{debug, warn};
 use crate::dave::{Dave, Reply};
 use crate::peer::{Answer, Peer, Step};
 use crate::signal::{self, Received, Signal};
-use crate::{Config, Frame, Heard, SILENCE, Status, VoiceEvent};
+use crate::video::{Layer, Packet, Tracks, Wants};
+use crate::{Ask, Config, Encoded, Frame, Heard, Purpose, SILENCE, Status, VoiceEvent};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 const LONGEST_HEARTBEAT: Duration = Duration::from_secs(5);
@@ -47,6 +48,11 @@ enum End {
     Unwanted,
 }
 
+pub struct Inputs {
+    pub frames: UnboundedReceiver<Frame>,
+    pub asks: UnboundedReceiver<Ask>,
+}
+
 struct Media {
     socket: UdpSocket,
     local: SocketAddr,
@@ -70,18 +76,18 @@ struct Call<'a> {
     connected: bool,
     announced: bool,
     privacy_code: Option<String>,
-    videos: BTreeMap<UserId, Vec<u32>>,
+    tracks: Tracks,
+    wants: Option<Wants>,
 }
 
-pub async fn run(
-    config: Config,
-    mut frames: UnboundedReceiver<Frame>,
-    events: UnboundedSender<VoiceEvent>,
-) {
+pub async fn run(config: Config, mut inputs: Inputs, events: UnboundedSender<VoiceEvent>) {
     let mut failures = 0;
+    let mut shown = BTreeMap::new();
     loop {
         let mut call = Call::new(&config, &events);
-        let Err(end) = call.drive(&mut frames).await;
+        call.tracks.show(shown);
+        let Err(end) = call.drive(&mut inputs).await;
+        shown = call.tracks.take_shown();
         if call.connected {
             failures = 0;
         }
@@ -211,13 +217,14 @@ impl<'a> Call<'a> {
             heartbeat: LONGEST_HEARTBEAT,
             next_heartbeat: None,
             acked: true,
-            dave: Dave::new(config.user, config.channel),
+            dave: Dave::new(config.user, config.group()),
             peer: Peer::new(now),
             media: None,
             connected: false,
             announced: false,
             privacy_code: None,
-            videos: BTreeMap::new(),
+            tracks: Tracks::default(),
+            wants: None,
         }
     }
 
@@ -225,10 +232,7 @@ impl<'a> Call<'a> {
         self.events.send(event).map_err(|_closed| End::Unwanted)
     }
 
-    async fn drive(
-        &mut self,
-        frames: &mut UnboundedReceiver<Frame>,
-    ) -> Result<std::convert::Infallible, End> {
+    async fn drive(&mut self, inputs: &mut Inputs) -> Result<std::convert::Infallible, End> {
         self.tell(VoiceEvent::Status(Status::Connecting))?;
         let mut buffer = vec![0; LARGEST_PACKET];
         loop {
@@ -247,8 +251,12 @@ impl<'a> Call<'a> {
                     self.packet(packet, &buffer)?;
                 }
                 () = at(wake) => self.peer.advance(Instant::now())?,
-                frame = frames.recv() => match frame {
+                frame = inputs.frames.recv() => match frame {
                     Some(frame) => self.speak(&frame).await?,
+                    None => return Err(End::Unwanted),
+                },
+                ask = inputs.asks.recv() => match ask {
+                    Some(ask) => self.obey(ask).await,
                     None => return Err(End::Unwanted),
                 },
             }
@@ -257,8 +265,18 @@ impl<'a> Call<'a> {
 
     async fn flush(&mut self) -> Result<Option<Instant>, End> {
         loop {
+            let watching = self.connected && self.dave.is_ready();
+            if watching {
+                for ssrc in self.tracks.keyframes_wanted(Instant::now()) {
+                    self.peer.ask_keyframe(ssrc);
+                }
+            }
             match self.peer.poll()? {
-                Step::Wait(at) => return Ok(self.media.is_some().then_some(at)),
+                Step::Wait(at) => {
+                    let due = self.tracks.due().filter(|_| watching);
+                    let wake = due.map_or(at, |due| due.min(at));
+                    return Ok(self.media.is_some().then_some(wake));
+                }
                 Step::Send(packet) => {
                     if let Some(media) = &self.media
                         && let Err(error) = media.socket.send(&packet).await
@@ -269,13 +287,12 @@ impl<'a> Call<'a> {
                 Step::Connected => {
                     self.connected = true;
                     self.failures = 0;
-                    if !self.videos.is_empty() {
-                        self.refuse_video().await;
-                    }
+                    self.introduce().await;
                     self.tell(VoiceEvent::Status(Status::Connected))?;
                 }
                 Step::Disconnected => return Err(End::MediaLost),
                 Step::Heard(heard) => self.hear(heard)?,
+                Step::Video { ssrc, packet } => self.see(ssrc, packet)?,
             }
         }
     }
@@ -288,6 +305,25 @@ impl<'a> Call<'a> {
             heard.opus = opus;
         }
         self.tell(VoiceEvent::Heard(heard))
+    }
+
+    fn see(&mut self, ssrc: u32, packet: Packet) -> Result<(), End> {
+        for (user, whole) in self.tracks.receive(Instant::now(), ssrc, packet) {
+            let ready = self.dave.is_ready();
+            let data = ready.then(|| self.dave.decrypt_video(user, &whole.data));
+            let Some(data) = data.flatten() else {
+                self.tracks.restart(user);
+                continue;
+            };
+            self.tell(VoiceEvent::Seen(Encoded {
+                user,
+                codec: whole.codec,
+                turn: whole.turn,
+                keyframe: whole.keyframe,
+                data,
+            }))?;
+        }
+        Ok(())
     }
 
     fn packet(
@@ -317,7 +353,7 @@ impl<'a> Call<'a> {
         };
         if !self.announced {
             self.announced = true;
-            self.write(signal::speaking(self.peer.ssrc())).await;
+            self.write(signal::speaking(self.peer.ssrc(), true)).await;
         }
         self.peer.send(Instant::now(), frame, payload);
         Ok(())
@@ -377,20 +413,53 @@ impl<'a> Call<'a> {
         }
     }
 
-    async fn watch(&mut self, user: UserId, streams: Vec<u32>) {
-        let before = if streams.is_empty() {
-            self.videos.remove(&user)
-        } else {
-            self.videos.insert(user, streams.clone())
-        };
-        if self.connected && before.unwrap_or_default() != streams {
-            self.refuse_video().await;
+    async fn introduce(&mut self) {
+        let ssrc = self.peer.ssrc();
+        if self.config.purpose == Purpose::Stream {
+            self.write(signal::speaking(ssrc, false)).await;
+        }
+        if self.config.video {
+            self.write(signal::no_camera(ssrc)).await;
+        }
+        self.wants = None;
+        self.update_wants().await;
+    }
+
+    async fn obey(&mut self, ask: Ask) {
+        match ask {
+            Ask::Show(shown) => {
+                self.tracks.show(shown);
+                self.update_wants().await;
+            }
+            Ask::Keyframe(user) => self.tracks.restart(user),
         }
     }
 
-    async fn refuse_video(&mut self) {
-        let wants = signal::without_video(self.videos.values().flatten());
-        self.write(wants).await;
+    async fn watch(&mut self, user: UserId, layers: Vec<Layer>) -> Result<(), End> {
+        let before = self.tracks.camera(user);
+        for layer in &layers {
+            self.peer.watch(*layer);
+        }
+        for gone in self.tracks.update(user, layers) {
+            self.peer.unwatch(gone.ssrc);
+        }
+        self.update_wants().await;
+        let camera = self.tracks.camera(user);
+        if camera != before {
+            self.tell(VoiceEvent::Camera { user, camera })?;
+        }
+        Ok(())
+    }
+
+    async fn update_wants(&mut self) {
+        let wants = self.tracks.wants();
+        let before = self.wants.as_ref();
+        let nothing_to_say = before.is_none() && wants == Wants::default();
+        if !self.connected || nothing_to_say || before == Some(&wants) {
+            return;
+        }
+        self.write(signal::wants(&wants)).await;
+        self.wants = Some(wants);
     }
 
     async fn beat(&mut self) -> Result<(), End> {
@@ -472,11 +541,11 @@ impl<'a> Call<'a> {
             Signal::Video {
                 user,
                 audio,
-                streams,
+                layers,
             } => {
                 if user != self.config.user {
                     self.peer.listen(user, audio);
-                    self.watch(user, streams).await;
+                    self.watch(user, layers).await?;
                 }
             }
             Signal::Joined(users) => {
@@ -487,7 +556,7 @@ impl<'a> Call<'a> {
             Signal::Left(user) => {
                 self.dave.leave(user);
                 self.peer.forget(user);
-                self.watch(user, Vec::new()).await;
+                self.watch(user, Vec::new()).await?;
                 self.tell(VoiceEvent::Left(user))?;
             }
             Signal::PrepareTransition { id, version } => {

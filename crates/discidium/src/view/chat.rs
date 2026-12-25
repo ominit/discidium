@@ -1,8 +1,10 @@
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use discidium_core::ConnectionState;
 use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, memo, row, text};
 
+use super::components::Voting;
 use super::controls::{Tone, button, empty, spinner};
 use super::message::{RowView, message_row};
 use super::sidebar::channel_icon;
@@ -29,8 +31,11 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         .h_full()
         .min_h(0.0);
     if let Some(forum) = &channel.forum {
-        return pane.child(super::forum::view(forum, p));
+        return pane.child(super::forum::view(channel.id, forum, p));
     }
+    let pane = pane.on_layout(|s: &mut State, [_, _, width, height]| {
+        s.measure_room(width, height);
+    });
     pane.children(super::call::stage(s, client, channel, p))
         .child(messages(client, channel, p))
         .child(super::composer::view(s, client, channel, p))
@@ -136,13 +141,53 @@ fn row_at(s: &State, index: usize) -> El {
         compact: s.settings.compact,
         menu_open: client.menu == Some(message.id),
         highlighted: client.highlight == Some(message.id),
+        media_links: s.settings.media_links,
+        voting: Voting {
+            ballot: client.ballots.get(&message.id),
+            allowed: client.session.kind() == discidium_core::AccountKind::User,
+        },
         revealed: client.revealed.contains(&message.id),
+        sound: (
+            s.listening
+                .now
+                .as_ref()
+                .filter(|now| now.what.message == message.id),
+            s.listening.speed,
+            s.settings.voice.file_volume,
+        ),
         images: &s.images,
     };
     let loaded = message
         .images(view.show_reactors)
-        .filter(|(url, _)| s.images.get(url).is_some())
+        .filter(|(url, _)| s.images.is_loaded(url))
         .count();
+    let quick = {
+        let mut hasher = DefaultHasher::new();
+        for choice in &channel.reaction_choices {
+            let image = choice.image.as_deref();
+            (&choice.label, image.map(|url| s.images.is_loaded(url))).hash(&mut hasher);
+        }
+        hasher.finish()
+    };
+    let playing = {
+        let mut hasher = DefaultHasher::new();
+        if message.attachments.iter().any(|item| item.sound.is_some()) {
+            let (now, speed, volume) = view.sound;
+            (speed, volume == 0).hash(&mut hasher);
+            let now = now.map(|now| {
+                let times = (now.at.to_bits(), now.length.map(f64::to_bits));
+                (
+                    times,
+                    now.what.index,
+                    now.playing,
+                    now.is_loading(),
+                    &now.problem,
+                )
+            });
+            now.hash(&mut hasher);
+        }
+        hasher.finish()
+    };
     let faces = message
         .formatted
         .faces()
@@ -163,9 +208,13 @@ fn row_at(s: &State, index: usize) -> El {
                 view.show_platforms,
                 view.role_colors,
                 view.show_reactors,
+                view.media_links,
             ),
             loaded,
             faces,
+            quick,
+            playing,
+            view.voting.ballot.cloned(),
         ),
         || message_row(message, &view, palette()),
     )

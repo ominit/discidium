@@ -12,6 +12,7 @@ use crate::palette::{CHANNEL, LABEL, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::MemberRow;
 use crate::state::{ClientScreen, Spot, State};
 
+pub(super) const PANEL: &str = "members";
 const LIST: &str = "member-rows";
 const ROW: f32 = 45.0;
 
@@ -107,7 +108,10 @@ fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -
         .cursor(Cursor::Pointer)
         .role("button")
         .label(name.clone())
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_member(id, tx))
+        .on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
+            s.open_member_menu(id, Spot::from(press));
+        })
         .opacity(if offline { 0.4 } else { 1.0 })
         .child(face(
             &Face {
@@ -189,7 +193,7 @@ fn row_at(s: &State, index: usize) -> El {
 pub fn view(s: &State, client: &ClientScreen, channel: ChannelId, p: &Palette) -> El {
     let snapshot = &client.snapshot;
     col()
-        .key("members")
+        .key(PANEL)
         .w(248.0)
         .h_full()
         .min_h(0.0)

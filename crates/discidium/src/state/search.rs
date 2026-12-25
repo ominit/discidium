@@ -130,11 +130,19 @@ impl ClientScreen {
             | ClientEvent::CommandsLoaded { .. }
             | ClientEvent::FormOpened(_)
             | ClientEvent::ProfileLoaded { .. }
+            | ClientEvent::PersonMessaged { .. }
             | ClientEvent::ForumLoaded { .. }
             | ClientEvent::GifsLoaded { .. }
             | ClientEvent::FavoriteGifsChanged
+            | ClientEvent::EmojiUsesChanged
+            | ClientEvent::StickerPacksLoaded
+            | ClientEvent::NoteLoaded { .. }
+            | ClientEvent::ProfileSaved { .. }
+            | ClientEvent::PollSent { .. }
             | ClientEvent::CallChanged
+            | ClientEvent::Server(_)
             | ClientEvent::CallEnded(_)
+            | ClientEvent::CallAnswer { .. }
             | ClientEvent::ConversationRestored { .. }
             | ClientEvent::ReactorsLoaded { .. }
             | ClientEvent::LatestReplyLoaded { .. }
@@ -164,7 +172,7 @@ impl State {
         if query.is_empty() || !client.session.capabilities().search {
             return;
         }
-        client.profile = None;
+        client.hide_profile();
         client.search = Some(Search {
             scope,
             query: query.clone(),
@@ -186,7 +194,7 @@ impl State {
             return;
         }
         client.settings = None;
-        client.profile = None;
+        client.hide_profile();
         client.search = Some(Search {
             scope: SearchScope::Mentions,
             query: String::new(),

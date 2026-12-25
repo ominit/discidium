@@ -52,3 +52,11 @@ where
 fn from_text<T: DeserializeOwned>(item: &RawValue) -> Option<T> {
     serde_json::from_str(item.get()).ok()
 }
+
+pub fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}

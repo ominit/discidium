@@ -40,7 +40,7 @@ async fn body(fake: &FakeDiscord, path: &str, count: usize) -> Value {
 }
 
 #[tokio::test]
-async fn voting_again_replaces_or_removes_the_vote() {
+async fn a_new_vote_replaces_or_removes_the_old_one() {
     let (fake, session) = with_message(json!({
         "id": "3900", "channel_id": "2101", "content": "", "timestamp": "t",
         "author": {"id": "1001", "username": "ada"},
@@ -70,13 +70,13 @@ async fn voting_again_replaces_or_removes_the_vote() {
         .await
         .unwrap();
     };
-    session.vote(GENERAL, POST, 1);
+    session.vote(GENERAL, POST, vec![1]);
     assert_eq!(body(&fake, path, 1).await, json!({"answer_ids": [1]}));
     mine(1).await;
-    session.vote(GENERAL, POST, 2);
+    session.vote(GENERAL, POST, vec![2]);
     assert_eq!(body(&fake, path, 2).await, json!({"answer_ids": [2]}));
     mine(2).await;
-    session.vote(GENERAL, POST, 2);
+    session.vote(GENERAL, POST, Vec::new());
     assert_eq!(body(&fake, path, 3).await, json!({"answer_ids": []}));
 }
 
@@ -104,36 +104,6 @@ async fn a_button_press_names_the_app_and_the_button() {
 }
 
 #[tokio::test]
-async fn quick_votes_on_a_multiple_choice_poll_all_count() {
-    let poll = |id: &str| {
-        json!({
-            "id": id, "channel_id": "2101", "content": "", "timestamp": "t",
-            "author": {"id": "1001", "username": "ada"},
-            "poll": {
-                "question": {"text": "Toppings?"},
-                "answers": [
-                    {"answer_id": 1, "poll_media": {"text": "Olives"}},
-                    {"answer_id": 2, "poll_media": {"text": "Basil"}},
-                ],
-                "allow_multiselect": true,
-            },
-        })
-    };
-    let (fake, session) = with_message(poll("3900")).await;
-    session.vote(GENERAL, POST, 1);
-    session.vote(GENERAL, POST, 2);
-    let path = "/channels/2101/polls/3900/answers/@me";
-    let mut sent = vec![body(&fake, path, 2).await];
-    sent.extend(
-        fake.requests()
-            .into_iter()
-            .filter(|request| request.path == path)
-            .filter_map(|request| request.body),
-    );
-    assert!(sent.contains(&json!({"answer_ids": [1, 2]})), "{sent:?}");
-}
-
-#[tokio::test]
 async fn a_refused_vote_is_taken_back() {
     let (fake, session) = with_message(json!({
         "id": "3900", "channel_id": "2101", "content": "", "timestamp": "t",
@@ -151,7 +121,7 @@ async fn a_refused_vote_is_taken_back() {
         json!({"message": "Poll expired", "code": 520_001}),
     );
     let mut events = session.subscribe();
-    session.vote(GENERAL, POST, 1);
+    session.vote(GENERAL, POST, vec![1]);
     super::super::tests::wait_for(
         &mut events,
         |event| matches!(event, ClientEvent::RequestFailed { action, .. } if action == "vote"),

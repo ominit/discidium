@@ -15,6 +15,10 @@ pub struct Role {
     pub color: u32,
     #[serde(default)]
     pub hoist: bool,
+    #[serde(default)]
+    pub managed: bool,
+    #[serde(default)]
+    pub mentionable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +31,12 @@ pub struct Member {
     pub roles: Vec<RoleId>,
     #[serde(default)]
     pub nick: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub communication_disabled_until: Option<TimeOut>,
 }
 
 impl Member {
@@ -35,3 +45,7 @@ impl Member {
             .or_else(|| self.user.as_ref().map(|user| user.id))
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TimeOut(pub Option<String>);

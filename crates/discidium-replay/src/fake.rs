@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -16,7 +16,12 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout_at};
 
-use crate::{Entry, Recording};
+use crate::{Entry, FakeCamera, FakeVoice, Recording};
+
+mod streams;
+
+mod people;
+mod pictures;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceivedRequest {
@@ -24,6 +29,7 @@ pub struct ReceivedRequest {
     pub path: String,
     pub body: Option<Value>,
     pub authorization: Option<String>,
+    pub headers: HeaderMap,
 }
 
 struct Route {
@@ -46,11 +52,24 @@ struct Shared {
     messages: Mutex<std::collections::HashMap<String, Value>>,
     votes: Mutex<std::collections::HashMap<String, Vec<Value>>>,
     settings: Mutex<std::collections::HashMap<String, Value>>,
-    voice: crate::FakeVoice,
+    voice: FakeVoice,
     voice_channel: Mutex<Value>,
+    calls: Mutex<std::collections::BTreeMap<String, calls::Call>>,
+    cameras: Mutex<Vec<FakeCamera>>,
+    servers: Mutex<servers::Servers>,
+    streams: streams::Streams,
+    stored: Mutex<std::collections::HashMap<String, Bytes>>,
+    channels: Mutex<std::collections::HashMap<String, Value>>,
 }
 
 impl Shared {
+    fn ready(&self, pointer: &str) -> Option<&Value> {
+        self.dispatches
+            .iter()
+            .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))?
+            .pointer(pointer)
+    }
+
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -141,17 +160,66 @@ impl Shared {
         let session = ready.and_then(|ready| ready.pointer("/d/session_id"));
         let channel = find("channel_id");
         let before = std::mem::replace(&mut *Self::lock(&self.voice_channel), channel.clone());
-        let mut events = vec![json!({"op": 0, "t": "VOICE_STATE_UPDATE", "d": {
+        let state = json!({
             "guild_id": find("guild_id"), "channel_id": channel, "session_id": session,
             "user_id": self.me().get("id"), "self_mute": find("self_mute"),
             "self_deaf": find("self_deaf"), "mute": false, "deaf": false,
-        }})];
+        });
+        let me = self.me();
+        let me = me.get("id").and_then(Value::as_str).unwrap_or_default();
+        let private = |channel: &Value| {
+            let channel = channel.as_str()?;
+            self.guild_of(channel).is_null().then(|| channel.to_owned())
+        };
+        let mut events = private(&before)
+            .filter(|_| before != channel)
+            .map(|left| self.leave_call(&left, me))
+            .unwrap_or_default();
+        match private(&channel) {
+            Some(joined) => events.extend(self.join_call(&joined, &state)),
+            None if events.is_empty() || !channel.is_null() => {
+                events.push(json!({"op": 0, "t": "VOICE_STATE_UPDATE", "d": state}));
+            }
+            None => {}
+        }
+        if channel != before {
+            self.turn_cameras_on(&channel);
+        }
         if !channel.is_null() && channel != before {
             events.push(json!({"op": 0, "t": "VOICE_SERVER_UPDATE", "d": {
-                "guild_id": find("guild_id"), "token": "voice", "endpoint": self.voice.url(),
+                "guild_id": find("guild_id"), "channel_id": private(&channel),
+                "token": "voice", "endpoint": self.voice.url(),
             }}));
         }
         events
+    }
+
+    fn turn_cameras_on(&self, channel: &Value) {
+        let private = self.people_in_call(channel);
+        let ready = self
+            .dispatches
+            .iter()
+            .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"));
+        let people = ready
+            .and_then(|ready| ready.pointer("/d/guilds"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|guild| guild.get("voice_states")?.as_array())
+            .flatten()
+            .chain(&private)
+            .filter(|state| state.get("channel_id") == Some(channel))
+            .filter(|state| state.get("self_video") == Some(&Value::Bool(true)));
+        let id = |value: Option<&Value>| value?.as_str()?.parse::<u64>().ok();
+        let cameras = people.filter_map(|state| {
+            let camera = self
+                .voice
+                .camera(id(state.get("user_id"))?, id(Some(channel))?);
+            let (columns, rows) = streams::PICTURE;
+            camera.show(columns, rows);
+            Some(camera)
+        });
+        *Self::lock(&self.cameras) = cameras.collect();
     }
 
     fn broadcast(&self, name: &str, data: Value) {
@@ -210,12 +278,19 @@ impl FakeDiscord {
             messages: Mutex::new(known_messages(recording)),
             votes: Mutex::default(),
             settings: Mutex::default(),
-            voice: crate::FakeVoice::start().await?,
+            voice: FakeVoice::start().await?,
             voice_channel: Mutex::default(),
+            calls: Mutex::default(),
+            servers: Mutex::default(),
+            cameras: Mutex::default(),
+            streams: streams::Streams::start().await?,
+            stored: Mutex::default(),
+            channels: Mutex::default(),
         });
         let router = Router::new()
             .route("/gateway", get(gateway))
             .route("/gateway/", get(gateway))
+            .route("/pictures/{*path}", get(picture))
             .route("/api/{*rest}", any(rest))
             .with_state(Arc::clone(&shared));
         let task = tokio::spawn(async move {
@@ -234,6 +309,10 @@ impl FakeDiscord {
         format!("ws://{}/gateway", self.addr)
     }
 
+    pub fn pictures_url(&self) -> String {
+        format!("http://{}/pictures", self.addr)
+    }
+
     pub fn respond(&self, method: &str, path: &str, status: u16, body: Value) {
         Shared::lock(&self.shared.routes).push_back(Route {
             method: method.to_owned(),
@@ -243,11 +322,31 @@ impl FakeDiscord {
         });
     }
 
+    pub fn store(&self, name: &str, bytes: Vec<u8>) -> String {
+        Shared::lock(&self.shared.stored).insert(name.to_owned(), bytes.into());
+        format!("{}/files/{name}", self.api_url())
+    }
+
     pub fn dispatch(&self, name: &str, data: Value) {
+        if let ("CHANNEL_CREATE", Some(id)) = (name, data.get("id").and_then(Value::as_str)) {
+            Shared::lock(&self.shared.channels).insert(id.to_owned(), data.clone());
+        }
         let _ = self
             .shared
             .live
             .send(json!({"op": 0, "t": name, "d": data}));
+    }
+
+    pub fn refuse_streams(&self, reason: Option<&str>) {
+        self.shared.streams.refuse(reason);
+    }
+
+    pub fn stream_voice(&self) -> &FakeVoice {
+        self.shared.streams.voice()
+    }
+
+    pub fn call_voice(&self) -> &FakeVoice {
+        &self.shared.voice
     }
 
     pub fn connections(&self) -> usize {
@@ -287,6 +386,17 @@ async fn rest(
         .path_and_query()
         .map_or_else(|| uri.path().to_owned(), |path| path.as_str().to_owned());
     let path = strip_version(&full);
+    if let Some(name) = path
+        .strip_prefix("/stored/")
+        .filter(|_| method == Method::PUT)
+    {
+        Shared::lock(&shared.stored).insert(name.to_owned(), body.clone());
+    }
+    if let Some(name) = path.strip_prefix("/files/")
+        && let Some(bytes) = Shared::lock(&shared.stored).get(name).cloned()
+    {
+        return bytes.into_response();
+    }
     let body: Option<Value> = (!body.is_empty())
         .then(|| {
             serde_json::from_slice(&body)
@@ -302,6 +412,7 @@ async fn rest(
             .get("authorization")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned),
+        headers: headers.clone(),
     });
     shared.changed.notify_waiters();
 
@@ -323,7 +434,8 @@ async fn rest(
                 .map(|route| (route.status, route.body)),
         }
     };
-    let Some((status, body)) = route.or_else(|| fallback(&shared, &method, &path, body.as_ref()))
+    let Some((status, body)) =
+        route.or_else(|| fallback(&shared, &method, &path, body.as_ref(), &headers))
     else {
         return (
             StatusCode::NOT_FOUND,
@@ -353,6 +465,10 @@ fn strip_version(full: &str) -> String {
     }
 }
 
+async fn picture(Path(path): Path<String>) -> Response {
+    ([("content-type", "image/svg+xml")], pictures::draw(&path)).into_response()
+}
+
 async fn gateway(State(shared): State<Arc<Shared>>, upgrade: WebSocketUpgrade) -> Response {
     upgrade
         .max_message_size(64 << 20)
@@ -378,14 +494,27 @@ async fn session(mut socket: WebSocket, shared: Arc<Shared>) {
                 shared.changed.notify_waiters();
                 let replies: Vec<Value> = match op {
                     Some(1 | 40) => vec![json!({"op": 11})],
-                    Some(2) => shared.dispatches.iter().map(|dispatch| {
+                    Some(2) => shared.dispatches.iter()
+                        .map(|dispatch| greeting(dispatch, data.get("intents").is_some()))
+                        .chain(shared.ongoing_calls(None))
+                        .map(|dispatch| {
                         seq += 1;
-                        with_seq(dispatch.clone(), seq)
+                        with_seq(dispatch, seq)
+                    }).collect(),
+                    Some(13) => shared.ongoing_calls(data.get("channel_id").and_then(Value::as_str)).into_iter().map(|event| {
+                        seq += 1;
+                        with_seq(event, seq)
                     }).collect(),
                     Some(4) => shared.change_voice(&data).into_iter().map(|event| {
                         seq += 1;
                         with_seq(event, seq)
                     }).collect(),
+                    Some(op @ (19 | 20)) => {
+                        shared.streams.answer(op, &data).into_iter().map(|event| {
+                            seq += 1;
+                            with_seq(event, seq)
+                        }).collect()
+                    }
                     Some(6) => {
                         seq += 1;
                         vec![json!({"op": 0, "s": seq, "t": "RESUMED", "d": null})]
@@ -410,6 +539,19 @@ async fn session(mut socket: WebSocket, shared: Arc<Shared>) {
     }
 }
 
+fn greeting(dispatch: &Value, bot: bool) -> Value {
+    let mut dispatch = dispatch.clone();
+    if bot
+        && dispatch.get("t").and_then(Value::as_str) == Some("READY")
+        && let Some(user) = dispatch
+            .pointer_mut("/d/user")
+            .and_then(Value::as_object_mut)
+    {
+        user.insert("bot".to_owned(), json!(true));
+    }
+    dispatch
+}
+
 fn with_seq(mut payload: Value, seq: u64) -> Value {
     if let Some(object) = payload.as_object_mut() {
         object.insert("s".to_owned(), json!(seq));
@@ -421,6 +563,11 @@ async fn send(socket: &mut WebSocket, value: &Value) -> Result<(), axum::Error> 
     socket.send(WsMessage::Text(value.to_string().into())).await
 }
 
+mod calls;
+mod polls;
+mod profile;
+mod servers;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -429,6 +576,7 @@ fn fallback(
     method: &Method,
     path: &str,
     body: Option<&Value>,
+    headers: &HeaderMap,
 ) -> Option<(u16, Value)> {
     let route = path.split('?').next().unwrap_or_default();
     let segments: Vec<&str> = route.trim_start_matches('/').split('/').collect();
@@ -445,6 +593,18 @@ fn fallback(
             .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
             .map(percent_decode)
     };
+    let asked = servers::Asked {
+        method: method.as_str(),
+        segments: segments.as_slice(),
+        body,
+        reason: headers
+            .get("x-audit-log-reason")
+            .and_then(|reason| reason.to_str().ok())
+            .map(percent_decode),
+    };
+    if let Some(answer) = servers::answer(shared, &asked) {
+        return Some(answer);
+    }
     match (method.as_str(), segments.as_slice()) {
         ("GET", ["guilds" | "channels", scope, "messages", "search"]) => {
             let content = query("content").unwrap_or_default().to_lowercase();
@@ -477,6 +637,16 @@ fn fallback(
             ))
         }
         ("POST", ["channels", _, "typing"]) => Some((204, Value::Null)),
+        ("GET", ["channels", _, "call"]) => Some((200, json!({"ringable": true}))),
+        ("POST", ["channels", channel, "call", "ring"]) => {
+            let me = shared.me().get("id").and_then(Value::as_str)?.to_owned();
+            shared
+                .ring(channel, &me, &field("recipients"))
+                .then_some((204, Value::Null))
+        }
+        ("POST", ["channels", channel, "call", "stop-ringing"]) => shared
+            .stop_ringing(channel, &field("recipients"))
+            .then_some((204, Value::Null)),
 
         ("POST", ["users", "@me", "channels"]) => {
             let recipients = field("recipients").as_array().cloned().unwrap_or_default();
@@ -527,6 +697,7 @@ fn fallback(
             });
             Some((200, channel))
         }
+        ("GET", ["sticker-packs"]) => Some((200, demo_sticker_packs())),
         ("GET", ["gifs", "trending"]) => Some((
             200,
             json!({"categories": [{"name": "cats"}, {"name": "thank you"}], "gifs": []}),
@@ -570,6 +741,12 @@ fn fallback(
             shared.broadcast("MESSAGE_UPDATE", message);
             shared.broadcast("CHANNEL_PINS_UPDATE", json!({"channel_id": channel}));
             Some((204, Value::Null))
+        }
+        ("POST", ["channels", _, "polls", id, "expire"]) => {
+            let message = polls::ended(Shared::lock(&shared.messages).get(*id).cloned()?)?;
+            shared.remember(&message);
+            shared.broadcast("MESSAGE_UPDATE", message.clone());
+            Some((200, message))
         }
         ("PUT", ["channels", channel, "polls", id, "answers", "@me"]) => {
             let me = shared.me().get("id").cloned().unwrap_or(Value::Null);
@@ -625,8 +802,9 @@ fn fallback(
                 "channel_id": channel,
                 "author": shared.me(),
                 "content": field("content"),
+                "flags": field("flags"),
                 "nonce": field("nonce"),
-                "attachments": sent_attachments(&field("attachments")),
+                "attachments": sent_attachments(shared, &field("attachments")),
                 "timestamp": now_iso(),
                 "type": 0,
             });
@@ -639,6 +817,12 @@ fn fallback(
                 object.insert("referenced_message".to_owned(), replied);
                 object.insert("type".to_owned(), json!(19));
             }
+            if let (Some(poll), Some(object)) = (
+                body.and_then(|body| body.get("poll")),
+                message.as_object_mut(),
+            ) {
+                object.insert("poll".to_owned(), polls::posted(poll));
+            }
             if let Some(id) = field("sticker_ids").get(0)
                 && let Some(object) = message.as_object_mut()
             {
@@ -649,6 +833,11 @@ fn fallback(
             }
             shared.remember(&message);
             shared.broadcast("MESSAGE_CREATE", message.clone());
+            if matches!(field("content").as_str(), Some("call me" | "video call me"))
+                && let Some(caller) = shared.recipients(channel).first()
+            {
+                shared.call_from(caller, channel, field("content") == "video call me");
+            }
             Some((200, message))
         }
         ("PATCH", ["channels", _, "messages", id]) => {
@@ -695,14 +884,55 @@ fn fallback(
             );
             Some((204, Value::Null))
         }
+        ("PATCH", ["channels", id]) => {
+            let known = Shared::lock(&shared.channels).get(*id).cloned()?;
+            let mut group = profile::changed(known, body);
+            if let (Some(owner), Some(group)) = (
+                body.and_then(|body| body.get("owner")),
+                group.as_object_mut(),
+            ) {
+                group.insert("owner_id".to_owned(), owner.clone());
+            }
+            Some((200, group))
+        }
+        (verb @ ("PUT" | "DELETE"), ["channels", id, "recipients", user]) => {
+            let event = if verb == "PUT" {
+                "CHANNEL_RECIPIENT_ADD"
+            } else {
+                "CHANNEL_RECIPIENT_REMOVE"
+            };
+            shared.broadcast(event, json!({"channel_id": id, "user": shared.user(user)}));
+            Some((204, Value::Null))
+        }
+        ("GET", ["users", "@me", "notes", _]) => {
+            Some((404, json!({"message": "Unknown User", "code": 10013})))
+        }
+        ("PUT", ["users", "@me", "notes", user]) => {
+            let note = json!({"id": user, "note": field("note")});
+            shared.broadcast("USER_NOTE_UPDATE", note);
+            Some((204, Value::Null))
+        }
+        ("PATCH", ["users", "@me"]) => {
+            let me = profile::changed(shared.me(), body);
+            shared.broadcast("USER_UPDATE", me.clone());
+            Some((200, me))
+        }
+        ("PATCH", ["users", "@me", "profile"] | ["guilds", _, "profile" | "members", "@me"]) => {
+            Some((200, profile::changed(json!({}), body)))
+        }
         ("PATCH", ["users", "@me", "guilds", "settings"]) => Some((200, json!({}))),
         ("GET", ["users", "@me", "settings-proto", kind]) => {
             let saved = Shared::lock(&shared.settings).get(*kind).cloned();
             Some((200, json!({"settings": saved.unwrap_or_else(|| json!(""))})))
         }
         ("PATCH", ["users", "@me", "settings-proto", kind]) => {
-            Shared::lock(&shared.settings).insert((*kind).to_owned(), field("settings"));
-            Some((200, json!({"settings": field("settings")})))
+            let mut settings = Shared::lock(&shared.settings);
+            let saved = settings.get(*kind).cloned().unwrap_or_else(|| json!(""));
+            let based_on = field("required_data_version").as_u64();
+            let (saved, reply) = settings::save(&saved, &field("settings"), based_on)?;
+            settings.insert((*kind).to_owned(), saved);
+            drop(settings);
+            Some((200, reply))
         }
 
         ("POST", ["read-states", "ack-bulk"]) => Some((204, Value::Null)),
@@ -723,23 +953,20 @@ fn fallback(
             Some((200, Value::Array(found)))
         }
         ("GET", ["users", id, "profile"]) => {
-            let mutual = shared
-                .dispatches
-                .iter()
-                .find(|dispatch| dispatch.get("t").and_then(Value::as_str) == Some("READY"))
-                .and_then(|ready| ready.pointer("/d/guilds/0/id"))?;
+            let servers: Vec<Value> = shared
+                .ready("/d/guilds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|guild| guild.get("id").cloned())
+                .collect();
+            let here = query("guild_id");
             Some((
                 200,
-                json!({
-                    "user": shared.user(id),
-                    "user_profile": {"bio": "Writes **parsers** for fun.", "pronouns": "they/them"},
-                    "badges": [{"id": "early", "description": "Early Supporter"}],
-                    "mutual_guilds": [{"id": mutual, "nick": null}],
-                    "mutual_friends": [{"id": "1002", "username": "grace", "global_name": "Grace"}],
-                    "connected_accounts": [{"type": "github", "id": "1", "name": "example"}],
-                }),
+                people::profile(id, |id| shared.user(id), &servers, here.as_deref()),
             ))
         }
+        ("GET", ["users", id]) if *id != "@me" => Some((200, people::user(id, shared.user(id)))),
         ("GET", ["invites", code]) => Some((
             200,
             json!({
@@ -837,6 +1064,25 @@ fn demo_gifs() -> Value {
     ])
 }
 
+fn demo_sticker_packs() -> Value {
+    let sticker = |id: &str, name: &str, tags: &str, format: u8| json!({"id": id, "name": name, "tags": tags, "type": 1, "format_type": format, "description": name});
+    json!({"sticker_packs": [
+        {
+            "id": "7300", "name": "Hello pack", "sku_id": "1", "cover_sticker_id": "7301",
+            "description": "Say hello",
+            "stickers": [
+                sticker("7301", "Hi there", "wave, hello", 2),
+                sticker("7302", "Good night", "sleep, bye", 3),
+                sticker("7303", "Party", "celebrate", 1),
+            ],
+        },
+        {
+            "id": "7400", "name": "Moods", "sku_id": "2", "description": "How it feels",
+            "stickers": [sticker("7401", "Grumpy", "angry", 1)],
+        },
+    ]})
+}
+
 fn demo_commands() -> Value {
     json!({
         "applications": [{"id": "1004", "name": "helperbot"}],
@@ -907,7 +1153,16 @@ fn interaction(shared: &Shared, sent: &Value) {
     shared.broadcast("MESSAGE_CREATE", message);
 }
 
-fn sent_attachments(sent: &Value) -> Vec<Value> {
+fn content_type(file: &Value) -> Option<&'static str> {
+    let name = file.get("filename").and_then(Value::as_str)?;
+    match name.rsplit_once('.')?.1 {
+        "ogg" => Some("audio/ogg"),
+        "wav" => Some("audio/wav"),
+        _ => None,
+    }
+}
+
+fn sent_attachments(shared: &Shared, sent: &Value) -> Vec<Value> {
     sent.as_array()
         .into_iter()
         .flatten()
@@ -916,8 +1171,13 @@ fn sent_attachments(sent: &Value) -> Vec<Value> {
                 Some(stored) => json!({
                     "id": file.get("id"),
                     "filename": file.get("filename"),
-                    "url": format!("https://cdn.example/{stored}"),
-                    "size": 0,
+                    "url": format!("http://{}/api/files/{stored}", shared.addr),
+                    "size": Shared::lock(&shared.stored)
+                        .get(stored)
+                        .map_or(0, Bytes::len),
+                    "content_type": content_type(file),
+                    "duration_secs": file.get("duration_secs"),
+                    "waveform": file.get("waveform"),
                 }),
                 None => file.clone(),
             },
@@ -975,17 +1235,27 @@ fn multipart_payload(raw: &[u8]) -> Option<Value> {
     let json = after.get(json_start..)?;
     let json = json.get(..json.find("\r\n--")?)?;
     let mut payload: Value = serde_json::from_str(json).ok()?;
+    let mut described = payload
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter();
     let attachments: Vec<Value> = text
         .match_indices("filename=\"")
         .filter_map(|(index, marker)| {
             let rest = text.get(index + marker.len()..)?;
             let name = rest.get(..rest.find('"')?)?;
-            Some(json!({
-                "id": format!("{}", index),
-                "filename": name,
-                "url": format!("https://cdn.example/{name}"),
-                "size": 0,
-            }))
+            let mut file = described.next().unwrap_or_else(|| json!({}));
+            let fields = file.as_object_mut()?;
+            fields.insert("id".to_owned(), json!(index.to_string()));
+            fields.insert("filename".to_owned(), json!(name));
+            fields.insert(
+                "url".to_owned(),
+                json!(format!("https://cdn.example/{name}")),
+            );
+            fields.insert("size".to_owned(), json!(0));
+            Some(file)
         })
         .collect();
     if let Some(object) = payload.as_object_mut() {

@@ -8,6 +8,8 @@ fn role(id: u64, bits: u64) -> Role {
         position: 0,
         color: 0,
         hoist: false,
+        managed: false,
+        mentionable: false,
     }
 }
 

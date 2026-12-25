@@ -13,14 +13,17 @@ impl Cache {
         let Some(my_roles) = &guild.my_roles else {
             return Permissions::ALL;
         };
-        Viewer {
+        let viewer = Viewer {
             guild: guild.id,
             owner: guild.owner_id,
             roles: &guild.roles,
             user: me.id,
             user_roles: my_roles,
-        }
-        .in_channel(&self.thread_parent(channel).permission_overwrites)
+        };
+        self.after_time_out(
+            guild.id,
+            viewer.in_channel(&self.thread_parent(channel).permission_overwrites),
+        )
     }
 
     pub fn can_send(&self, channel: &Channel) -> bool {

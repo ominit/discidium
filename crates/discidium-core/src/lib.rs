@@ -12,8 +12,9 @@ mod session;
 
 pub use account::{Account, AccountKind, Capabilities};
 pub use cache::{
-    ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, BotAccess, Cache, ChannelEntry, GuildInfo,
-    MemberCounts, MessageEntry, MessageState, Messages, RailEntry,
+    ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, Bans, BotAccess, Cache, ChannelEntry, ChannelMove,
+    ChannelPowers, GuildInfo, KeptEmojiUses, Listing, MemberCounts, MemberPowers, MessageEntry,
+    MessageState, Messages, OngoingCall, RailEntry, ServerPowers, Step,
 };
 pub use commands::{AppCommand, CommandOption, OptionKind};
 pub use discidium_gateway as gateway;
@@ -22,6 +23,7 @@ pub use discidium_model as model;
 pub use discidium_net as net;
 pub use discidium_voice as voice;
 pub use event::{ClientEvent, ConnectionState};
+
 pub use games::{GAME_LIST_URL, Game, game_list, running_game};
 pub use identity::ClientProperties;
 pub use liveness::Liveness;
@@ -29,7 +31,8 @@ pub use login::{CaptchaSolver, Fingerprint, Login, LoginError};
 pub use middleware::{Decision, Middleware, Outbound};
 pub use remote_auth::RemoteAuthStep;
 pub use session::{
-    CallAudio, CallEnd, CallState, Endpoints, Error, Gif, GifCategory, GifOverview, GifQuery,
-    GifResults, OutgoingFile, PeopleSearch, ReplyTo, SearchScope, Session, SessionConfig,
-    SessionId,
+    ActionId, CallAudio, CallEnd, CallRefusal, CallState, CallVideo, CheckRequest, Endpoints,
+    Error, Feed, Gif, GifCategory, GifOverview, GifQuery, GifResults, NewPoll, OutgoingFile,
+    PeopleSearch, Picture, PostDraft, ProfileChanges, Refusal, ReplyTo, SearchScope, SendFailure,
+    ServerEvent, Session, SessionConfig, SessionId, StreamStage, StreamState, VoiceMessage,
 };

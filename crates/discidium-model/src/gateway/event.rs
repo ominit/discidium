@@ -2,10 +2,11 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings, GuildSticker,
-    LegacyUserSettings, Member, MemberListUpdate, Message, MessageAck, MessageId, MessageUpdate,
-    PollVote, Presence, ReactionEmoji, ReadState, Relationship, Role, RoleId, Status, ThreadMember,
-    User, UserId, UserSettings, VoiceServer, VoiceState,
+    CallDelete, CallUpdate, Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings,
+    GuildSticker, Invite, LegacyUserSettings, Member, MemberListUpdate, Message, MessageAck,
+    MessageId, MessageUpdate, PollVote, Presence, ReactionEmoji, ReadState, Relationship, Role,
+    RoleId, Status, StreamEvent, ThreadMember, TimeOut, User, UserId, UserSettings, VoiceServer,
+    VoiceState,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -105,6 +106,14 @@ pub struct ReactionChange {
     pub member: Option<Box<Member>>,
     #[serde(default)]
     pub emoji: Option<ReactionEmoji>,
+    #[serde(default, rename = "type")]
+    pub kind: u8,
+}
+
+impl ReactionChange {
+    pub const fn is_super(&self) -> bool {
+        self.kind == 1
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -149,6 +158,8 @@ pub struct GuildMemberUpdate {
     pub roles: Vec<RoleId>,
     #[serde(default)]
     pub nick: Option<String>,
+    #[serde(default, deserialize_with = "crate::lenient::present")]
+    pub communication_disabled_until: Option<TimeOut>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -183,6 +194,19 @@ pub struct GuildRoleDelete {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuildBan {
+    pub guild_id: GuildId,
+    pub user: User,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InviteDelete {
+    pub code: String,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct GuildDelete {
     pub id: GuildId,
     #[serde(default)]
@@ -207,6 +231,19 @@ pub struct ChannelPinsUpdate {
     pub channel_id: ChannelId,
     #[serde(default)]
     pub guild_id: Option<GuildId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RecipientChange {
+    pub channel_id: ChannelId,
+    pub user: User,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct NoteUpdate {
+    pub id: UserId,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -248,6 +285,10 @@ pub enum Event {
     GuildRoleCreate(Box<GuildRole>),
     GuildRoleUpdate(Box<GuildRole>),
     GuildRoleDelete(GuildRoleDelete),
+    GuildBanAdd(Box<GuildBan>),
+    GuildBanRemove(Box<GuildBan>),
+    InviteCreate(Box<Invite>),
+    InviteDelete(InviteDelete),
     ChannelCreate(Box<Channel>),
     ChannelUpdate(Box<Channel>),
     ChannelDelete(Box<Channel>),
@@ -265,8 +306,15 @@ pub enum Event {
     RelationshipRemove(Box<Relationship>),
     VoiceStateUpdate(Box<VoiceState>),
     VoiceServerUpdate(Box<VoiceServer>),
+    CallCreate(Box<CallUpdate>),
+    CallUpdate(Box<CallUpdate>),
+    CallDelete(CallDelete),
+    Stream(Box<StreamEvent>),
     GuildSettingsUpdate(Box<GuildSettings>),
     ChannelPinsUpdate(ChannelPinsUpdate),
+    RecipientAdd(Box<RecipientChange>),
+    RecipientRemove(Box<RecipientChange>),
+    NoteUpdate(NoteUpdate),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
@@ -307,6 +355,10 @@ impl Event {
             "GUILD_ROLE_CREATE" => Self::GuildRoleCreate(serde_json::from_str(json)?),
             "GUILD_ROLE_UPDATE" => Self::GuildRoleUpdate(serde_json::from_str(json)?),
             "GUILD_ROLE_DELETE" => Self::GuildRoleDelete(serde_json::from_str(json)?),
+            "GUILD_BAN_ADD" => Self::GuildBanAdd(serde_json::from_str(json)?),
+            "GUILD_BAN_REMOVE" => Self::GuildBanRemove(serde_json::from_str(json)?),
+            "INVITE_CREATE" => Self::InviteCreate(serde_json::from_str(json)?),
+            "INVITE_DELETE" => Self::InviteDelete(serde_json::from_str(json)?),
             "CHANNEL_CREATE" => Self::ChannelCreate(serde_json::from_str(json)?),
             "CHANNEL_UPDATE" => Self::ChannelUpdate(serde_json::from_str(json)?),
             "CHANNEL_DELETE" => Self::ChannelDelete(serde_json::from_str(json)?),
@@ -323,7 +375,19 @@ impl Event {
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(serde_json::from_str(json)?),
             "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(serde_json::from_str(json)?),
             "VOICE_SERVER_UPDATE" => Self::VoiceServerUpdate(serde_json::from_str(json)?),
+            "CALL_CREATE" => Self::CallCreate(serde_json::from_str(json)?),
+            "CALL_UPDATE" => Self::CallUpdate(serde_json::from_str(json)?),
+            "CALL_DELETE" => Self::CallDelete(serde_json::from_str(json)?),
+            "STREAM_CREATE" => Self::stream(StreamEvent::Create(serde_json::from_str(json)?)),
+            "STREAM_SERVER_UPDATE" => {
+                Self::stream(StreamEvent::Server(serde_json::from_str(json)?))
+            }
+            "STREAM_UPDATE" => Self::stream(StreamEvent::Update(serde_json::from_str(json)?)),
+            "STREAM_DELETE" => Self::stream(StreamEvent::Delete(serde_json::from_str(json)?)),
             "USER_GUILD_SETTINGS_UPDATE" => Self::GuildSettingsUpdate(serde_json::from_str(json)?),
+            "CHANNEL_RECIPIENT_ADD" => Self::RecipientAdd(serde_json::from_str(json)?),
+            "CHANNEL_RECIPIENT_REMOVE" => Self::RecipientRemove(serde_json::from_str(json)?),
+            "USER_NOTE_UPDATE" => Self::NoteUpdate(serde_json::from_str(json)?),
             "CHANNEL_PINS_UPDATE" => Self::ChannelPinsUpdate(serde_json::from_str(json)?),
             "USER_SETTINGS_PROTO_UPDATE" => {
                 Self::UserSettingsProtoUpdate(serde_json::from_str(json)?)
@@ -356,6 +420,10 @@ impl Event {
         })
     }
 
+    fn stream(event: StreamEvent) -> Self {
+        Self::Stream(Box::new(event))
+    }
+
     pub fn unknown(name: &str, data: &RawValue) -> Self {
         Self::Unknown {
             name: name.to_owned(),
@@ -377,6 +445,10 @@ impl Event {
             Self::GuildRoleCreate(_) => "GUILD_ROLE_CREATE",
             Self::GuildRoleUpdate(_) => "GUILD_ROLE_UPDATE",
             Self::GuildRoleDelete(_) => "GUILD_ROLE_DELETE",
+            Self::GuildBanAdd(_) => "GUILD_BAN_ADD",
+            Self::GuildBanRemove(_) => "GUILD_BAN_REMOVE",
+            Self::InviteCreate(_) => "INVITE_CREATE",
+            Self::InviteDelete(_) => "INVITE_DELETE",
             Self::ChannelCreate(_) => "CHANNEL_CREATE",
             Self::ChannelUpdate(_) => "CHANNEL_UPDATE",
             Self::ChannelDelete(_) => "CHANNEL_DELETE",
@@ -394,7 +466,14 @@ impl Event {
             Self::RelationshipRemove(_) => "RELATIONSHIP_REMOVE",
             Self::VoiceStateUpdate(_) => "VOICE_STATE_UPDATE",
             Self::VoiceServerUpdate(_) => "VOICE_SERVER_UPDATE",
+            Self::CallCreate(_) => "CALL_CREATE",
+            Self::CallUpdate(_) => "CALL_UPDATE",
+            Self::CallDelete(_) => "CALL_DELETE",
+            Self::Stream(event) => event.name(),
             Self::GuildSettingsUpdate(_) => "USER_GUILD_SETTINGS_UPDATE",
+            Self::RecipientAdd(_) => "CHANNEL_RECIPIENT_ADD",
+            Self::RecipientRemove(_) => "CHANNEL_RECIPIENT_REMOVE",
+            Self::NoteUpdate(_) => "USER_NOTE_UPDATE",
             Self::ChannelPinsUpdate(_) => "CHANNEL_PINS_UPDATE",
 
             Self::MessageCreate(_) => "MESSAGE_CREATE",

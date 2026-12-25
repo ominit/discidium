@@ -13,7 +13,8 @@ fn sent(h: &mut Harness) -> serde_json::Value {
 fn picking_a_gif_sends_its_link_and_tells_discord() {
     let mut h = in_general();
     h.change(|state| state.composer_field().insert("half a thought"));
-    h.click("gif-button");
+    h.click("emoji-button");
+    h.click("picker-gifs");
     h.frames_until(|rt| rt.find("gif-category-0").is_some());
     h.click("gif-category-0");
     h.frames_until(|rt| rt.find("gif-0").is_some());
@@ -35,7 +36,8 @@ fn picking_a_gif_sends_its_link_and_tells_discord() {
 #[test]
 fn typing_searches_for_gifs() {
     let mut h = in_general();
-    h.click("gif-button");
+    h.click("emoji-button");
+    h.click("picker-gifs");
     h.frames_until(|rt| rt.find("gif-category-0").is_some());
     h.change(|state| state.emoji_field().insert("crab"));
     h.frames_until(|rt| rt.find("gif-0").is_some());
@@ -55,22 +57,168 @@ fn typing_searches_for_gifs() {
 #[test]
 fn stickers_send_right_away() {
     let mut h = in_general();
-    h.click("sticker-button");
-    h.click("sticker-0");
+    h.click("emoji-button");
+    h.click("picker-stickers");
+    h.click("sticker-7101");
     let message = sent(&mut h);
     assert_eq!(message["sticker_ids"], json!(["7101"]));
     assert_eq!(message["content"], "");
 }
 
 #[test]
-fn the_picker_switches_between_tabs() {
+fn one_button_opens_the_tab_used_last() {
     let mut h = in_general();
     h.click("emoji-button");
-    assert!(h.rt.find("emoji-grid").is_some());
+    assert!(h.rt.find("emoji-search").is_some());
     h.click("picker-stickers");
-    assert!(h.rt.find("sticker-0").is_some());
-    h.click("picker-emoji");
-    assert!(h.rt.find("emoji-grid").is_some());
+    assert!(h.rt.find("sticker-7101").is_some());
+    h.click("emoji-button");
+    assert!(h.rt.find("emoji-panel").is_none());
+    h.click("emoji-button");
+    assert!(h.rt.find("sticker-7101").is_some());
+
+    h.change(|state| state.close_emoji());
+    h.change(|state| state.react_with_any(MessageId::new(3005)));
+    h.rt.frame(0.0);
+    assert!(h.rt.find("emoji-search").is_some());
+    assert!(h.rt.find("picker-stickers").is_none());
+}
+
+fn frequent(h: &Harness) -> Vec<String> {
+    let panel = h.state().client().unwrap().emoji.as_ref().unwrap();
+    let first = panel.emoji.sections.first().unwrap();
+    if first.id != crate::emoji::FREQUENT {
+        return Vec::new();
+    }
+    first.items.iter().map(|item| item.tag.clone()).collect()
+}
+
+fn say(h: &mut Harness, text: &str) {
+    h.change(|state| state.composer_field().insert(text));
+    h.change(State::send);
+}
+
+#[test]
+fn emoji_you_send_and_react_with_are_counted_apart() {
+    let mut h = in_general();
+    say(&mut h, "🔥 and 🔥 <:ferris:7002>");
+    say(&mut h, "<:ferris:7002>");
+    h.click("emoji-button");
+    h.frames_until(|rt| !posted(rt, "GET", "/users/@me/settings-proto/2").is_empty());
+    h.frames_until(|rt| rt.find("fold-frequent").is_some());
+    assert_eq!(frequent(&h), ["<:ferris:7002>", "🔥"]);
+
+    h.change(|state| state.close_emoji());
+    h.change(|state| state.react_with_any(MessageId::new(3005)));
+    assert!(frequent(&h).is_empty());
+    h.change(|state| state.pick_emoji(Some("🎉".to_owned())));
+    h.change(|state| state.react_with_any(MessageId::new(3005)));
+    assert_eq!(frequent(&h), ["🎉"]);
+    h.frames_until(|rt| {
+        let client = rt.state.client().unwrap();
+        let channel = client.snapshot.channel.as_ref().unwrap();
+        channel.reaction_choices.first().unwrap().label == "🎉"
+    });
+    let choices = &h.state().client().unwrap().snapshot;
+    assert_eq!(choices.channel.as_ref().unwrap().reaction_choices.len(), 4);
+}
+
+#[test]
+fn sections_fold_and_stay_folded() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    assert!(h.rt.find("emoji-<:ferris:7002>").is_some());
+    h.click("fold-server-2000");
+    assert!(h.rt.find("emoji-<:ferris:7002>").is_none());
+    h.click("emoji-button");
+    h.click("emoji-button");
+    assert!(h.rt.find("fold-server-2000").is_some());
+    assert!(h.rt.find("emoji-<:ferris:7002>").is_none());
+    assert!(h.state().settings.picker.folded.contains("server-2000"));
+}
+
+#[test]
+fn the_side_icons_jump_to_a_section() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    h.click("jump-standard");
+    h.frames_until(|rt| {
+        let panel = rt.state.client().unwrap().emoji.as_ref().unwrap();
+        panel.emoji.top_section().unwrap().id == "people"
+    });
+    h.change(|state| state.emoji_field().insert("fire"));
+    h.frames_until(|rt| rt.find("emoji-🔥").is_some());
+    h.click("shortcut-server-2000");
+    h.frames_until(|rt| rt.find("emoji-<:ferris:7002>").is_some());
+    assert!(
+        h.state()
+            .client()
+            .unwrap()
+            .emoji
+            .as_ref()
+            .unwrap()
+            .query
+            .text
+            .is_empty()
+    );
+}
+
+fn key(h: &mut Harness, key: Key) {
+    h.rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+}
+
+#[test]
+fn arrows_and_enter_pick_an_emoji() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    h.click("emoji-search");
+    h.rt.key(KeyEvent {
+        key: Key::Text("heart".into()),
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.0);
+    let chosen = |h: &Harness| {
+        let panel = h.state().client().unwrap().emoji.as_ref().unwrap();
+        panel.chosen().unwrap().tag.clone()
+    };
+    assert_eq!(chosen(&h), "❤️");
+    key(&mut h, Key::Down);
+    let below = chosen(&h);
+    assert_ne!(below, "❤️");
+    key(&mut h, Key::Up);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().client().unwrap().composer.text, "❤️");
+}
+
+#[test]
+fn escape_closes_the_skin_tones_before_the_picker() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    h.click("tone-button");
+    assert!(h.rt.find("tones").is_some());
+    key(&mut h, Key::Escape);
+    assert!(h.rt.find("tones").is_none());
+    assert!(h.rt.find("emoji-panel").is_some());
+    h.click("tone-button");
+    h.click("tone-3");
+    assert_eq!(h.state().settings.picker.tone, 3);
+    assert!(h.rt.find("tones").is_none());
+    h.change(|state| state.pick_emoji(Some("👍🏽".to_owned())));
+    assert_eq!(h.state().client().unwrap().composer.text, "👍🏽");
+}
+
+#[test]
+fn standard_packs_can_be_sent() {
+    let mut h = in_general();
+    h.click("emoji-button");
+    h.click("picker-stickers");
+    h.frames_until(|rt| rt.find("sticker-7302").is_some());
+    h.click("sticker-7302");
+    assert_eq!(sent(&mut h)["sticker_ids"], json!(["7302"]));
 }
 
 #[test]
@@ -130,7 +278,8 @@ fn contact_details_stay_hidden_until_asked_for() {
 #[test]
 fn a_starred_gif_shows_up_under_favorites() {
     let mut h = in_general();
-    h.click("gif-button");
+    h.click("emoji-button");
+    h.click("picker-gifs");
     h.frames_until(|rt| rt.find("gif-trending").is_some());
     h.click("gif-trending");
     h.frames_until(|rt| rt.find("gif-star-1").is_some());
@@ -148,10 +297,11 @@ fn a_starred_gif_shows_up_under_favorites() {
 #[test]
 fn categories_are_only_asked_for_once() {
     let mut h = in_general();
+    h.change(|state| state.settings.picker.tab = crate::emoji::Tab::Gifs);
     for _ in 0..3 {
-        h.click("gif-button");
+        h.click("emoji-button");
         h.frames_until(|rt| rt.find("gif-trending").is_some());
-        h.click("gif-button");
+        h.click("emoji-button");
         assert!(h.rt.find("emoji-panel").is_none());
     }
     let requests = h.state().backend.replay.as_ref().unwrap().requests();

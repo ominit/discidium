@@ -2,6 +2,7 @@ mod connection;
 mod dave;
 mod peer;
 mod signal;
+mod video;
 
 use discidium_model::{ChannelId, UserId};
 use discidium_net::Transport;
@@ -9,8 +10,16 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
+pub use video::{Ask, Camera, Codec, Encoded, Turn};
+
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const SILENCE: [u8; 3] = [0xF8, 0xFF, 0xFE];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Call,
+    Stream,
+}
 
 #[derive(Clone)]
 pub struct Config {
@@ -22,6 +31,17 @@ pub struct Config {
     pub session: String,
     pub token: String,
     pub connection_id: String,
+    pub purpose: Purpose,
+    pub video: bool,
+}
+
+impl Config {
+    const fn group(&self) -> u64 {
+        match self.purpose {
+            Purpose::Call => self.channel.get(),
+            Purpose::Stream => self.server.saturating_sub(1),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +74,8 @@ pub enum Status {
 pub enum VoiceEvent {
     Status(Status),
     Heard(Heard),
+    Seen(Encoded),
+    Camera { user: UserId, camera: Camera },
     Left(UserId),
     Ping(u32),
     PrivacyCode(Option<String>),
@@ -62,19 +84,29 @@ pub enum VoiceEvent {
 
 pub struct Voice {
     frames: UnboundedSender<Frame>,
+    asks: UnboundedSender<Ask>,
     task: JoinHandle<()>,
 }
 
 impl Voice {
     pub fn connect(runtime: &Handle, config: Config) -> (Self, UnboundedReceiver<VoiceEvent>) {
         let (frames, outgoing) = unbounded_channel();
+        let (asks, asked) = unbounded_channel();
         let (events, received) = unbounded_channel();
-        let task = runtime.spawn(connection::run(config, outgoing, events));
-        (Self { frames, task }, received)
+        let inputs = connection::Inputs {
+            frames: outgoing,
+            asks: asked,
+        };
+        let task = runtime.spawn(connection::run(config, inputs, events));
+        (Self { frames, asks, task }, received)
     }
 
     pub fn sender(&self) -> UnboundedSender<Frame> {
         self.frames.clone()
+    }
+
+    pub fn ask(&self, ask: Ask) {
+        let _ = self.asks.send(ask);
     }
 }
 

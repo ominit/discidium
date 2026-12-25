@@ -1,15 +1,17 @@
 use discidium_model::UserId;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::Config;
 use crate::peer::{H264, H264_RTX, OPUS, VP8, VP8_RTX};
+use crate::video::{Layer, Wants};
+use crate::{Config, Purpose};
 
 pub const VERSION: u8 = 9;
 pub const DAVE_VERSION: u16 = 1;
 pub const KEY_PACKAGE: u8 = 26;
 pub const COMMIT_WELCOME: u8 = 28;
+const BEST: u8 = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -47,7 +49,7 @@ pub enum Signal {
     Video {
         user: UserId,
         audio: u32,
-        streams: Vec<u32>,
+        layers: Vec<Layer>,
     },
     Joined(Vec<UserId>),
     Left(UserId),
@@ -126,6 +128,41 @@ struct Video {
 struct VideoStream {
     #[serde(default)]
     ssrc: u32,
+    #[serde(default)]
+    rtx_ssrc: Option<u32>,
+    #[serde(default)]
+    quality: Option<u8>,
+    #[serde(default)]
+    active: Option<bool>,
+}
+
+impl Video {
+    fn layers(&self) -> Vec<Layer> {
+        if self.video_ssrc == 0 {
+            return Vec::new();
+        }
+        let layer = |ssrc: u32, stream: Option<&VideoStream>| Layer {
+            ssrc,
+            rtx: stream
+                .and_then(|stream| stream.rtx_ssrc)
+                .filter(|rtx| *rtx != 0)
+                .unwrap_or(ssrc.wrapping_add(1)),
+            quality: stream.and_then(|stream| stream.quality).unwrap_or(BEST),
+            active: stream.and_then(|stream| stream.active).unwrap_or(true),
+        };
+        let mut layers: Vec<Layer> = self
+            .streams
+            .iter()
+            .filter(|stream| stream.ssrc != 0)
+            .map(|stream| layer(stream.ssrc, Some(stream)))
+            .collect();
+        if !layers.iter().any(|layer| layer.ssrc == self.video_ssrc) {
+            layers.push(layer(self.video_ssrc, None));
+        }
+        layers.sort_by_key(|layer| layer.ssrc);
+        layers.dedup_by_key(|layer| layer.ssrc);
+        layers
+    }
 }
 
 #[derive(Deserialize)]
@@ -187,15 +224,10 @@ pub fn parse_text(text: &str) -> Result<Received, Error> {
         11 => Signal::Joined(read::<Users>(d)?.user_ids),
         12 => {
             let video: Video = read(d)?;
-            let mut streams: Vec<u32> = video.streams.iter().map(|stream| stream.ssrc).collect();
-            streams.push(video.video_ssrc);
-            streams.retain(|ssrc| video.video_ssrc != 0 && *ssrc != 0);
-            streams.sort_unstable();
-            streams.dedup();
             Signal::Video {
                 user: video.user_id,
                 audio: video.audio_ssrc,
-                streams,
+                layers: video.layers(),
             }
         }
         13 => Signal::Left(read::<User>(d)?.user_id),
@@ -266,6 +298,10 @@ pub fn binary(op: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 pub fn identify(config: &Config) -> String {
+    let kind = match config.purpose {
+        Purpose::Call => "video",
+        Purpose::Stream => "screen",
+    };
     message(
         0,
         &json!({
@@ -276,7 +312,7 @@ pub fn identify(config: &Config) -> String {
             "token": config.token,
             "max_dave_protocol_version": DAVE_VERSION,
             "video": true,
-            "streams": [{ "type": "video", "rid": "100", "quality": 100 }],
+            "streams": [{ "type": kind, "rid": "100", "quality": 100 }],
         }),
     )
 }
@@ -335,14 +371,31 @@ pub fn backend_version() -> String {
     message(16, &json!({}))
 }
 
-pub fn speaking(ssrc: u32) -> String {
-    message(5, &json!({ "speaking": 1, "delay": 0, "ssrc": ssrc }))
+pub fn speaking(ssrc: u32, on: bool) -> String {
+    message(
+        5,
+        &json!({ "speaking": u8::from(on), "delay": 0, "ssrc": ssrc }),
+    )
 }
 
-pub fn without_video<'a>(streams: impl IntoIterator<Item = &'a u32>) -> String {
-    let mut wants = Map::from_iter([("any".to_owned(), json!(100))]);
-    wants.extend(streams.into_iter().map(|ssrc| (ssrc.to_string(), json!(0))));
-    message(15, &Value::Object(wants))
+pub fn no_camera(ssrc: u32) -> String {
+    message(
+        12,
+        &json!({ "audio_ssrc": ssrc, "video_ssrc": 0, "rtx_ssrc": 0, "streams": [] }),
+    )
+}
+
+pub fn wants(wants: &Wants) -> String {
+    let mut data = json!({ "any": BEST });
+    if let Some(data) = data.as_object_mut() {
+        for (ssrc, quality) in &wants.quality {
+            data.insert(ssrc.to_string(), json!(quality));
+        }
+        if !wants.pixels.is_empty() {
+            data.insert("pixelCounts".to_owned(), json!(wants.pixels));
+        }
+    }
+    message(15, &data)
 }
 
 pub fn ready_for_transition(id: u16) -> String {

@@ -101,6 +101,20 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         ),
         None => header.child(el().grow(1.0)),
     };
+    header = header.children(super::private_call::header_button(s, client, channel, p));
+    if channel.look == ChannelLook::Group {
+        let group = channel.id;
+        header = header.child(
+            icon_button(
+                "group-settings-button",
+                "Group settings",
+                &icons::SETTINGS,
+                32.0,
+                p,
+            )
+            .on_press(move |s: &mut State| s.open_group_edit(group)),
+        );
+    }
     header = header.child(
         icon_button("pins-button", "Pinned messages", &icons::PIN, 32.0, p)
             .on_press(|s: &mut State| s.toggle_pins()),

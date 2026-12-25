@@ -141,6 +141,7 @@ impl Cache {
                         user: user.clone(),
                         roles: member.roles.clone(),
                         nick: member.nick.clone(),
+                        communication_disabled_until: None,
                         presence: None,
                     },
                 ));

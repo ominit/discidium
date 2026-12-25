@@ -16,7 +16,7 @@ use wreq::multipart::{Form, Part};
 
 use crate::endpoint::{Caller, Method, route_key};
 use crate::ratelimit::{Limiter, seconds};
-use crate::{Captcha, Endpoint};
+use crate::{Captcha, Check, Endpoint};
 
 const SLOWMODE_CODES: [u64; 2] = [20_016, 20_022];
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -69,6 +69,8 @@ pub enum Error {
         "Discord wants you to solve a CAPTCHA first. Do this once in the official Discord app, then try again here"
     )]
     Captcha(Box<Captcha>),
+    #[error("Discord wants a two-factor code for this")]
+    CheckNeeded(Box<Check>),
     #[error("Discord suspended this account. Log in on discord.com to see why")]
     Suspended,
     #[error("slow mode is on here. You can try again in {}", spoken(*.retry_after))]
@@ -133,11 +135,19 @@ impl Client {
         &self.config.auth
     }
 
+    pub async fn execute(&self, endpoint: &Endpoint) -> Result<Response, Error> {
+        self.execute_with(endpoint, &[]).await
+    }
+
     #[expect(
         clippy::significant_drop_tightening,
         reason = "the bucket stays locked for the whole request so requests on one route go out one at a time"
     )]
-    pub async fn execute(&self, endpoint: &Endpoint) -> Result<Response, Error> {
+    pub async fn execute_with(
+        &self,
+        endpoint: &Endpoint,
+        answers: &[(&'static str, String)],
+    ) -> Result<Response, Error> {
         let caller = self.config.auth.caller();
         let method = endpoint.method(caller);
         let path = endpoint.path(caller);
@@ -146,6 +156,16 @@ impl Client {
             Caller::User => endpoint.context(),
             Caller::Bot => None,
         };
+        let mut extra = answers.to_vec();
+        if let Some(reason) = endpoint.reason() {
+            extra.push(("x-audit-log-reason", reason));
+        }
+        if let Some(context) = context {
+            extra.push((
+                "x-context-properties",
+                STANDARD.encode(serde_json::to_string(&context)?),
+            ));
+        }
         let bucket = self.limiter.bucket(route_key(method, &path));
         let mut bucket = bucket.lock().await;
         let mut attempt = 0;
@@ -163,13 +183,7 @@ impl Client {
                 sleep(wait).await;
             }
             let response = self
-                .send(
-                    method,
-                    &path,
-                    body.as_deref(),
-                    multipart(endpoint)?,
-                    context.as_ref(),
-                )
+                .send(method, &path, body.as_deref(), multipart(endpoint)?, &extra)
                 .await?;
             let status = response.status().as_u16();
             let headers = response.headers().clone();
@@ -239,7 +253,7 @@ impl Client {
         path: &str,
         body: Option<&str>,
         form: Option<Form>,
-        context: Option<&serde_json::Value>,
+        extra: &[(&'static str, String)],
     ) -> Result<wreq::Response, Error> {
         let method = match method {
             Method::Get => wreq::Method::GET,
@@ -254,14 +268,11 @@ impl Client {
             .transport
             .api(method, &url)
             .header(AUTHORIZATION, self.config.auth.header());
-        for (name, value) in (self.config.headers)()? {
+        for (name, value) in (self.config.headers)()?
+            .into_iter()
+            .chain(extra.iter().cloned())
+        {
             request = request.header(name, value);
-        }
-        if let Some(context) = context {
-            request = request.header(
-                "x-context-properties",
-                STANDARD.encode(serde_json::to_string(context)?),
-            );
         }
         if let Some(body) = body {
             request = request
@@ -279,6 +290,11 @@ pub fn failure(status: u16, text: &str) -> Error {
     let api: Option<ApiError> = serde_json::from_str(text).ok();
     if status == 400 && api.as_ref().is_some_and(|api| api.captcha_key.is_some()) {
         return Error::Captcha(serde_json::from_str(text).unwrap_or_default());
+    }
+    if status == 401
+        && let Some(check) = Check::required(text)
+    {
+        return Error::CheckNeeded(Box::new(check));
     }
     let Some(api) = api else {
         return Error::Api {
@@ -342,24 +358,19 @@ fn spoken(wait: Duration) -> String {
 }
 
 fn multipart(endpoint: &Endpoint) -> Result<Option<Form>, Error> {
-    let Endpoint::UploadMessage { message, files, .. } = endpoint else {
+    let Some((payload, files)) = endpoint.form()? else {
         return Ok(None);
     };
-    let mut payload = serde_json::to_value(message)?;
-    let attachments: Vec<serde_json::Value> = files
-        .iter()
-        .enumerate()
-        .map(|(index, file)| serde_json::json!({"id": index, "filename": file.name}))
-        .collect();
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("attachments".to_owned(), attachments.into());
-    }
     let mut form = Form::new().text("payload_json", payload.to_string());
     for (index, file) in files.iter().enumerate() {
-        form = form.part(
-            format!("files[{index}]"),
-            Part::bytes(file.bytes.clone()).file_name(file.name.clone()),
-        );
+        let mut part = Part::bytes(file.bytes.clone()).file_name(file.name.clone());
+        if payload
+            .pointer(&format!("/attachments/{index}/waveform"))
+            .is_some()
+        {
+            part = part.mime_str("audio/ogg")?;
+        }
+        form = form.part(format!("files[{index}]"), part);
     }
     Ok(Some(form))
 }

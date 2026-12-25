@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use discidium_core::model::Poll;
 use serde_json::Value;
 
-use super::media::media_preview;
+use super::media::{lightbox, media_preview};
 use super::*;
 use crate::images::{AVATAR_PT, EMOJI_PT};
 
@@ -12,7 +12,7 @@ const STICKER_PT: f32 = 160.0;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ComponentItem {
     Text(Rendered),
-    Media(Vec<Preview>),
+    Media(Vec<(Preview, Option<Lightbox>)>),
     Buttons(Vec<ButtonItem>),
     Select {
         placeholder: String,
@@ -60,13 +60,28 @@ pub struct ButtonItem {
 pub struct PollItem {
     pub question: String,
     pub answers: Vec<PollAnswerItem>,
-    pub footer: String,
+    pub votes: String,
+    pub time: String,
     pub open: bool,
+    pub several: bool,
+}
+
+impl PollItem {
+    pub fn voted(&self) -> bool {
+        self.answers.iter().any(|answer| answer.mine)
+    }
+
+    pub fn is_winner(&self, answer: &PollAnswerItem) -> bool {
+        let most = self.answers.iter().map(|answer| answer.count).max();
+        !self.open && answer.count > 0 && Some(answer.count) == most
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PollAnswerItem {
     pub id: u32,
+    pub emoji: Option<String>,
+    pub image: Option<String>,
     pub label: String,
     pub count: u32,
     pub percent: u8,
@@ -86,64 +101,55 @@ pub(super) fn poll_item(poll: &Poll, now_ms: u64) -> PollItem {
         .iter()
         .map(|answer| {
             let (count, mine) = poll.votes(answer.answer_id);
-            let emoji = answer
-                .poll_media
-                .emoji
-                .as_ref()
-                .and_then(|emoji| match (&emoji.name, emoji.id) {
-                    (Some(name), None) => Some(format!("{name} ")),
-                    (Some(name), Some(_)) => Some(format!(":{name}: ")),
-                    (None, _) => None,
-                })
-                .unwrap_or_default();
+            let emoji = answer.poll_media.emoji.as_ref();
+            let image = emoji.and_then(|emoji| {
+                let id = emoji.id?;
+                Some(markdown::Emoji::url_for(id.get(), emoji.animated))
+            });
             let share = u64::from(count) * 100 / u64::from(total.max(1));
             PollAnswerItem {
                 id: answer.answer_id,
-                label: emoji + answer.poll_media.text.as_deref().unwrap_or_default(),
+                emoji: emoji
+                    .filter(|emoji| emoji.id.is_none())
+                    .and_then(|emoji| emoji.name.clone()),
+                image,
+                label: answer.poll_media.text.clone().unwrap_or_default(),
                 count,
                 percent: u8::try_from(share).unwrap_or(100),
                 mine,
             }
         })
         .collect();
-    let votes = match total {
-        1 => "1 vote".to_owned(),
-        total => format!("{total} votes"),
-    };
-    let state = match ends {
+    let time = match ends {
         _ if !open => "Poll closed".to_owned(),
         Some(ends) => time_left(ends.saturating_sub(now_ms)),
         None => "No end date".to_owned(),
     };
-    let several = if poll.allow_multiselect && open {
-        "Pick one or more. "
-    } else {
-        ""
-    };
     PollItem {
         question: poll.question.text.clone().unwrap_or_default(),
         answers,
-        footer: format!("{several}{votes}, {}", lowercase_first(&state)),
+        votes: votes(total),
+        time,
         open,
+        several: poll.allow_multiselect,
     }
 }
 
-fn lowercase_first(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_lowercase().chain(letters).collect()
-    })
+pub fn votes(count: u32) -> String {
+    match count {
+        1 => "1 vote".to_owned(),
+        count => format!("{count} votes"),
+    }
 }
 
 fn time_left(left_ms: u64) -> String {
     let minutes = left_ms.div_ceil(60_000);
     let (amount, unit) = match minutes {
-        0..60 => (minutes, "minute"),
-        60..1440 => (minutes / 60, "hour"),
-        _ => (minutes / 1440, "day"),
+        0..60 => (minutes, "m"),
+        60..1440 => (minutes / 60, "h"),
+        _ => (minutes / 1440, "d"),
     };
-    let plural = if amount == 1 { "" } else { "s" };
-    format!("{amount} {unit}{plural} left")
+    format!("{amount}{unit} left")
 }
 
 pub(super) fn component_items(components: &[Value], names: &Names<'_>) -> Vec<ComponentItem> {
@@ -196,7 +202,12 @@ fn component_item(component: &Value, names: &Names<'_>) -> Option<ComponentItem>
                 .get("items")?
                 .as_array()?
                 .iter()
-                .filter_map(|item| media_preview(item.get("media")?))
+                .filter_map(|item| {
+                    let media = item.get("media")?;
+                    let name = item.get("description").and_then(Value::as_str);
+                    let picture = lightbox(media, None, name.unwrap_or("Picture"));
+                    Some((media_preview(media)?, picture))
+                })
                 .collect(),
         ),
         13 => ComponentItem::File {
@@ -284,7 +295,7 @@ impl ComponentItem {
     fn contents<'a>(&'a self, texts: &mut Vec<&'a Rendered>, previews: &mut Vec<&'a Preview>) {
         match self {
             Self::Text(rendered) => texts.push(rendered),
-            Self::Media(media) => previews.extend(media),
+            Self::Media(media) => previews.extend(media.iter().map(|(preview, _)| preview)),
             Self::Section {
                 items, thumbnail, ..
             } => {
@@ -310,10 +321,17 @@ impl MessageItem {
         self.own || channel.can_moderate
     }
 
-    pub const fn editable(&self) -> bool {
+    pub fn is_voice(&self) -> bool {
+        self.attachments
+            .iter()
+            .any(|item| item.sound.as_ref().is_some_and(|sound| sound.voice))
+    }
+
+    pub fn editable(&self) -> bool {
         self.own
             && !self.forwarded
             && self.poll.is_none()
+            && !self.is_voice()
             && self.system.is_none()
             && matches!(self.delivery, Delivery::Sent)
     }
@@ -340,7 +358,13 @@ impl MessageItem {
         let reactions = self
             .reactions
             .iter()
-            .filter_map(|reaction| Some((Cow::Borrowed(reaction.image.as_deref()?), EMOJI_PT)));
+            .filter_map(|reaction| Some((Cow::Borrowed(reaction.image.as_deref()?), EMOJI_PT)))
+            .chain(
+                self.poll
+                    .iter()
+                    .flat_map(|poll| &poll.answers)
+                    .filter_map(|answer| Some((Cow::Borrowed(answer.image.as_deref()?), EMOJI_PT))),
+            );
         let stickers = self
             .stickers
             .iter()

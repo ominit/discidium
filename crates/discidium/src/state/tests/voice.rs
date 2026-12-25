@@ -35,7 +35,7 @@ fn clicking_a_voice_channel_joins_it() {
     assert!(h.texts().iter().any(|text| text == "Voice connected"));
     assert!(h.texts().iter().any(|text| text == "Lounge in Rust Corner"));
     h.frames_until(|rt| rt.find("caller-1000").is_some());
-    assert!(h.rt.find("caller-1001").is_some());
+    assert!(h.rt.find("caller-1002").is_some());
     h.click("channel-2201");
     h.click("leave-call");
     h.frames_until(|rt| rt.find("caller-1000").is_none());
@@ -116,14 +116,14 @@ fn shows_who_is_talking() {
 #[test]
 fn each_person_has_their_own_volume() {
     let mut h = in_lounge();
-    h.click("caller-1001");
+    h.click("caller-1002");
     h.frames_until(|rt| rt.find("profile-volume").is_some());
     h.click("profile-volume");
-    let volume = h.state().volume_of(UserId::new(1001));
+    let volume = h.state().volume_of(UserId::new(1002));
     assert_eq!(volume, 100);
-    h.change(|state| state.set_volume(UserId::new(1001), 40));
-    let audio = h.state().settings.voice.audio(64_000, false);
-    assert!((audio.volumes[&UserId::new(1001)] - 0.4).abs() < 0.001);
+    h.change(|state| state.set_volume(UserId::new(1002), 40));
+    let audio = h.state().settings.voice.audio(64_000, false, true);
+    assert!((audio.volumes[&UserId::new(1002)] - 0.4).abs() < 0.001);
     assert!(h.rt.find("profile-volume").is_some());
 }
 

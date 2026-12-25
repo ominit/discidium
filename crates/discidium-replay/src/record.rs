@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use discidium_model::traffic::{Tap, Traffic};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ const SECRET_KEYS: &[&str] = &[
     "ticket",
     "upload_url",
 ];
+const PLAYED_FOR_MS: u64 = (47 * 60 + 12) * 1000;
 const REDACTED: &str = "<redacted>";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,7 +162,31 @@ pub enum LoadError {
 
 impl Recording {
     pub fn demo() -> Self {
-        Self::parse(include_str!("../fixtures/demo.jsonl")).unwrap_or_default()
+        let mut demo = Self::parse(include_str!("../fixtures/demo.jsonl")).unwrap_or_default();
+        demo.start_activities_now();
+        demo
+    }
+
+    fn start_activities_now(&mut self) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs() * 1000);
+        for entry in &mut self.entries {
+            let Entry::GatewayReceived { payload } = entry else {
+                continue;
+            };
+            let friends = payload
+                .pointer_mut("/d/merged_presences/friends")
+                .and_then(Value::as_array_mut);
+            for friend in friends.into_iter().flatten() {
+                let activities = friend.get_mut("activities").and_then(Value::as_array_mut);
+                for activity in activities.into_iter().flatten() {
+                    if let Some(start) = activity.pointer_mut("/timestamps/start") {
+                        *start = now.saturating_sub(PLAYED_FOR_MS).into();
+                    }
+                }
+            }
+        }
     }
 
     pub fn parse(text: &str) -> Result<Self, LoadError> {

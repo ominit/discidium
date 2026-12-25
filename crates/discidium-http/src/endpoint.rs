@@ -3,6 +3,8 @@ use std::fmt::Write as _;
 use discidium_model::{ChannelId, GuildId, MessageId};
 use serde::{Deserialize, Serialize};
 
+use crate::CheckMethod;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Method {
     Get,
@@ -47,11 +49,15 @@ pub struct MessageReference {
     pub channel_id: ChannelId,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UploadedFile {
     pub id: String,
     pub filename: String,
     pub uploaded_filename: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,6 +79,8 @@ pub struct CreateMessage {
     pub attachments: Vec<UploadedFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sticker_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Box<serde_json::Value>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -90,6 +98,25 @@ impl std::fmt::Debug for Upload {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewPost {
+    pub title: String,
+    pub tags: Vec<discidium_model::Id<discidium_model::ForumTag>>,
+    pub message: CreateMessage,
+}
+
+impl NewPost {
+    fn body(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.title,
+            "auto_archive_duration": POST_ARCHIVE_MINUTES,
+            "applied_tags": self.tags,
+            "message": self.message,
+        })
+    }
+}
+
+const POST_ARCHIVE_MINUTES: u32 = 4320;
 const GIF_FORMAT: &str = "webm";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +141,7 @@ pub enum Endpoint {
     },
     UploadMessage {
         channel: ChannelId,
-        message: CreateMessage,
+        message: Box<CreateMessage>,
         files: Vec<Upload>,
     },
     CreateAttachment {
@@ -184,6 +211,10 @@ pub enum Endpoint {
         channel: ChannelId,
         message: MessageId,
     },
+    ExpirePoll {
+        channel: ChannelId,
+        message: MessageId,
+    },
     VotePoll {
         channel: ChannelId,
         message: MessageId,
@@ -208,8 +239,22 @@ pub enum Endpoint {
     CloseDm {
         channel: ChannelId,
     },
+    GetCall {
+        channel: ChannelId,
+    },
+    RingCall {
+        channel: ChannelId,
+        recipients: Option<Vec<discidium_model::UserId>>,
+    },
+    StopRinging {
+        channel: ChannelId,
+        recipients: Option<Vec<discidium_model::UserId>>,
+    },
     GetCommands {
         scope: CommandScope,
+    },
+    StickerPacks {
+        locale: &'static str,
     },
     GifCategories {
         locale: &'static str,
@@ -225,10 +270,40 @@ pub enum Endpoint {
         id: String,
         query: String,
     },
+    EditGroup {
+        group: ChannelId,
+        changes: serde_json::Value,
+    },
+    AddToGroup {
+        group: ChannelId,
+        user: discidium_model::UserId,
+    },
+    RemoveFromGroup {
+        group: ChannelId,
+        user: discidium_model::UserId,
+    },
+    GetNote {
+        user: discidium_model::UserId,
+    },
+    SetNote {
+        user: discidium_model::UserId,
+        note: String,
+    },
+    EditAccount {
+        guild: Option<GuildId>,
+        changes: serde_json::Value,
+    },
+    EditProfile {
+        guild: Option<GuildId>,
+        changes: serde_json::Value,
+    },
     GetMentions,
     GetProfile {
         user: discidium_model::UserId,
         guild: Option<GuildId>,
+    },
+    GetUser {
+        user: discidium_model::UserId,
     },
     GetInvite {
         code: String,
@@ -248,6 +323,7 @@ pub enum Endpoint {
     UpdateSettingsProto {
         kind: u8,
         settings: String,
+        based_on: Option<u32>,
     },
     SearchGuild {
         guild: GuildId,
@@ -273,6 +349,23 @@ pub enum Endpoint {
     RemoveRelationship {
         user: discidium_model::UserId,
     },
+    Server {
+        request: ServerRequest,
+        reason: Option<String>,
+    },
+    CreatePost {
+        channel: ChannelId,
+        post: Box<NewPost>,
+        files: Vec<Upload>,
+    },
+    FinishCheck {
+        ticket: String,
+        method: CheckMethod,
+        code: String,
+    },
+    TextCheckCode {
+        ticket: String,
+    },
     Raw {
         method: Method,
         path: String,
@@ -286,11 +379,15 @@ impl Endpoint {
             Self::CurrentUser
             | Self::CurrentApplication
             | Self::GetChannel { .. }
+            | Self::GetCall { .. }
             | Self::GetSettingsProto { .. }
             | Self::GetMessages { .. }
             | Self::GetGuildChannels { .. }
             | Self::GetInvite { .. }
             | Self::GetProfile { .. }
+            | Self::GetUser { .. }
+            | Self::GetNote { .. }
+            | Self::StickerPacks { .. }
             | Self::GifCategories { .. }
             | Self::TrendingGifs { .. }
             | Self::SearchGifs { .. }
@@ -304,6 +401,8 @@ impl Endpoint {
             | Self::SearchGuild { .. }
             | Self::SearchChannel { .. } => Method::Get,
             Self::SelectGif { .. }
+            | Self::RingCall { .. }
+            | Self::StopRinging { .. }
             | Self::RequestFriend { .. }
             | Self::Interact { .. }
             | Self::CreateMessage { .. }
@@ -314,11 +413,20 @@ impl Endpoint {
             | Self::MarkUnread { .. }
             | Self::JoinInvite { .. }
             | Self::StartThread { .. }
-            | Self::AckBulk { .. } => Method::Post,
+            | Self::AckBulk { .. }
+            | Self::ExpirePoll { .. }
+            | Self::FinishCheck { .. }
+            | Self::CreatePost { .. }
+            | Self::TextCheckCode { .. } => Method::Post,
             Self::EditMessage { .. }
+            | Self::EditGroup { .. }
+            | Self::EditAccount { .. }
+            | Self::EditProfile { .. }
             | Self::UpdateGuildSettings { .. }
             | Self::UpdateSettingsProto { .. } => Method::Patch,
             Self::AddReaction { .. }
+            | Self::AddToGroup { .. }
+            | Self::SetNote { .. }
             | Self::AcceptFriend { .. }
             | Self::BlockUser { .. }
             | Self::VotePoll { .. }
@@ -329,11 +437,13 @@ impl Endpoint {
             },
             Self::OpenDm { .. } => Method::Post,
             Self::DeleteMessage { .. }
+            | Self::RemoveFromGroup { .. }
             | Self::UnpinMessage { .. }
             | Self::RemoveReaction { .. }
             | Self::RemoveRelationship { .. }
             | Self::CloseDm { .. }
             | Self::LeaveGuild { .. } => Method::Delete,
+            Self::Server { request, .. } => request.method(),
             Self::Raw { method, .. } => *method,
         }
     }
@@ -367,6 +477,11 @@ impl Endpoint {
             | Self::MarkUnread { channel, message } => {
                 format!("/channels/{channel}/messages/{message}/ack")
             }
+            Self::GetCall { channel } => format!("/channels/{channel}/call"),
+            Self::RingCall { channel, .. } => format!("/channels/{channel}/call/ring"),
+            Self::StopRinging { channel, .. } => {
+                format!("/channels/{channel}/call/stop-ringing")
+            }
             Self::CloseDm { channel } => format!("/channels/{channel}?silent=false"),
             Self::LeaveGuild { guild } => format!("/users/@me/guilds/{guild}"),
             Self::GetCommands { scope } => match scope {
@@ -376,6 +491,7 @@ impl Endpoint {
                 }
                 CommandScope::User => "/users/@me/application-command-index".to_owned(),
             },
+            Self::StickerPacks { locale } => format!("/sticker-packs?locale={locale}"),
             Self::GifCategories { locale } => {
                 format!("/gifs/trending?locale={locale}&media_format={GIF_FORMAT}")
             }
@@ -387,6 +503,21 @@ impl Endpoint {
                 percent_encode(query)
             ),
             Self::SelectGif { .. } => "/gifs/select".to_owned(),
+            Self::EditGroup { group, .. } => format!("/channels/{group}"),
+            Self::AddToGroup { group, user } | Self::RemoveFromGroup { group, user } => {
+                format!("/channels/{group}/recipients/{user}")
+            }
+            Self::GetNote { user } | Self::SetNote { user, .. } => {
+                format!("/users/@me/notes/{user}")
+            }
+            Self::EditAccount { guild, .. } => match guild {
+                Some(guild) => format!("/guilds/{guild}/members/@me"),
+                None => "/users/@me".to_owned(),
+            },
+            Self::EditProfile { guild, .. } => match guild {
+                Some(guild) => format!("/guilds/{guild}/profile/@me"),
+                None => "/users/@me/profile".to_owned(),
+            },
             Self::GetMentions => "/users/@me/mentions?limit=25&roles=true&everyone=true".to_owned(),
             Self::GetProfile { user, guild } => {
                 let mut path = format!(
@@ -397,6 +528,7 @@ impl Endpoint {
                 }
                 path
             }
+            Self::GetUser { user } => format!("/users/{user}"),
             Self::GetInvite { code } => format!(
                 "/invites/{0}?inputValue={0}&with_counts=true&with_expiration=true&with_permissions=true",
                 percent_encode(code)
@@ -458,6 +590,9 @@ impl Endpoint {
             Self::RequestFriend { .. } => "/users/@me/relationships".to_owned(),
             Self::AckBulk { .. } => "/read-states/ack-bulk".to_owned(),
             Self::GetPins { channel } => format!("/channels/{channel}/messages/pins?limit=50"),
+            Self::ExpirePoll { channel, message } => {
+                format!("/channels/{channel}/polls/{message}/expire")
+            }
             Self::VotePoll {
                 channel, message, ..
             } => format!("/channels/{channel}/polls/{message}/answers/@me"),
@@ -493,6 +628,12 @@ impl Endpoint {
                 percent_encode(content)
             ),
             Self::UpdateGuildSettings { .. } => "/users/@me/guilds/settings".to_owned(),
+            Self::Server { request, .. } => request.path(),
+            Self::FinishCheck { .. } => "/mfa/finish".to_owned(),
+            Self::CreatePost { channel, .. } => {
+                format!("/channels/{channel}/threads?use_nested_fields=true")
+            }
+            Self::TextCheckCode { .. } => "/auth/mfa/sms/send".to_owned(),
             Self::Raw { path, .. } => path.clone(),
         }
     }
@@ -504,6 +645,12 @@ impl Endpoint {
                 serde_json::to_string(&serde_json::json!({ "answer_ids": answers })).map(Some)
             }
             Self::Interact { interaction } => serde_json::to_string(interaction).map(Some),
+            Self::SetNote { note, .. } => {
+                serde_json::to_string(&serde_json::json!({ "note": note })).map(Some)
+            }
+            Self::EditGroup { changes, .. }
+            | Self::EditAccount { changes, .. }
+            | Self::EditProfile { changes, .. } => serde_json::to_string(changes).map(Some),
             Self::CreateAttachment {
                 id, filename, size, ..
             } => {
@@ -534,7 +681,22 @@ impl Endpoint {
             Self::JoinInvite { session, .. } => {
                 serde_json::to_string(&serde_json::json!({ "session_id": session })).map(Some)
             }
-            Self::JoinThread { .. } | Self::CloseDm { .. } => Ok(None),
+            Self::AddToGroup { .. }
+            | Self::RemoveFromGroup { .. }
+            | Self::GetNote { .. }
+            | Self::JoinThread { .. }
+            | Self::CloseDm { .. }
+            | Self::GetCall { .. } => Ok(None),
+            Self::RingCall { recipients, .. } => {
+                serde_json::to_string(&serde_json::json!({ "recipients": recipients })).map(Some)
+            }
+            Self::StopRinging { recipients, .. } => match recipients {
+                Some(recipients) => {
+                    serde_json::to_string(&serde_json::json!({ "recipients": recipients }))
+                        .map(Some)
+                }
+                None => Ok(Some("{}".to_owned())),
+            },
             Self::StartThread {
                 name, announcement, ..
             } => {
@@ -552,8 +714,14 @@ impl Endpoint {
             Self::SelectGif { id, query } => {
                 serde_json::to_string(&serde_json::json!({ "id": id, "q": query })).map(Some)
             }
-            Self::UpdateSettingsProto { settings, .. } => {
-                serde_json::to_string(&serde_json::json!({ "settings": settings })).map(Some)
+            Self::UpdateSettingsProto {
+                settings, based_on, ..
+            } => {
+                let mut body = serde_json::json!({ "settings": settings });
+                if let (Some(version), Some(body)) = (based_on, body.as_object_mut()) {
+                    body.insert("required_data_version".to_owned(), (*version).into());
+                }
+                serde_json::to_string(&body).map(Some)
             }
 
             Self::AcceptFriend { .. } => {
@@ -592,6 +760,25 @@ impl Endpoint {
             Self::EditMessage { content, .. } => {
                 serde_json::to_string(&serde_json::json!({ "content": content })).map(Some)
             }
+            Self::Server { request, .. } => request
+                .body()
+                .map(|body| serde_json::to_string(&body))
+                .transpose(),
+            Self::CreatePost { files, .. } if !files.is_empty() => Ok(None),
+            Self::CreatePost { post, .. } => serde_json::to_string(&post.body()).map(Some),
+            Self::FinishCheck {
+                ticket,
+                method,
+                code,
+            } => serde_json::to_string(&serde_json::json!({
+                "ticket": ticket,
+                "mfa_type": method.name(),
+                "data": code,
+            }))
+            .map(Some),
+            Self::TextCheckCode { ticket } => {
+                serde_json::to_string(&serde_json::json!({ "ticket": ticket })).map(Some)
+            }
             Self::Raw {
                 body: Some(body), ..
             } => serde_json::to_string(body).map(Some),
@@ -612,6 +799,9 @@ impl Endpoint {
             | Self::UnpinMessage { .. }
             | Self::GetInvite { .. }
             | Self::GetProfile { .. }
+            | Self::GetUser { .. }
+            | Self::ExpirePoll { .. }
+            | Self::StickerPacks { .. }
             | Self::GifCategories { .. }
             | Self::TrendingGifs { .. }
             | Self::SearchGifs { .. }
@@ -630,6 +820,7 @@ impl Endpoint {
     pub fn context(&self) -> Option<serde_json::Value> {
         match self {
             Self::JoinInvite { context, .. } => Some(context.clone()),
+            Self::Server { request, .. } => request.context(),
             Self::AcceptFriend { .. }
             | Self::BlockUser { .. }
             | Self::RemoveRelationship { .. } => Some(serde_json::json!({ "location": "Friends" })),
@@ -649,6 +840,13 @@ impl Endpoint {
             | Self::TriggerTyping { .. }
             | Self::UploadMessage { .. }
             | Self::AckMessage { .. }
+            | Self::EditGroup { .. }
+            | Self::AddToGroup { .. }
+            | Self::RemoveFromGroup { .. }
+            | Self::GetNote { .. }
+            | Self::SetNote { .. }
+            | Self::EditAccount { .. }
+            | Self::EditProfile { .. }
             | Self::EditMessage { .. }
             | Self::DeleteMessage { .. }
             | Self::GetReactors { .. }
@@ -657,6 +855,7 @@ impl Endpoint {
             | Self::GetGuildChannels { .. }
             | Self::JoinThread { .. }
             | Self::StartThread { .. }
+            | Self::ExpirePoll { .. }
             | Self::VotePoll { .. }
             | Self::Interact { .. }
             | Self::GetPins { .. }
@@ -667,8 +866,13 @@ impl Endpoint {
             | Self::MarkUnread { .. }
             | Self::LeaveGuild { .. }
             | Self::CloseDm { .. }
+            | Self::GetCall { .. }
+            | Self::RingCall { .. }
+            | Self::StopRinging { .. }
             | Self::GetInvite { .. }
             | Self::GetProfile { .. }
+            | Self::GetUser { .. }
+            | Self::StickerPacks { .. }
             | Self::GifCategories { .. }
             | Self::TrendingGifs { .. }
             | Self::SearchGifs { .. }
@@ -680,7 +884,58 @@ impl Endpoint {
             | Self::SearchChannel { .. }
             | Self::AckBulk { .. }
             | Self::UpdateGuildSettings { .. }
+            | Self::FinishCheck { .. }
+            | Self::CreatePost { .. }
+            | Self::TextCheckCode { .. }
             | Self::Raw { .. } => None,
+        }
+    }
+
+    pub(crate) fn form(&self) -> serde_json::Result<Option<(serde_json::Value, &[Upload])>> {
+        let (mut payload, files, known) = if let Self::UploadMessage { message, files, .. } = self {
+            (
+                serde_json::to_value(message)?,
+                files,
+                Some(&message.attachments),
+            )
+        } else if let Self::CreatePost { post, files, .. } = self
+            && !files.is_empty()
+        {
+            (post.body(), files, None)
+        } else {
+            return Ok(None);
+        };
+        let attachments: Vec<serde_json::Value> = files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| {
+                let mut described = serde_json::json!({"id": index, "filename": file.name});
+                if let Some(known) = known.and_then(|known| known.get(index))
+                    && let (Some(waveform), Some(described)) =
+                        (&known.waveform, described.as_object_mut())
+                {
+                    described.insert("duration_secs".to_owned(), known.duration_secs.into());
+                    described.insert("waveform".to_owned(), waveform.as_str().into());
+                }
+                described
+            })
+            .collect();
+        let holder = if known.is_none() {
+            payload.get_mut("message")
+        } else {
+            Some(&mut payload)
+        };
+        if let Some(message) = holder.and_then(serde_json::Value::as_object_mut) {
+            message.insert("attachments".to_owned(), attachments.into());
+        }
+        Ok(Some((payload, files)))
+    }
+
+    pub fn reason(&self) -> Option<String> {
+        if let Self::Server { reason, .. } = self {
+            reason.as_deref().and_then(server::encoded_reason)
+        } else {
+            None
         }
     }
 }
@@ -718,6 +973,11 @@ pub fn route_key(method: Method, path: &str) -> String {
     }
     key
 }
+
+mod server;
+pub use server::{
+    BANS_PAGE, ChannelPlace, MemberChange, MovedTo, NewChannel, NewInvite, ServerRequest,
+};
 
 #[cfg(test)]
 mod tests;

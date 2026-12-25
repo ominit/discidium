@@ -118,6 +118,7 @@ impl Cache {
             self.users.insert(user.id, user.clone());
         }
         if let Some(id) = member.id() {
+            self.note_time_out(guild, id, member.communication_disabled_until.as_ref());
             self.guild_members.insert(
                 (guild, id),
                 GuildMember {
@@ -176,6 +177,11 @@ impl Cache {
                 nick: member.nick.clone(),
                 roles: member.roles.clone(),
             },
+        );
+        self.note_time_out(
+            guild,
+            member.user.id,
+            member.communication_disabled_until.as_ref(),
         );
         if let Some(presence) = &member.presence {
             let entry = self

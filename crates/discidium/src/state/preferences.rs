@@ -1,4 +1,7 @@
+use rune::{Drag, Phase};
+
 use super::*;
+use crate::settings::SIDEBAR_WIDTH;
 
 const IDLE_CHOICES: [u64; 5] = [1, 5, 10, 15, 30];
 
@@ -56,6 +59,23 @@ impl State {
                 self.inbox_tx.clone(),
                 Arc::clone(&self.backend.wake),
             );
+        }
+    }
+
+    pub fn resize_sidebar(&mut self, drag: &Drag, width: f32) {
+        let width = (0..=u16::MAX).find(|points| f32::from(*points) >= width);
+        match drag.phase {
+            Phase::Down if drag.clicks == 2 => {
+                self.change_settings(|settings| settings.sidebar_width = SIDEBAR_WIDTH);
+            }
+            Phase::Down => {}
+            Phase::Move => self.resizing = width,
+            Phase::Up => {
+                let chosen = self.resizing.take().filter(|_| !drag.cancelled());
+                if let Some(chosen) = chosen {
+                    self.change_settings(|settings| settings.sidebar_width = chosen);
+                }
+            }
         }
     }
 

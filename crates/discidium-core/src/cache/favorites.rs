@@ -14,7 +14,10 @@ impl Cache {
         self.favorite_gifs = Some(gifs);
     }
 
-    pub(super) fn update_favorite_gifs(&mut self, update: &SettingsProtoUpdate) {
+    pub(super) fn update_frecency(&mut self, update: &SettingsProtoUpdate) {
+        if self.emoji_uses_loaded() {
+            self.set_emoji_uses(&update.settings.proto, update.partial);
+        }
         if self.favorite_gifs.is_none() {
             return;
         }

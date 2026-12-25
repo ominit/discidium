@@ -8,7 +8,7 @@ use crate::format::elapsed;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
-use crate::snapshot::{FriendItem, FriendsTab, Playing};
+use crate::snapshot::{Doing, FriendItem, FriendsTab, Playing};
 use crate::state::{ClientScreen, ContextTarget, Spot, State, unix_ms};
 
 fn tab(label: &str, count: usize, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
@@ -326,7 +326,7 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
                 .fill(p.selected)
                 .child(
                     icon(
-                        if playing.listening {
+                        if playing.doing == Doing::Listening {
                             &icons::MUSIC
                         } else {
                             &icons::CONSOLE

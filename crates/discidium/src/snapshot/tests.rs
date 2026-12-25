@@ -211,6 +211,16 @@ fn read_only_channels_block_the_composer() {
         )
         .unwrap(),
     );
+    cache.apply(
+        &discidium_core::model::gateway::Event::parse(
+            "GUILD_UPDATE",
+            &serde_json::value::RawValue::from_string(
+                r#"{"id":"2000","owner_id":"1001"}"#.to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    );
     let view = |id: u64| {
         build(
             &cache,
@@ -258,11 +268,7 @@ fn describes_system_messages_and_stickers() {
         .collect();
     assert_eq!(
         last_three,
-        [
-            ("[Sticker: dance]", 0),
-            ("", 1),
-            ("linus joined the server.", 0)
-        ]
+        [("", 1), ("", 1), ("linus joined the server.", 0)]
     );
 }
 
@@ -464,4 +470,57 @@ fn a_thread_opens_with_the_message_it_started_from() {
     let shown = rows(&cache);
     assert_eq!(shown[1].id, MessageId::new(9001));
     assert_eq!(shown[1].content, "the parser is slow");
+}
+
+#[test]
+fn a_video_shows_a_still_picture_and_opens_outside() {
+    let attachment = serde_json::from_value(serde_json::json!({
+        "id": "1", "filename": "clip.mp4", "content_type": "video/mp4", "size": 10,
+        "url": "https://cdn.discordapp.com/attachments/1/2/clip.mp4?ex=1",
+        "proxy_url": "https://media.discordapp.net/attachments/1/2/clip.mp4?ex=1",
+        "width": 1920, "height": 1080,
+    }))
+    .unwrap();
+    let item = attachment_item(&attachment, false);
+    assert!(item.video && item.full.is_none() && item.sound.is_none());
+    assert_eq!(
+        item.preview.unwrap().url,
+        "https://media.discordapp.net/attachments/1/2/clip.mp4?ex=1&width=800&height=450&format=webp"
+    );
+}
+
+#[test]
+fn an_ended_poll_names_its_winner() {
+    let line = |fields: serde_json::Value| {
+        let mut cache = demo::cache(&Recording::demo());
+        let message = serde_json::json!({
+            "id": "7000", "channel_id": "2101", "content": "", "timestamp": "", "type": 46,
+            "author": {"id": "1001", "username": "ada", "global_name": "Ada"},
+            "embeds": [{"type": "poll_result", "fields": fields}],
+        });
+        let raw = serde_json::value::RawValue::from_string(message.to_string()).unwrap();
+        let event = discidium_core::model::gateway::Event::parse("MESSAGE_CREATE", &raw);
+        cache.apply(&event.unwrap());
+        let place = Place::Guild(GuildId::new(2000));
+        let focus = Focus::at(place, Some(ChannelId::new(2101)));
+        let view = build(&cache, &focus, Instant::now(), &ZonedDateTime::now());
+        view.channel.unwrap().messages.pop().unwrap().content
+    };
+    assert_eq!(
+        line(serde_json::json!([
+            {"name": "poll_question_text", "value": "Lunch?"},
+            {"name": "victor_answer_votes", "value": "3"},
+            {"name": "total_votes", "value": "4"},
+            {"name": "victor_answer_text", "value": "Soup"},
+            {"name": "victor_answer_emoji_name", "value": "🔥"},
+        ])),
+        "Ada's poll has ended: Lunch? The winner is 🔥 Soup with 75%."
+    );
+    assert_eq!(
+        line(serde_json::json!([
+            {"name": "poll_question_text", "value": "Lunch?"},
+            {"name": "total_votes", "value": "0"},
+        ])),
+        "Ada's poll has ended: Lunch? Nobody voted."
+    );
 }

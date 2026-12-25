@@ -71,3 +71,37 @@ fn long_links_stay_inside_the_chat() {
     let long = send("3172", format!("https://example.com/{}", "a".repeat(400)));
     assert!(long > short * 2.0, "{long} against {short}");
 }
+
+#[test]
+fn a_gif_moves_opens_large_and_can_show_its_link() {
+    let mut h = in_general();
+    let link = "https://example.com/gifs/cat";
+    let media = |ending: &str, side: u32| {
+        let url = format!("https://example.invalid/cat.{ending}");
+        json!({"url": url, "proxy_url": url, "width": side, "height": side})
+    };
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "3180", "channel_id": "2101", "type": 0, "timestamp": "", "content": link,
+            "author": {"id": "1001", "username": "ada"},
+            "embeds": [{
+                "type": "gifv", "url": link, "title": "Cat", "provider": {"name": "Klipy"},
+                "thumbnail": media("webp", 480), "video": media("mp4", 480),
+            }],
+        }),
+    );
+    h.frames_until(|rt| rt.find("picture-3180-0").is_some());
+    let shows_link = |h: &Harness| h.texts().iter().any(|text| text == link);
+    assert!(!shows_link(&h));
+    h.change(|state| state.change_settings(|settings| settings.media_links = true));
+    h.rt.frame(0.5);
+    assert!(shows_link(&h));
+
+    h.click("picture-3180-0");
+    h.frames_until(|rt| rt.find("lightbox").is_some());
+    let open = h.state().client().unwrap().lightbox.clone().unwrap();
+    assert_eq!((open.image.width, open.image.height), (480, 480));
+    assert!(open.image.url.contains("animated=true"), "{:?}", open.image);
+    assert_eq!(open.original.as_deref(), Some(link));
+}

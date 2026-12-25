@@ -46,6 +46,11 @@ pub enum ClientEvent {
     ProfileLoaded {
         user: discidium_model::UserId,
     },
+    PersonMessaged {
+        user: discidium_model::UserId,
+        content: String,
+        failure: Option<crate::SendFailure>,
+    },
     PinsLoaded {
         channel: ChannelId,
     },
@@ -55,9 +60,25 @@ pub enum ClientEvent {
     UploadFinished {
         channel: ChannelId,
     },
+    Server(crate::ServerEvent),
     CallChanged,
     CallEnded(crate::CallEnd),
+    CallAnswer {
+        channel: ChannelId,
+        answer: Result<bool, crate::CallRefusal>,
+    },
     FavoriteGifsChanged,
+    EmojiUsesChanged,
+    StickerPacksLoaded,
+    NoteLoaded {
+        user: discidium_model::UserId,
+    },
+    ProfileSaved {
+        problem: Option<String>,
+    },
+    PollSent {
+        problem: Option<String>,
+    },
     ConversationRestored {
         channel: ChannelId,
     },

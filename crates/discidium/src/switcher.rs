@@ -7,12 +7,22 @@ use rune::TextEdit;
 use crate::snapshot::{ChannelLook, channel_look};
 
 const LIMIT: usize = 8;
+const MOST_LISTED: usize = 100;
 const MOST_PEOPLE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Channel(ChannelId),
     Person(UserId),
+}
+
+impl Target {
+    pub fn key(self) -> String {
+        match self {
+            Self::Channel(channel) => format!("switch-{channel}"),
+            Self::Person(user) => format!("switch-person-{user}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,9 +161,6 @@ fn conversations(cache: &Cache, query: &str) -> Vec<Ranked> {
 }
 
 fn people(cache: &Cache, query: &str, most: usize) -> Vec<Ranked> {
-    if query.is_empty() {
-        return Vec::new();
-    }
     let talking: BTreeSet<UserId> = cache
         .private_channels()
         .into_iter()
@@ -232,17 +239,18 @@ fn sort(ranked: &mut [Ranked]) {
 pub fn search(cache: &Cache, query: &str, scope: Scope) -> Vec<Hit> {
     let only_people = query.trim().starts_with('@');
     let query = name_in(query).to_lowercase();
+    let limit = if only_people { MOST_LISTED } else { LIMIT };
     let mut ranked = conversations(cache, &query);
     if !only_people {
         ranked.extend(channels(cache, &query));
     }
     let people = match scope {
-        Scope::Everything if only_people => people(cache, &query, LIMIT),
-        Scope::Everything => people(cache, &query, MOST_PEOPLE),
-        Scope::ExistingConversations => Vec::new(),
+        Scope::Everything if only_people => people(cache, &query, limit),
+        Scope::Everything if !query.is_empty() => people(cache, &query, MOST_PEOPLE),
+        Scope::Everything | Scope::ExistingConversations => Vec::new(),
     };
     sort(&mut ranked);
-    ranked.truncate(LIMIT.saturating_sub(people.len()));
+    ranked.truncate(limit.saturating_sub(people.len()));
     ranked.extend(people);
     sort(&mut ranked);
     ranked.into_iter().map(|(_, _, _, hit)| hit).collect()

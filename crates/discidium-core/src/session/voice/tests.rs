@@ -1,5 +1,4 @@
 use discidium_replay::{FakeDiscord, FakeVoice, Recording};
-use serde_json::Value;
 
 use super::super::tests::{WAIT, config, connected, wait_for};
 use super::*;
@@ -9,7 +8,7 @@ const GUILD: GuildId = GuildId::new(2_000);
 const LOUNGE: ChannelId = ChannelId::new(2_201);
 
 #[derive(Default)]
-struct Ears {
+pub(in crate::session) struct Ears {
     frames: Mutex<Option<UnboundedSender<Frame>>>,
 }
 
@@ -23,7 +22,7 @@ impl CallAudio for Ears {
     fn leave(&self, _user: UserId) {}
 }
 
-fn voice_states(fake: &FakeDiscord) -> Vec<Value> {
+pub(in crate::session) fn voice_states(fake: &FakeDiscord) -> Vec<Value> {
     fake.sent()
         .into_iter()
         .filter(|payload| payload["op"] == 4)

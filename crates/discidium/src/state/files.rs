@@ -7,6 +7,7 @@ use rune::{FileDialogOptions, Tx};
 use tracing::warn;
 
 use super::{Inbox, Screen, State};
+use crate::snapshot::Lightbox;
 
 const PREVIEW_LIMIT: u64 = 25 * 1024 * 1024;
 const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
@@ -21,6 +22,7 @@ pub struct StagedFile {
     original: String,
     sized: bool,
     pub size: Option<u64>,
+    pub spoiler: bool,
     pub preview: Option<String>,
     file: OutgoingFile,
 }
@@ -28,6 +30,21 @@ pub struct StagedFile {
 impl StagedFile {
     pub fn is_hidden(&self) -> bool {
         self.name != self.original
+    }
+
+    fn to_send(&self) -> OutgoingFile {
+        let mark = if self.spoiler { SPOILER } else { "" };
+        let name = format!("{mark}{}", self.name);
+        match &self.file {
+            OutgoingFile::Path { path, .. } => OutgoingFile::Path {
+                path: path.clone(),
+                name,
+            },
+            OutgoingFile::Ready(upload) => OutgoingFile::Ready(Upload {
+                name,
+                bytes: upload.bytes.clone(),
+            }),
+        }
     }
 
     fn hide_name(&mut self) {
@@ -43,14 +60,10 @@ fn random_name(original: &str) -> String {
         .and_then(|ending| original.len().checked_sub(ending.len()))
         .or_else(|| original.rfind('.'))
         .unwrap_or(original.len());
-    let spoiler = original.strip_prefix(SPOILER).map_or("", |_| SPOILER);
     let random: String = std::iter::repeat_with(fastrand::alphanumeric)
         .take(RANDOM_NAME)
         .collect();
-    format!(
-        "{spoiler}{random}{}",
-        original.get(start..).unwrap_or_default()
-    )
+    format!("{random}{}", original.get(start..).unwrap_or_default())
 }
 
 fn is_image(path: &Path) -> bool {
@@ -80,6 +93,14 @@ impl State {
         self.client()
             .and_then(|client| client.snapshot.channel.as_ref())
             .is_some_and(|channel| channel.can_send && channel.can_attach && !channel.joinable)
+            && self.client().is_some_and(|client| {
+                let forum = client
+                    .snapshot
+                    .channel
+                    .as_ref()
+                    .is_some_and(|channel| channel.forum.is_some());
+                forum == client.manage.post().is_some()
+            })
     }
 
     pub fn stage(&mut self, paths: Vec<PathBuf>) {
@@ -104,24 +125,7 @@ impl State {
             if !shown {
                 continue;
             }
-            let inbox = self.inbox_tx.clone();
-            let wake = Arc::clone(&self.backend.wake);
-            self.backend.runtime.spawn(async move {
-                match tokio::fs::read(&path).await {
-                    Ok(bytes) => {
-                        if inbox
-                            .send(Inbox::Avatar {
-                                url: preview,
-                                bytes,
-                            })
-                            .is_ok()
-                        {
-                            wake();
-                        }
-                    }
-                    Err(error) => warn!(%error, "could not preview the file"),
-                }
-            });
+            self.show_file(path, preview);
         }
     }
 
@@ -153,12 +157,15 @@ impl State {
         if shown {
             self.images.expect(&key, PREVIEW_PT);
         }
+        let spoiler = name.starts_with(SPOILER);
+        let name = name.trim_start_matches(SPOILER).to_owned();
         let mut staged = StagedFile {
             id,
             name: name.clone(),
             original: name,
             sized: false,
             size,
+            spoiler,
             preview: shown.then(|| key.clone()),
             file,
         };
@@ -166,8 +173,12 @@ impl State {
             staged.hide_name();
         }
         let client = self.client_mut()?;
-        client.files.push(staged);
-        client.composer.focused = true;
+        if let Some(post) = client.manage.post_mut() {
+            post.files.push(staged);
+        } else {
+            client.files.push(staged);
+            client.composer.focused = true;
+        }
         Some(key)
     }
 
@@ -176,7 +187,7 @@ impl State {
             return false;
         };
         let mut ready = false;
-        for file in client.files.iter_mut().filter(|file| !file.sized) {
+        for file in client.staged_mut().filter(|file| !file.sized) {
             file.sized = file
                 .preview
                 .as_deref()
@@ -189,7 +200,7 @@ impl State {
 
     pub fn toggle_file_name(&mut self, id: u64) {
         if let Some(client) = self.client_mut()
-            && let Some(file) = client.files.iter_mut().find(|file| file.id == id)
+            && let Some(file) = client.staged_mut().find(|file| file.id == id)
         {
             if file.is_hidden() {
                 file.name.clone_from(&file.original);
@@ -199,28 +210,64 @@ impl State {
         }
     }
 
+    pub fn toggle_spoiler(&mut self, id: u64) {
+        if let Some(client) = self.client_mut()
+            && let Some(file) = client.staged_mut().find(|file| file.id == id)
+        {
+            file.spoiler = !file.spoiler;
+        }
+    }
+
+    pub fn open_staged(&mut self, id: u64) {
+        let Some(file) = self
+            .client_mut()
+            .and_then(|client| client.staged_mut().find(|file| file.id == id))
+        else {
+            return;
+        };
+        let Some(key) = file.preview.clone() else {
+            return;
+        };
+        let (name, source) = (file.name.clone(), file.file.clone());
+        let full = format!("{key}:full");
+        let picture = Lightbox::of_file(full.clone(), name);
+        if !self.images.is_expected(&full) {
+            self.images.expect(&full, picture.image.longest());
+            match source {
+                OutgoingFile::Path { path, .. } => self.show_file(path, full),
+                OutgoingFile::Ready(upload) => self.images.loaded(full, upload.bytes),
+            }
+        }
+        self.open_picture(picture);
+    }
+
+    fn show_file(&self, path: PathBuf, key: String) {
+        let (inbox, wake) = (self.inbox_tx.clone(), Arc::clone(&self.backend.wake));
+        self.backend.runtime.spawn(async move {
+            match tokio::fs::read(&path).await {
+                Ok(bytes) => {
+                    let _ = inbox.send(Inbox::Avatar { url: key, bytes });
+                    wake();
+                }
+                Err(error) => warn!(%error, "could not preview the file"),
+            }
+        });
+    }
+
     pub fn unstage(&mut self, id: u64) {
         if let Some(client) = self.client_mut() {
+            if let Some(post) = client.manage.post_mut() {
+                post.files.retain(|file| file.id != id);
+                return;
+            }
             client.files.retain(|file| file.id != id);
             client.composer.focused = true;
         }
     }
 }
 
-pub(super) fn outgoing(files: Vec<StagedFile>) -> Vec<OutgoingFile> {
-    files
-        .into_iter()
-        .map(|staged| match staged.file {
-            OutgoingFile::Path { path, .. } => OutgoingFile::Path {
-                path,
-                name: staged.name,
-            },
-            OutgoingFile::Ready(upload) => OutgoingFile::Ready(Upload {
-                name: staged.name,
-                ..upload
-            }),
-        })
-        .collect()
+pub(super) fn outgoing(files: &[StagedFile]) -> Vec<OutgoingFile> {
+    files.iter().map(StagedFile::to_send).collect()
 }
 
 #[cfg(test)]

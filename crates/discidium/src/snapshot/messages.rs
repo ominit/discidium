@@ -1,10 +1,9 @@
-use discidium_core::model::{Attachment, Message, SnapshotMessage, StickerItem};
+use discidium_core::model::{Attachment, Message, SnapshotMessage, StickerItem, UsedIn};
 
 use super::*;
+use crate::emoji::keys;
 
-const QUICK_REACTIONS: [&str; 10] = ["👍", "👎", "❤️", "😂", "😮", "😢", "🎉", "🔥", "👀", "✅"];
-
-const PICKER_CUSTOM: usize = 30;
+const QUICK_REACTIONS: [&str; 4] = ["👍", "👎", "❤️", "😂"];
 
 const REPLY: u8 = 19;
 
@@ -17,33 +16,36 @@ pub struct ReactionChoice {
     pub emoji: discidium_core::model::ReactionEmoji,
 }
 
-pub(super) fn reaction_choices(cache: &Cache, guild: Option<GuildId>) -> Vec<ReactionChoice> {
-    let quick = QUICK_REACTIONS.iter().map(|emoji| ReactionChoice {
-        label: (*emoji).to_owned(),
-        image: None,
-        emoji: discidium_core::model::ReactionEmoji {
-            id: None,
-            name: Some((*emoji).to_owned()),
-            animated: false,
-        },
-    });
-    let custom = guild
-        .and_then(|guild| cache.guild(guild))
-        .map(|info| info.emojis.as_slice())
-        .unwrap_or_default()
+pub(super) fn reaction_choices(
+    cache: &Cache,
+    guild: Option<GuildId>,
+    now_ms: u64,
+) -> Vec<ReactionChoice> {
+    let usual = QUICK_REACTIONS
         .iter()
-        .filter(|emoji| emoji.available)
-        .take(PICKER_CUSTOM)
-        .map(|emoji| ReactionChoice {
-            label: format!(":{}:", emoji.name),
-            image: Some(markdown::Emoji::url_for(emoji.id.get(), emoji.animated)),
-            emoji: discidium_core::model::ReactionEmoji {
-                id: Some(emoji.id.cast()),
-                name: Some(emoji.name.clone()),
-                animated: emoji.animated,
+        .filter_map(|emoji| emojis::get(emoji))
+        .map(crate::emoji::standard);
+    let mut choices: Vec<ReactionChoice> = Vec::with_capacity(QUICK_REACTIONS.len());
+    for choice in keys::frequent(cache, guild, UsedIn::Reaction, now_ms)
+        .filter(|choice| !choice.locked)
+        .chain(usual)
+    {
+        if choices.iter().any(|known| known.emoji.same(&choice.emoji)) {
+            continue;
+        }
+        choices.push(ReactionChoice {
+            label: match choice.image {
+                Some(_) => format!(":{}:", choice.name),
+                None => choice.tag,
             },
+            image: choice.image,
+            emoji: choice.emoji,
         });
-    quick.chain(custom).collect()
+        if choices.len() == QUICK_REACTIONS.len() {
+            break;
+        }
+    }
+    choices
 }
 
 struct Shown<'a> {
@@ -171,6 +173,8 @@ pub(super) fn channel_view(
         let only_media = embeds
             .iter()
             .any(|embed| embed.media_only && embed.url.as_deref() == Some(shown.content.trim()));
+        let media_link =
+            (only_media && system.is_none()).then(|| markdown::render_with(shown.content, &names));
         let (content, formatted) = match system {
             Some((_, line)) => (line.text.clone(), line),
             None => {
@@ -217,6 +221,7 @@ pub(super) fn channel_view(
                     (None, _) => "?".to_owned(),
                 },
                 count: reaction.count,
+                supers: reaction.count_details.burst,
                 me: reaction.me,
                 image: reaction
                     .emoji
@@ -227,8 +232,11 @@ pub(super) fn channel_view(
                 emoji: reaction.emoji.clone(),
             })
             .collect();
-        let attachments: Vec<AttachmentItem> =
-            shown.attachments.iter().map(attachment_item).collect();
+        let attachments: Vec<AttachmentItem> = shown
+            .attachments
+            .iter()
+            .map(|attachment| attachment_item(attachment, message.is_voice()))
+            .collect();
         let reply = message
             .referenced_message
             .as_ref()
@@ -295,7 +303,10 @@ pub(super) fn channel_view(
             &author_platforms,
         )
             .hash(&mut hasher);
+        let call = calls::action(cache, channel, message);
         author_tag.hash(&mut hasher);
+        media_link.hash(&mut hasher);
+        call.hash(&mut hasher);
         (author_color, mentioned, new_divider, system_kind).hash(&mut hasher);
         (
             &components,
@@ -334,6 +345,7 @@ pub(super) fn channel_view(
 
             content,
             formatted,
+            media_link,
             embeds,
             reactions,
             header,
@@ -346,6 +358,7 @@ pub(super) fn channel_view(
                 .map(|replied| replied.id),
             reply,
             system: system_kind,
+            call,
             forwarded: forwarded.is_some(),
             private: message.is_ephemeral(),
             blocked: u32::from(blocked),
@@ -391,12 +404,19 @@ pub(super) fn channel_view(
         topic: channel.topic.clone().filter(|topic| !topic.is_empty()),
         placeholder,
         can_send: cache.can_send(channel),
+        can_poll: channel.kind.is_private()
+            || cache.permissions(channel).contains(Permissions::SEND_POLLS),
+        can_record: channel.kind.is_private()
+            || cache
+                .permissions(channel)
+                .contains(Permissions::SEND_VOICE_MESSAGES),
         can_attach: channel.kind.is_private()
             || cache
                 .permissions(channel)
                 .contains(Permissions::ATTACH_FILES),
-        reaction_choices: reaction_choices(cache, channel.guild_id),
+        reaction_choices: reaction_choices(cache, channel.guild_id, now_ms),
         forum: channel.kind.has_posts().then(|| Forum {
+            can_post: cache.can_send(channel),
             loaded: cache.forum_loaded(channel.id),
             posts: post_items(cache, channel, today),
         }),
@@ -409,6 +429,7 @@ pub(super) fn channel_view(
                 .permissions(channel)
                 .contains(Permissions::MANAGE_MESSAGES),
         slowmode: slowmode(cache, channel),
+        silenced: silenced(cache, channel, today),
         can_pin: channel.kind.is_private()
             || cache
                 .permissions(channel)
@@ -418,6 +439,8 @@ pub(super) fn channel_view(
             && !channel.is_archived()
             && !cache.is_joined(channel.id)
             && cache.me().is_some_and(|me| !me.bot),
+        callable: cache.can_call(channel),
+        call: calls::call_view(cache, channel),
 
         typing,
     }
@@ -449,6 +472,25 @@ fn reactors(
         .collect()
 }
 
+fn silenced(cache: &Cache, channel: &Channel, today: &ZonedDateTime) -> Option<String> {
+    let me = cache.me()?.id;
+    let until = cache.timed_out_until(channel.guild_id?, me)?;
+    let muted = cache.allowed_in(channel) != Permissions::ALL;
+    muted.then(|| {
+        format!(
+            "You're timed out in this server until {}. You can read, but not send messages, react or talk.",
+            until_label(until, today)
+        )
+    })
+}
+
+fn until_label(until: u64, today: &ZonedDateTime) -> String {
+    let label = time_label(until, today);
+    label
+        .strip_prefix("Today at ")
+        .map_or_else(|| label.clone(), str::to_owned)
+}
+
 fn slowmode(cache: &Cache, channel: &Channel) -> Option<String> {
     let seconds = channel.rate_limit_per_user.filter(|seconds| *seconds > 0)?;
     if cache
@@ -456,6 +498,13 @@ fn slowmode(cache: &Cache, channel: &Channel) -> Option<String> {
         .contains(Permissions::BYPASS_SLOWMODE)
     {
         return None;
+    }
+    if let Some(until) = cache.can_send_at(channel) {
+        let left = until.saturating_sub(crate::state::unix_ms()).div_ceil(1000);
+        return Some(format!(
+            "Slow mode: you can send again in {}",
+            crate::format::countdown(left)
+        ));
     }
     let (amount, unit) = match seconds {
         0..60 => (seconds, "second"),

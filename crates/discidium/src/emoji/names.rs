@@ -33,19 +33,24 @@ pub fn of(emoji: &str) -> &'static [&'static str] {
     NAMES.by_emoji.get(emoji).map_or(&[], Vec::as_slice)
 }
 
+pub fn leading(text: &str) -> Option<(&'static emojis::Emoji, usize)> {
+    let mut chars = text.chars();
+    let plain = chars.next()?.is_ascii() && chars.next().is_none_or(|next| next.is_ascii());
+    if plain {
+        return None;
+    }
+    text.char_indices()
+        .map(|(index, c)| index + c.len_utf8())
+        .take(LONGEST)
+        .filter_map(|end| Some((emojis::get(text.get(..end)?)?, end)))
+        .last()
+}
+
 pub fn count_if_only(text: &str) -> Option<usize> {
     let mut rest = text.trim_start();
     let mut count = 0;
     while !rest.is_empty() {
-        let taken = rest
-            .char_indices()
-            .map(|(index, c)| index + c.len_utf8())
-            .take(LONGEST)
-            .filter(|end| {
-                rest.get(..*end)
-                    .is_some_and(|start| emojis::get(start).is_some())
-            })
-            .last()?;
+        let (_, taken) = leading(rest)?;
         count += 1;
         rest = rest.get(taken..).unwrap_or_default().trim_start();
     }

@@ -6,14 +6,26 @@ use super::*;
 
 mod accounts;
 mod bots;
+mod calls;
+mod channels;
+mod guilds;
 mod images;
 mod members;
+mod people;
 mod pickers;
+mod polls;
+mod posts;
 mod preferences;
+mod profile;
+mod profile_edit;
 mod rail;
 mod screens;
+mod servers;
+mod sound;
 mod updating;
+mod video;
 mod voice;
+mod votes;
 
 struct Harness {
     rt: Runtime<State>,
@@ -41,6 +53,19 @@ impl Harness {
         recording: Recording,
         web_app: Option<&str>,
         data_dir: Option<std::path::PathBuf>,
+    ) -> Self {
+        Self::build_with(recording, web_app, data_dir, Pictures::Off)
+    }
+
+    fn with_pictures() -> Self {
+        Self::build_with(Recording::demo(), None, None, Pictures::MadeUp)
+    }
+
+    fn build_with(
+        recording: Recording,
+        web_app: Option<&str>,
+        data_dir: Option<std::path::PathBuf>,
+        pictures: Pictures,
     ) -> Self {
         let tokio = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -70,7 +95,7 @@ impl Harness {
                     notifications: false,
                     activity: crate::activity::Activity::default(),
                     audio: false,
-                    fetch_images: false,
+                    pictures,
                     settings: crate::settings::Store::default(),
                     data_dir,
                     replay: Some(replay),
@@ -325,7 +350,7 @@ fn login_needs_a_token() {
                 notifications: false,
                 activity: crate::activity::Activity::default(),
                 audio: false,
-                fetch_images: false,
+                pictures: Pictures::Off,
                 settings: crate::settings::Store::default(),
                 data_dir: None,
                 replay: None,
@@ -523,7 +548,7 @@ fn plugin_settings_survive_a_restart() {
             notifications: false,
             activity: crate::activity::Activity::default(),
             audio: false,
-            fetch_images: false,
+            pictures: Pictures::Off,
             settings: crate::settings::Store::at(path.clone()),
             data_dir: None,
             replay: None,
@@ -817,10 +842,11 @@ fn clicking_a_member_shows_their_profile() {
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("member-1001").is_some());
     h.click("member-1001");
-    h.frames_until(|rt| rt.find("profile-message").is_some());
+    h.frames_until(|rt| rt.find("profile-more").is_some());
     let texts = h.texts();
     assert!(texts.iter().any(|text| text == "Maintainer"), "{texts:?}");
-    h.click("profile-message");
+    h.click("profile-more");
+    h.click("profile-chat");
     h.frames_until(|rt| {
         rt.state
             .client()
@@ -1335,11 +1361,20 @@ fn leaving_a_server_asks_first() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.rt.frame(0.5);
-    h.right_click("guild-2000");
+    h.change(|state| {
+        let guild = ContextTarget::Guild(GuildId::new(6000));
+        state.open_context(guild, Spot::default());
+    });
     h.click("context-leave");
-    assert!(h.rt.find("guild-2000").is_some());
+    let listed = |state: &State| {
+        let snapshot = &state.client().unwrap().snapshot;
+        snapshot
+            .guilds()
+            .any(|guild| guild.id == GuildId::new(6000))
+    };
+    assert!(listed(h.state()));
     h.click("confirm-yes");
-    h.frames_until(|rt| rt.find("guild-2000").is_none());
+    h.frames_until(|rt| !listed(&rt.state));
 }
 
 #[test]
@@ -1686,44 +1721,6 @@ fn login_works_without_a_code_when_replaying() {
     assert!(h.rt.find("login-code").is_none());
 }
 
-fn poll_votes(rt: &Runtime<State>) -> Option<Vec<(u32, bool)>> {
-    let client = rt.state.client()?;
-    let messages = &client.snapshot.channel.as_ref()?.messages;
-    let poll = messages.iter().find_map(|message| message.poll.as_ref())?;
-    Some(
-        poll.answers
-            .iter()
-            .map(|answer| (answer.count, answer.mine))
-            .collect(),
-    )
-}
-
-#[test]
-fn clicking_a_poll_answer_moves_the_vote() {
-    let mut h = Harness::demo();
-    h.frames_until(connected);
-    h.change(|state| {
-        let client = state.client_mut().unwrap();
-        client.place = Place::Guild(GuildId::new(4000));
-        client.open(ChannelId::new(4102));
-    });
-    h.frames_until(|rt| rt.find("answer-3301-2").is_some());
-    assert_eq!(
-        poll_votes(&h.rt),
-        Some(vec![(5, true), (2, false), (1, false)])
-    );
-    h.click("answer-3301-2");
-    h.frames_until(|rt| poll_votes(rt).is_some_and(|votes| votes[1].1));
-    for _ in 0..20 {
-        h.rt.frame(1.0 / 60.0);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(
-        poll_votes(&h.rt),
-        Some(vec![(4, false), (3, true), (1, false)])
-    );
-}
-
 fn posted(rt: &Runtime<State>, method: &str, path: &str) -> Vec<serde_json::Value> {
     rt.state
         .backend
@@ -1791,6 +1788,7 @@ fn messages_from_blocked_people_are_folded_away() {
 fn blocking_and_unblocking_from_a_profile() {
     let mut h = in_general();
     h.change(|state| state.open_profile(discidium_core::model::UserId::new(1003), Spot::default()));
+    h.click("profile-more");
     h.frames_until(|rt| rt.find("profile-block").is_some());
     h.click("profile-block");
     let path = "/users/@me/relationships/1003";
@@ -1998,7 +1996,7 @@ fn a_profile_fills_in_once_it_loads() {
         .unwrap();
     assert_eq!(profile.bio.unwrap().text, "Writes parsers for fun.");
     assert_eq!(profile.pronouns.as_deref(), Some("they/them"));
-    assert_eq!(profile.mutual_guilds, ["Rust Corner"]);
+    assert_eq!(profile.mutual_servers.len(), 1);
     let asked = |rt: &Runtime<State>| {
         rt.state
             .backend
@@ -2008,7 +2006,7 @@ fn a_profile_fills_in_once_it_loads() {
             .filter(|request| request.path.starts_with("/users/1002/profile"))
             .count()
     };
-    h.click("profile-close");
+    h.change(State::close_profile);
     h.click("author-3005");
     for _ in 0..20 {
         h.rt.frame(1.0 / 60.0);

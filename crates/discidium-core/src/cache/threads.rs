@@ -1,5 +1,5 @@
-use discidium_model::ThreadMember;
 use discidium_model::gateway::{ThreadListSync, ThreadMembersUpdate};
+use discidium_model::{ForumTag, ThreadMember};
 
 use super::*;
 
@@ -207,6 +207,17 @@ impl Cache {
 
     pub fn forum_loaded(&self, forum: ChannelId) -> bool {
         self.loaded_forums.contains(&forum)
+    }
+
+    pub fn usable_tags<'a>(&self, forum: &'a Channel) -> Vec<&'a ForumTag> {
+        let manages = self
+            .permissions(forum)
+            .contains(Permissions::MANAGE_THREADS);
+        forum
+            .available_tags
+            .iter()
+            .filter(|tag| manages || !tag.moderated)
+            .collect()
     }
 
     pub fn forum_posts(&self, forum: &Channel) -> Vec<&Channel> {

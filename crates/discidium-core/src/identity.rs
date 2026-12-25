@@ -11,6 +11,8 @@ use crate::{Account, AccountKind, Liveness};
 
 const GUILDS: u64 = 1 << 0;
 const EXPRESSIONS: u64 = 1 << 3;
+const MODERATION: u64 = 1 << 2;
+const INVITES: u64 = 1 << 6;
 const VOICE_STATES: u64 = 1 << 7;
 const MESSAGES: u64 = 1 << 9;
 const REACTIONS: u64 = 1 << 10;
@@ -24,6 +26,8 @@ const DIRECT_POLLS: u64 = 1 << 25;
 const USER_CAPABILITIES: u64 = 30_717;
 const BOT_INTENTS: u64 = GUILDS
     | EXPRESSIONS
+    | MODERATION
+    | INVITES
     | VOICE_STATES
     | MESSAGES
     | REACTIONS

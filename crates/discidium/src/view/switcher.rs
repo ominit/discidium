@@ -1,4 +1,4 @@
-use rune::{Color, Cursor, El, Tx, col, icon, row, text, text_input};
+use rune::{Color, Cursor, El, ScrollSpec, Tx, col, icon, row, text, text_input};
 
 use super::controls::dialog;
 use super::sidebar::channel_icon;
@@ -6,7 +6,10 @@ use crate::images::Images;
 use crate::palette::{BODY_STRONG, Palette, SMALL, TIME, TITLE};
 use crate::snapshot::ChannelLook;
 use crate::state::State;
-use crate::switcher::{Hit, Switcher, Target};
+use crate::switcher::{Hit, Switcher};
+
+const ROW: f32 = 42.0;
+const MOST_SHOWN: f32 = 8.0;
 
 fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
     let target = hit.target;
@@ -28,12 +31,9 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
             .child(icon(channel_icon(look), 18.0).color(p.muted)),
     };
     row()
-        .key(match target {
-            Target::Channel(channel) => format!("switch-{channel}"),
-            Target::Person(user) => format!("switch-person-{user}"),
-        })
+        .key(target.key())
         .w_full()
-        .h(42.0)
+        .h(ROW)
         .px(10.0)
         .gap(12.0)
         .center_y()
@@ -89,37 +89,48 @@ pub(super) fn switcher_panel(
         .fill(p.chat)
         .border(1.0, p.outline)
         .on_edit(|s: &mut State| s.switcher_field())
-        .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
+        .on_input_key(|s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| {
             if event.key == rune::Key::Up {
-                s.step_switcher(false);
+                s.step_switcher(false, tx);
                 true
             } else if event.key == rune::Key::Down {
-                s.step_switcher(true);
+                s.step_switcher(true, tx);
                 true
             } else {
                 s.shortcut(event)
             }
         })
         .on_submit(|s: &mut State, _tx| s.pick(None));
-    let mut card = col()
-        .w(580.0)
-        .padding(16.0)
-        .gap(2.0)
-        .child(input.mb(8.0))
-        .children(
-            switcher
-                .hits
-                .iter()
-                .enumerate()
-                .map(|(index, hit)| hit_row(hit, index == switcher.selected, images, p)),
-        );
+    let mut card =
+        col()
+            .w(580.0)
+            .padding(16.0)
+            .gap(2.0)
+            .child(input.mb(8.0))
+            .child(
+                col()
+                    .key("switcher-hits")
+                    .w_full()
+                    .max_h(MOST_SHOWN * ROW)
+                    .shrink_by(0.0)
+                    .scroll(ScrollSpec::default())
+                    .children(
+                        switcher.hits.iter().enumerate().map(|(index, hit)| {
+                            hit_row(hit, index == switcher.selected, images, p)
+                        }),
+                    ),
+            );
     if switcher.hits.is_empty() {
         card = card.child(
-            text("Nothing by that name")
-                .font(SMALL)
-                .color(p.muted)
-                .px(10.0)
-                .py(12.0),
+            text(if switcher.query.text.trim() == "@" {
+                "Type a name to find someone."
+            } else {
+                "Nothing by that name"
+            })
+            .font(SMALL)
+            .color(p.muted)
+            .px(10.0)
+            .py(12.0),
         );
     }
     card = card.child(

@@ -124,8 +124,35 @@ fn a_pasted_image_is_staged_with_a_preview() {
     h.change(|state| state.stage_image(vec![1, 2, 3]));
     let staged = h.change(|state| std::mem::take(&mut state.client_mut().unwrap().files));
     assert!(staged[0].preview.is_some());
-    let files = files::outgoing(staged);
+    let files = files::outgoing(&staged);
     assert!(matches!(&files[0], OutgoingFile::Ready(file) if file.bytes == [1, 2, 3]));
+}
+
+#[test]
+fn an_attached_picture_can_be_viewed_and_marked_as_a_spoiler() {
+    let mut h = in_general();
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1120"/>"#;
+    h.change(|state| state.stage_image(svg.to_vec()));
+    let id = client(&h).files[0].id;
+    let view = format!("view-staged-{id}");
+    h.frames_until(|rt| rt.find(&view).is_some());
+    h.rt.frame(0.5);
+    h.frames_until(|_| true);
+    h.click(&view);
+    h.frames_until(|rt| rt.find("lightbox").is_some());
+    let open = client(&h).lightbox.clone().unwrap();
+    assert_eq!(open.size(Some([4000, 1000])), (960, 240));
+    assert_eq!(open.size(Some([300, 200])), (300, 200));
+    assert!(h.rt.find("lightbox-original").is_none());
+    h.click("lightbox-close");
+
+    h.click(&format!("spoiler-{id}"));
+    assert_eq!(client(&h).files[0].name, "image.png");
+    h.change(|state| state.send());
+    let path = "/channels/2101/messages";
+    h.frames_until(|rt| !posted(rt, "POST", path).is_empty());
+    let sent = posted(&h.rt, "POST", path).remove(0);
+    assert_eq!(sent["attachments"][0]["filename"], "SPOILER_image.png");
 }
 
 #[test]
@@ -342,8 +369,8 @@ fn your_own_profile_says_what_you_are_playing() {
     h.change(|state| state.open_profile(me, Spot::default()));
     h.frames_until(|rt| rt.find("profile").is_some());
     let shown = h.texts();
-    let playing = shown.iter().filter(|text| *text == "Playing Test Game");
-    assert_eq!(playing.count(), 2, "on the profile and beside the name");
+    assert!(shown.iter().any(|text| text == "Playing"));
+    assert!(shown.iter().any(|text| text == "Test Game"));
 }
 
 #[test]
@@ -543,4 +570,22 @@ fn sending_from_further_up_goes_down_to_the_new_message() {
     });
     h.frames_until(|rt| rt.state.client().unwrap().at_bottom);
     assert!(h.texts().iter().any(|text| text == "down here"));
+}
+
+#[test]
+fn pressing_the_edge_of_the_message_box_starts_typing() {
+    let mut h = in_general();
+    h.rt.frame(0.5);
+    let elements = h.rt.elements();
+    let place = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("composer-box"))
+        .unwrap()
+        .rect;
+    h.change(|state| state.composer_field().focused = false);
+    let [x, y, w, _] = place;
+    h.rt.pointer_down(x + w / 2.0, y + 4.0);
+    h.rt.pointer_up(x + w / 2.0, y + 4.0);
+    h.rt.frame(0.0);
+    assert!(client(&h).composer.focused);
 }

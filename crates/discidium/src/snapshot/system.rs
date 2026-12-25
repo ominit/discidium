@@ -4,14 +4,16 @@ use super::*;
 use crate::markdown::{Person, Style};
 
 const THREAD_STARTER: u8 = 21;
+const POLL_RESULT: u8 = 46;
 
-enum Part<'a> {
+pub(super) enum Part<'a> {
     Person(&'a User),
     Text(&'a str),
+    Owned(String),
 }
 
 pub(super) const fn is_system(kind: u8) -> bool {
-    matches!(kind, 1..=12 | 18 | THREAD_STARTER)
+    matches!(kind, 1..=12 | 18 | THREAD_STARTER | POLL_RESULT)
 }
 
 pub(super) fn thread_start<'a>(cache: &'a Cache, message: &'a Message) -> Option<&'a Message> {
@@ -37,6 +39,7 @@ pub(super) fn line(
     let mentioned = message.mentions.first();
     let other = mentioned.map_or(Text("someone"), Person);
     let left = mentioned.is_none_or(|user| user.id == message.author.id);
+    let result = poll_result(message);
     let (kind, parts) = match message.kind {
         1 => (
             SystemKind::Arrive,
@@ -47,7 +50,7 @@ pub(super) fn line(
             SystemKind::Leave,
             vec![author, Text(" removed "), other, Text(" from the group.")],
         ),
-        3 => (SystemKind::Call, vec![author, Text(" started a call.")]),
+        calls::CALL => calls::parts(cache, message),
         4 => (
             SystemKind::Edit,
             vec![author, Text(" changed the channel name: "), Text(content)],
@@ -102,9 +105,45 @@ pub(super) fn line(
                 "The message this thread started from couldn't be loaded.",
             )],
         ),
+        POLL_RESULT => (
+            SystemKind::Poll,
+            vec![author, Text("'s poll has ended"), Text(&result)],
+        ),
         _ => return None,
     };
     Some((kind, rendered(cache, guild, &parts)))
+}
+
+fn poll_result(message: &Message) -> String {
+    let fields = message.embeds.first().and_then(|embed| embed.get("fields"));
+    let field = |name: &str| {
+        let mut fields = fields.and_then(serde_json::Value::as_array)?.iter();
+        fields
+            .find(|field| field.get("name").and_then(serde_json::Value::as_str) == Some(name))?
+            .get("value")?
+            .as_str()
+    };
+    let count = |name: &str| field(name).and_then(|count| count.parse::<u64>().ok());
+    let Some(question) = field("poll_question_text") else {
+        return ".".to_owned();
+    };
+    let answer = match (
+        field("victor_answer_emoji_name"),
+        field("victor_answer_text"),
+    ) {
+        (Some(emoji), Some(text)) if field("victor_answer_emoji_id").is_none() => {
+            Some(format!("{emoji} {text}"))
+        }
+        (_, Some(text)) => Some(text.to_owned()),
+        (emoji, None) => emoji.map(str::to_owned),
+    };
+    let (votes, total) = (count("victor_answer_votes"), count("total_votes"));
+    let share = votes.unwrap_or_default() * 100 / total.unwrap_or_default().max(1);
+    match (answer, total) {
+        (Some(answer), _) => format!(": {question} The winner is {answer} with {share}%."),
+        (None, Some(1..)) => format!(": {question} It was a tie."),
+        (None, _) => format!(": {question} Nobody voted."),
+    }
 }
 
 fn rendered(cache: &Cache, guild: Option<GuildId>, parts: &[Part<'_>]) -> Rendered {
@@ -112,6 +151,7 @@ fn rendered(cache: &Cache, guild: Option<GuildId>, parts: &[Part<'_>]) -> Render
     for part in parts {
         match part {
             Part::Text(text) => line.text.push_str(text),
+            Part::Owned(text) => line.text.push_str(text),
             Part::Person(user) => {
                 let start = line.text.len();
                 line.text.push_str(&person_name(cache, guild, user));

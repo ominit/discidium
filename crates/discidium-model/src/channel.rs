@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{ChannelId, GuildId, Message, MessageId, Overwrite, User, UserId};
+use crate::{ChannelId, GuildId, Id, Message, MessageId, Overwrite, User, UserId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChannelKind {
@@ -117,6 +117,12 @@ pub struct Channel {
     pub parent_id: Option<ChannelId>,
     #[serde(default)]
     pub topic: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<String>,
     #[serde(default)]
     pub last_message_id: Option<MessageId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
@@ -140,6 +146,14 @@ pub struct Channel {
     pub bitrate: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_limit: Option<u32>,
+    #[serde(default)]
+    pub nsfw: bool,
+    #[serde(default)]
+    pub flags: u64,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub available_tags: Vec<ForumTag>,
+    #[serde(default)]
+    pub applied_tags: Vec<Id<ForumTag>>,
     #[serde(
         default,
         deserialize_with = "crate::lenient::option",
@@ -158,6 +172,7 @@ impl Channel {
             position: None,
             parent_id: None,
             topic: None,
+            icon: None,
             last_message_id: None,
             recipients: vec![recipient],
             recipient_ids: Vec::new(),
@@ -169,8 +184,20 @@ impl Channel {
             rate_limit_per_user: None,
             bitrate: None,
             user_limit: None,
+            nsfw: false,
+            flags: 0,
+            available_tags: Vec::new(),
+            applied_tags: Vec::new(),
             most_recent_message: None,
         }
+    }
+
+    pub fn icon_url(&self, size: u16) -> Option<String> {
+        let hash = self.icon.as_deref()?;
+        Some(format!(
+            "https://cdn.discordapp.com/channel-icons/{}/{hash}.png?size={size}",
+            self.id
+        ))
     }
 
     pub fn is_archived(&self) -> bool {
@@ -178,6 +205,17 @@ impl Channel {
             .as_ref()
             .is_some_and(|metadata| metadata.archived)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumTag {
+    pub id: Id<Self>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub moderated: bool,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

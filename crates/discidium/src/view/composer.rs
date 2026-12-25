@@ -1,11 +1,12 @@
-use discidium_core::AccountKind;
-use rune::{Color, Cursor, El, Tx, auto_grow, col, el, icon, row, text, text_input};
+use rune::{
+    Align, Color, Cursor, El, Icon, InlineImage, Side, TextEdit, Tx, auto_grow, col, el, icon, row,
+    text, text_input,
+};
 
-use super::controls::{Tone, button, icon_button, spinner};
-use crate::emoji::Tab;
+use super::controls::{Tone, button, icon_button, menu, menu_item, spinner};
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{BADGE, BODY, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
+use crate::palette::{BODY, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
 use crate::snapshot::ChannelView;
 use crate::state::completion::{Completion, ItemKind};
 use crate::state::files::StagedFile;
@@ -203,6 +204,33 @@ fn staged_card(file: &StagedFile, images: &Images, p: &Palette) -> El {
         }
         None => icon(&icons::FILE, 36.0).color(p.muted),
     };
+    let mut preview = el().w_full().h(96.0).center().child(picture);
+    if image.is_some() {
+        preview = preview
+            .key(format!("view-staged-{id}"))
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(format!("View {}", file.name))
+            .focusable(true)
+            .on_press(move |s: &mut State| s.open_staged(id));
+    }
+    if file.spoiler {
+        preview = preview.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .radius(4.0)
+                .fill(p.card.alpha(0.85))
+                .child(
+                    row()
+                        .h(26.0)
+                        .px(10.0)
+                        .center()
+                        .radius(13.0)
+                        .fill(p.scrim)
+                        .child(text("Spoiler").font(SMALL_STRONG).color(Color::WHITE)),
+                ),
+        );
+    }
     col()
         .key(format!("staged-{id}"))
         .w(168.0)
@@ -210,7 +238,7 @@ fn staged_card(file: &StagedFile, images: &Images, p: &Palette) -> El {
         .gap(6.0)
         .radius(8.0)
         .fill(p.card)
-        .child(el().w_full().h(96.0).center().child(picture))
+        .child(preview)
         .child(
             text(file.name.as_str())
                 .font(SMALL_STRONG)
@@ -222,6 +250,23 @@ fn staged_card(file: &StagedFile, images: &Images, p: &Palette) -> El {
                 .font(TIME)
                 .color(p.faint)
         }))
+        .child(tray_switch(
+            format!("spoiler-{id}"),
+            if file.spoiler {
+                "Marked as a spoiler. Click to undo."
+            } else {
+                "Mark as a spoiler"
+            },
+            if file.spoiler {
+                &icons::EYE_OFF
+            } else {
+                &icons::EYE
+            },
+            (file.spoiler, 40.0),
+            p,
+            move |s| s.toggle_spoiler(id),
+        ))
+        .child(name_switch(file, p))
         .child(
             icon_button(
                 format!("unstage-{id}"),
@@ -236,23 +281,38 @@ fn staged_card(file: &StagedFile, images: &Images, p: &Palette) -> El {
         )
 }
 
+fn tray_switch(
+    key: String,
+    label: &str,
+    glyph: &'static Icon,
+    (on, right): (bool, f32),
+    p: &Palette,
+    change: impl Fn(&mut State) + 'static,
+) -> El {
+    icon_button(key, label, glyph, 28.0, p)
+        .role("switch")
+        .checked(on)
+        .fill(if on { p.accent } else { p.popover })
+        .pin(None, Some(6.0), Some(right), None)
+        .on_press(change)
+}
+
 fn name_switch(file: &StagedFile, p: &Palette) -> El {
     let id = file.id;
     let hidden = file.is_hidden();
-    let (label, glyph) = if hidden {
-        (
-            "Hiding the file name. Click to send the real one.",
-            &icons::EYE_OFF,
-        )
+    let label = if hidden {
+        "Hiding the file name. Click to send the real one."
     } else {
-        ("Sending the real file name. Click to hide it.", &icons::EYE)
+        "Sending the real file name. Click to hide it."
     };
-    icon_button(format!("file-name-{id}"), label, glyph, 28.0, p)
-        .role("switch")
-        .checked(hidden)
-        .fill(p.popover)
-        .pin(None, Some(40.0), Some(6.0), None)
-        .on_press(move |s: &mut State| s.toggle_file_name(id))
+    tray_switch(
+        format!("file-name-{id}"),
+        label,
+        &icons::ID,
+        (hidden, 74.0),
+        p,
+        move |s| s.toggle_file_name(id),
+    )
 }
 
 fn typing_switch(silent: bool, p: &Palette) -> El {
@@ -267,8 +327,8 @@ fn typing_switch(silent: bool, p: &Palette) -> El {
         .on_press(|s: &mut State| s.toggle_silent_typing())
 }
 
-fn staged_files(s: &State, client: &ClientScreen, p: &Palette) -> Option<El> {
-    (!client.files.is_empty()).then(|| {
+pub(super) fn staged_files(s: &State, files: &[StagedFile], p: &Palette) -> Option<El> {
+    (!files.is_empty()).then(|| {
         row()
             .key("staged-files")
             .w_full()
@@ -276,20 +336,15 @@ fn staged_files(s: &State, client: &ClientScreen, p: &Palette) -> Option<El> {
             .gap(10.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
             .scroll_x()
-            .children(client.files.iter().map(|file| {
-                let card = staged_card(file, &s.images, p);
-                if s.settings.hide_file_names {
-                    card.child(name_switch(file, p))
-                } else {
-                    card
-                }
-            }))
+            .children(files.iter().map(|file| staged_card(file, &s.images, p)))
     })
 }
 
-fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
-    let emoji: std::collections::HashMap<String, rune::Pixels> = client
-        .composer
+pub(super) fn pill_images(
+    field: &TextEdit,
+    images: &Images,
+) -> impl Fn(&str) -> Option<InlineImage> + 'static {
+    let emoji: std::collections::HashMap<String, rune::Pixels> = field
         .pills()
         .filter_map(|(_, tag)| {
             let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
@@ -297,6 +352,14 @@ fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Pale
             Some((tag.to_owned(), images.get(&url)?.pixels().clone()))
         })
         .collect();
+    move |tag| {
+        emoji
+            .get(tag)
+            .map(|pixels| InlineImage::new(pixels.clone(), 20.0, 16.0, 4.0))
+    }
+}
+
+fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
     let field = text_input(&client.composer, BODY)
         .key("composer")
         .label(channel.placeholder.clone())
@@ -315,63 +378,31 @@ fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Pale
                 || s.shortcut(event)
         })
         .on_submit(|s: &mut State, _tx| s.send())
-        .pill_inline_image(move |tag| {
-            emoji
-                .get(tag)
-                .map(|pixels| rune::InlineImage::new(pixels.clone(), 20.0, 16.0, 4.0))
-        });
+        .pill_inline_image(pill_images(&client.composer, images));
     auto_grow(field, 1, 12)
 }
 
-fn tools(s: &State, client: &ClientScreen, editing: bool, p: &Palette) -> El {
+fn tools(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+    let editing = matches!(client.draft, Draft::Edit { .. });
     let ready = !client.composer.text.trim().is_empty() || !client.files.is_empty();
-    let picker = |key: &str, label: &str, glyph, tab| {
-        icon_button(key, label, glyph, 36.0, p).on_press(move |s: &mut State| s.toggle_picker(tab))
-    };
     let mut tools = row().py(6.0).gap(2.0).center_y();
     if s.settings.typing_button && !editing {
         tools = tools.child(typing_switch(s.settings.silent_typing, p));
     }
-    if !editing && client.session.kind() == AccountKind::User {
-        tools = tools
-            .child(
-                el().key("gif-button")
-                    .size(36.0, 36.0)
-                    .radius(8.0)
-                    .center()
-                    .hover(p.hover)
-                    .press(p.selected)
-                    .hover_group()
-                    .cursor(Cursor::Pointer)
-                    .role("button")
-                    .label("GIFs")
-                    .help("GIFs")
-                    .focusable(true)
-                    .on_press(|s: &mut State| s.toggle_picker(Tab::Gifs))
-                    .child(
-                        row()
-                            .h(18.0)
-                            .px(3.0)
-                            .center()
-                            .radius(4.0)
-                            .border(1.5, p.muted)
-                            .child(
-                                text("GIF")
-                                    .font(BADGE)
-                                    .color(p.muted)
-                                    .group_color(p.heading),
-                            ),
-                    ),
-            )
-            .child(picker(
-                "sticker-button",
-                "Stickers",
-                &icons::STICKER,
-                Tab::Stickers,
-            ));
+    if !ready && !editing && channel.can_record {
+        tools = tools.child(super::recorder::start_button(p));
     }
     tools
-        .child(picker("emoji-button", "Emoji", &icons::EMOJI, Tab::Emoji))
+        .child(
+            icon_button(
+                "emoji-button",
+                "GIFs, stickers and emoji",
+                &icons::EMOJI,
+                36.0,
+                p,
+            )
+            .on_press(|s: &mut State| s.toggle_picker()),
+        )
         .child(el().size(1.0, 24.0).mx(4.0).fill(p.outline))
         .child(
             el().key("send-button")
@@ -389,6 +420,28 @@ fn tools(s: &State, client: &ClientScreen, editing: bool, p: &Palette) -> El {
         )
 }
 
+pub(super) fn attach_menu(client: &ClientScreen, p: &Palette) -> Option<El> {
+    let channel = client.snapshot.channel.as_ref()?;
+    client.attach_menu.then(|| {
+        menu("attach-menu", p)
+            .label("Add to your message")
+            .modal(true, |s: &mut State| s.close_attach())
+            .children(channel.can_attach.then(|| {
+                menu_item("attach-files", "Upload files", Some(&icons::FILE), false, p).on_press(
+                    |s: &mut State, tx: &mut Tx| {
+                        s.close_attach();
+                        s.choose_files(tx);
+                    },
+                )
+            }))
+            .child(
+                menu_item("attach-poll", "Create a poll", Some(&icons::POLL), false, p)
+                    .on_press(|s: &mut State| s.open_poll()),
+            )
+            .anchored("attach", Side::Top, Align::Start, 8.0)
+    })
+}
+
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let images = &s.images;
     let area = col().w_full().px(16.0);
@@ -400,6 +453,9 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
             ),
         );
     }
+    if let Some(silenced) = &channel.silenced {
+        return area.pb(24.0).child(notice_bar("timed-out", silenced, p));
+    }
     if !channel.can_send {
         return area.pb(24.0).child(notice_bar(
             "read-only",
@@ -408,12 +464,31 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         ));
     }
     let editing = matches!(client.draft, Draft::Edit { .. });
+    if let Some(note) = s
+        .voice_note
+        .as_ref()
+        .filter(|note| note.channel == channel.id)
+    {
+        return area
+            .pb(2.0)
+            .child(
+                col()
+                    .key("composer-box")
+                    .w_full()
+                    .radius(10.0)
+                    .fill(p.input)
+                    .border(1.0, p.separator)
+                    .children(draft_bar(client, p))
+                    .child(super::recorder::view(note, p)),
+            )
+            .child(status_line(client, channel, p));
+    }
     let mut bar = row().w_full().px(8.0).gap(4.0).items_end();
-    bar = if channel.can_attach && !editing {
+    bar = if (channel.can_attach || channel.can_poll) && !editing {
         bar.child(
             el().py(6.0).child(
-                icon_button("attach", "Attach files", &icons::PLUS, 36.0, p)
-                    .on_press(|s: &mut State, tx: &mut Tx| s.choose_files(tx)),
+                icon_button("attach", "Add to your message", &icons::PLUS, 36.0, p)
+                    .on_press(|s: &mut State, tx: &mut Tx| s.open_attach(tx)),
             ),
         )
     } else {
@@ -428,7 +503,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
                 .py(13.5)
                 .child(input(client, channel, images, p)),
         )
-        .child(tools(s, client, editing, p));
+        .child(tools(s, client, channel, p));
     area.pb(2.0)
         .children(
             client
@@ -439,12 +514,14 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         .child(
             col()
                 .key("composer-box")
+                .on_background_press(State::focus_composer)
+                .cursor(Cursor::Text)
                 .w_full()
                 .radius(10.0)
                 .fill(p.input)
                 .border(1.0, p.separator)
                 .children(draft_bar(client, p))
-                .children(staged_files(s, client, p))
+                .children(staged_files(s, &client.files, p))
                 .child(bar),
         )
         .child(status_line(client, channel, p))

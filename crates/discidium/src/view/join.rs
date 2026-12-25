@@ -1,6 +1,6 @@
-use rune::{El, col, row, text, text_input};
+use rune::{El, col, el, row, text, text_input};
 
-use super::controls::{Tone, button, dialog, note};
+use super::controls::{Tone, button, dialog, note, text_button};
 use crate::palette::{BODY, Palette, SMALL, TITLE};
 use crate::state::{JoinDialog, State};
 
@@ -37,7 +37,12 @@ pub fn view(join: &JoinDialog, p: &Palette) -> El {
                 .w_full()
                 .pt(12.0)
                 .gap(8.0)
-                .justify_end()
+                .center_y()
+                .child(
+                    text_button("join-create", "Create your own server", p)
+                        .on_press(|s: &mut State| s.new_server()),
+                )
+                .child(el().grow(1.0))
                 .child(
                     button("join-cancel", "Cancel", Tone::Secondary, p)
                         .on_press(|s: &mut State| s.close_join()),

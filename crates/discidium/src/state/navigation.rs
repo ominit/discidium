@@ -1,3 +1,5 @@
+use discidium_core::http::ServerRequest;
+
 use super::*;
 use crate::snapshot::RailItem;
 
@@ -143,28 +145,6 @@ impl State {
         }
     }
 
-    pub fn open_profile(&mut self, user: discidium_core::model::UserId, spot: Spot) {
-        if let Some(client) = self.client_mut() {
-            client.profile = Some(user);
-            client.context = None;
-            client.spot = spot;
-            client.menu = None;
-            let guild = match client.place {
-                Place::Guild(guild) => Some(guild),
-                Place::Home => None,
-            };
-            client.session.load_profile(user, guild);
-            client.refresh();
-        }
-    }
-
-    pub fn close_profile(&mut self) {
-        if let Some(client) = self.client_mut() {
-            client.profile = None;
-            client.refresh();
-        }
-    }
-
     pub fn open_context(&mut self, target: ContextTarget, spot: Spot) {
         if let Some(client) = self.client_mut() {
             client.context = Some(target);
@@ -188,7 +168,27 @@ impl State {
                     client.session.delete_message(channel, message);
                 }
             }
+            Some(Confirm::EndPoll(message)) => {
+                if let Some(channel) = client.channel {
+                    client.session.end_poll(channel, message);
+                }
+            }
+            Some(Confirm::HandOver(group, user)) => client.session.hand_over_group(group, user),
+            Some(Confirm::RemoveFromGroup(group, user)) => {
+                client.session.remove_from_group(group, user);
+            }
             Some(Confirm::Leave(guild)) => client.session.leave_guild(guild),
+            Some(Confirm::DeleteRole(guild, role)) => {
+                client.manage.role = None;
+                client
+                    .session
+                    .manage(ServerRequest::DeleteRole { guild, role }, None);
+            }
+            Some(Confirm::DeleteChannel(channel)) => {
+                client
+                    .session
+                    .manage(ServerRequest::DeleteChannel { channel }, None);
+            }
             Some(Confirm::Block(user)) => client.session.block(user),
             Some(Confirm::Unfriend(user)) => client.session.remove_relationship(user),
             None => {}
@@ -245,12 +245,19 @@ impl State {
         let Some(image) = item.full.clone() else {
             return;
         };
-        client.lightbox = Some(Lightbox {
+        let picture = Lightbox {
             image,
-            original: item.url.clone(),
+            original: Some(item.url.clone()),
             name: item.name.clone(),
-        });
-        self.request_images();
+        };
+        self.open_picture(picture);
+    }
+
+    pub fn open_picture(&mut self, picture: Lightbox) {
+        if let Some(client) = self.client_mut() {
+            client.lightbox = Some(picture);
+            self.request_images();
+        }
     }
 
     pub fn close_lightbox(&mut self) {
@@ -329,7 +336,7 @@ impl State {
         match target {
             ContextTarget::Guild(guild) => client.session.mark_guild_read(guild),
             ContextTarget::Channel(channel) => client.session.ack(channel),
-            ContextTarget::Friend(_) => {}
+            ContextTarget::Friend(_) | ContextTarget::Member(_) => {}
         }
         client.refresh();
     }
@@ -353,7 +360,7 @@ impl State {
                     client.session.set_channel_muted(guild, channel, !muted);
                 }
             }
-            ContextTarget::Friend(_) => {}
+            ContextTarget::Friend(_) | ContextTarget::Member(_) => {}
         }
         client.refresh();
     }
@@ -363,7 +370,7 @@ impl State {
             return;
         };
         client.pins_open = !client.pins_open;
-        client.profile = None;
+        client.hide_profile();
         if client.pins_open
             && let Some(channel) = client.channel
         {
@@ -409,12 +416,48 @@ impl State {
         }
     }
 
+    pub fn focus_composer(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.composer.focused = true;
+        }
+    }
+
     pub fn escape(&mut self) -> bool {
+        if self.leave_full_screen() {
+            return true;
+        }
+        if self.listening.volume_open.take().is_some() {
+            return true;
+        }
         let Some(client) = self.client_mut() else {
             return false;
         };
+        if client.confirm.is_none()
+            && (client.emoji.is_none() || client.poll.is_none())
+            && client.poll.take().is_some()
+        {
+            client.composer.focused = true;
+            return true;
+        }
+        if std::mem::take(&mut client.attach_menu) {
+            return true;
+        }
         if client.form.take().is_some() {
             client.composer.focused = true;
+            return true;
+        }
+        if client.manage.check.is_some()
+            || (client.manage.dialog.is_some() && client.confirm.is_none())
+        {
+            return client.close_manage_layer();
+        }
+        if client.confirm.is_none()
+            && let Some(edit) = &mut client.group_edit
+        {
+            if edit.adding.take().is_none() {
+                client.group_edit = None;
+                client.composer.focused = true;
+            }
             return true;
         }
         if client.group.take().is_some() {
@@ -426,12 +469,15 @@ impl State {
         if std::mem::take(&mut client.status_menu) {
             return true;
         }
+        if client.close_manage_layer() {
+            return true;
+        }
         if client.settings.take().is_some() {
             return true;
         }
         client.forwarding = None;
-        if client.emoji.take().is_some() {
-            client.composer.focused = true;
+        if client.emoji.is_some() {
+            self.close_emoji();
             return true;
         }
         if client.switcher.take().is_some() || client.context.take().is_some() {
@@ -441,8 +487,7 @@ impl State {
         if client.menu.take().is_some() {
             return true;
         }
-        if client.profile.take().is_some() {
-            client.refresh();
+        if client.dismiss_profile() {
             return true;
         }
         if client.search.take().is_some() || client.pins_open {
@@ -451,6 +496,18 @@ impl State {
             return true;
         }
 
+        let channel = client.channel;
+        if self
+            .voice_note
+            .as_ref()
+            .is_some_and(|note| Some(note.channel) == channel)
+        {
+            self.discard_recording();
+            return true;
+        }
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
         if client.draft == Draft::Message {
             return false;
         }
@@ -499,12 +556,15 @@ impl State {
         }
     }
 
-    pub fn step_switcher(&mut self, down: bool) {
+    pub fn step_switcher(&mut self, down: bool, tx: &mut Tx) {
         if let Some(switcher) = self
             .client_mut()
             .and_then(|client| client.switcher.as_mut())
         {
             switcher.step(down);
+            if let Some(target) = switcher.chosen() {
+                tx.scroll_into_view(target.key());
+            }
         }
     }
 
@@ -623,6 +683,9 @@ impl State {
     pub fn show_settings(&mut self, page: Option<SettingsPage>) {
         if page == Some(SettingsPage::Voice) {
             self.list_devices();
+        }
+        if page == Some(SettingsPage::Profile) {
+            self.open_profile_edit();
         }
         if let Some(client) = self.client_mut() {
             client.settings = page;

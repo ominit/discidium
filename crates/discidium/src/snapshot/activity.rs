@@ -9,27 +9,58 @@ const WATCHING: u64 = 3;
 const CUSTOM: u64 = 4;
 const COMPETING: u64 = 5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Playing,
+    Streaming,
+    Listening,
+    Watching,
+    Competing,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
     pub name: String,
     pub detail: Option<String>,
     pub state: Option<String>,
     pub since_ms: Option<u64>,
-    pub listening: bool,
+    pub doing: Doing,
     pub image: Option<String>,
 }
 
+impl Playing {
+    pub const fn game(name: String, since_ms: u64) -> Self {
+        Self {
+            name,
+            detail: None,
+            state: None,
+            since_ms: Some(since_ms),
+            doing: Doing::Playing,
+            image: None,
+        }
+    }
+}
+
+pub fn all_playing(cache: &Cache, user: UserId) -> Vec<Playing> {
+    cache
+        .presence(user)
+        .iter()
+        .flat_map(|presence| &presence.activities)
+        .filter_map(played)
+        .collect()
+}
+
 pub fn playing(cache: &Cache, user: UserId) -> Option<Playing> {
+    cache.presence(user)?.activities.iter().find_map(played)
+}
+
+pub fn custom_status(cache: &Cache, user: UserId) -> Option<String> {
     cache
         .presence(user)?
         .activities
         .iter()
-        .find(|activity| {
-            kind(activity).is_some_and(|kind| {
-                matches!(kind, PLAYING | STREAMING | LISTENING | WATCHING | COMPETING)
-            })
-        })
-        .and_then(played)
+        .find(|activity| kind(activity) == Some(CUSTOM))
+        .and_then(line)
 }
 
 fn words<'a>(activity: &'a Value, name: &str) -> Option<&'a str> {
@@ -48,7 +79,7 @@ fn played(activity: &Value) -> Option<Playing> {
         since_ms: activity
             .pointer("/timestamps/start")
             .and_then(|start| start.as_u64().or_else(|| start.as_str()?.parse().ok())),
-        listening: kind(activity) == Some(LISTENING),
+        doing: doing(activity)?,
         image: picture(activity),
     })
 }
@@ -71,12 +102,18 @@ fn picture(activity: &Value) -> Option<String> {
 }
 
 pub fn activity_line(cache: &Cache, user: UserId) -> Option<String> {
-    let activities = &cache.presence(user)?.activities;
-    activities
-        .iter()
-        .find(|activity| kind(activity) == Some(CUSTOM))
-        .and_then(line)
-        .or_else(|| activities.iter().find_map(line))
+    custom_status(cache, user).or_else(|| cache.presence(user)?.activities.iter().find_map(line))
+}
+
+fn doing(activity: &Value) -> Option<Doing> {
+    Some(match kind(activity)? {
+        PLAYING => Doing::Playing,
+        STREAMING => Doing::Streaming,
+        LISTENING => Doing::Listening,
+        WATCHING => Doing::Watching,
+        COMPETING => Doing::Competing,
+        _ => return None,
+    })
 }
 
 fn kind(activity: &Value) -> Option<u64> {

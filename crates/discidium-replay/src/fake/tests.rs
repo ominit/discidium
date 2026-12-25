@@ -115,3 +115,37 @@ async fn reqwest_like_get(url: &str) -> String {
     stream.read_to_string(&mut response).await.unwrap();
     response
 }
+
+fn names(events: &[Value]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| event["t"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_private_call_lasts_until_everyone_leaves() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let join = |channel: Value| fake.shared.change_voice(&json!({"channel_id": channel}));
+    let started = join(json!("5000"));
+    assert_eq!(
+        names(&started),
+        [
+            "VOICE_STATE_UPDATE",
+            "MESSAGE_CREATE",
+            "CALL_CREATE",
+            "VOICE_SERVER_UPDATE"
+        ]
+    );
+    assert_eq!(started[3]["d"]["channel_id"], "5000");
+    assert!(fake.shared.ring("5000", "1000", &Value::Null));
+    let ongoing = fake.shared.ongoing_calls(Some("5000"));
+    assert_eq!(ongoing[0]["d"]["ongoing_rings"], json!({"1001": "1000"}));
+    fake.join_call("1001", "5000");
+    assert_eq!(names(&join(Value::Null)), ["VOICE_STATE_UPDATE"]);
+    assert_eq!(
+        names(&fake.shared.leave_call("5000", "1001")),
+        ["VOICE_STATE_UPDATE", "CALL_DELETE", "MESSAGE_UPDATE"]
+    );
+    assert!(!fake.shared.ring("5000", "1000", &Value::Null));
+}

@@ -43,6 +43,7 @@ fn message() -> Outbound {
             flags: 0,
             attachments: Vec::new(),
             sticker_ids: Vec::new(),
+            poll: None,
         },
     })
 }

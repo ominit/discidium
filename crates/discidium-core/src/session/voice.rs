@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 
 use discidium_gateway::WeakGateway;
 use discidium_model::{VoiceServer, VoiceState};
-use discidium_voice::{Config, Frame, Heard, Status, Voice, VoiceEvent};
-use serde_json::json;
+use discidium_voice::{Ask, Config, Frame, Heard, Purpose, Status, Voice, VoiceEvent};
+use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -37,7 +37,7 @@ pub enum CallEnd {
     Failed,
 }
 
-struct Call {
+pub(super) struct Call {
     state: CallState,
     audio: Arc<dyn CallAudio>,
     session: Option<String>,
@@ -46,7 +46,7 @@ struct Call {
 }
 
 struct Link {
-    _voice: Voice,
+    voice: Voice,
     events: JoinHandle<()>,
 }
 
@@ -59,8 +59,8 @@ impl Drop for Link {
 pub(super) struct Line {
     pub in_call: watch::Sender<bool>,
     pub gateway: OnceLock<WeakGateway>,
-    runtime: Handle,
-    transport: Transport,
+    pub runtime: Handle,
+    pub transport: Transport,
     call: Mutex<Option<Call>>,
 }
 
@@ -76,7 +76,7 @@ impl Line {
     }
 }
 
-fn server_url(endpoint: &str) -> String {
+pub(super) fn server_url(endpoint: &str) -> String {
     if endpoint.contains("://") {
         endpoint.to_owned()
     } else {
@@ -94,7 +94,7 @@ impl Call {
 }
 
 impl Shared {
-    fn with_call<T>(&self, act: impl FnOnce(&mut Option<Call>) -> T) -> T {
+    pub(super) fn with_call<T>(&self, act: impl FnOnce(&mut Option<Call>) -> T) -> T {
         let mut call = self
             .line
             .call
@@ -118,24 +118,47 @@ impl Shared {
             let flags = if allows { ALLOW_RECORDING } else { 0 };
             wanted.insert("flags".to_owned(), json!(flags));
         }
-        let mut outbound = Outbound::Gateway(Command::Raw {
-            op: VOICE_STATE,
-            d: wanted,
-        });
+        self.send_raw(VOICE_STATE, wanted);
+    }
+
+    pub(super) fn send_raw(&self, op: u8, d: Value) {
+        let mut outbound = Outbound::Gateway(Command::Raw { op, d });
         if let Err(by) = middleware::run(&self.middleware, &mut outbound) {
-            debug!(by, "voice state blocked");
+            debug!(by, op, "gateway command blocked");
             return;
         }
         if let (Outbound::Gateway(command), Some(gateway)) = (outbound, self.line.gateway.get())
             && let Err(error) = gateway.send(command)
         {
-            debug!(%error, "voice state not sent");
+            debug!(%error, op, "gateway command not sent");
         }
+    }
+
+    pub(super) fn call_place(&self) -> Option<(Option<GuildId>, ChannelId, bool)> {
+        self.with_call(|call| {
+            let call = call.as_ref()?;
+            let state = &call.state;
+            Some((state.guild, state.channel, call.session.is_some()))
+        })
+    }
+
+    pub(super) fn call_session(&self) -> Option<String> {
+        self.with_call(|call| call.as_ref()?.session.clone())
+    }
+
+    pub(super) fn ask_call(&self, ask: Ask) {
+        self.with_call(|call| {
+            if let Some(link) = call.as_ref().and_then(|call| call.link.as_ref()) {
+                link.voice.ask(ask);
+            }
+        });
     }
 
     fn end_call(&self, why: CallEnd) {
         if self.with_call(Option::take).is_some() {
+            self.calls.forget_ring(None);
             self.line.in_call.send_replace(false);
+            self.leave_stream();
             self.publish(&ClientEvent::CallEnded(why));
         }
     }
@@ -156,7 +179,8 @@ impl Shared {
             if !ours {
                 return state.channel_id.map(|_| CallEnd::JoinedElsewhere);
             }
-            if state.guild_id != call.state.guild {
+            let confirmed = call.session.is_some() || state.channel_id == Some(call.state.channel);
+            if state.guild_id != call.state.guild || !confirmed {
                 return None;
             }
             let Some(channel) = state.channel_id else {
@@ -190,12 +214,42 @@ pub(super) fn observe(shared: &Arc<Shared>, event: &Event) {
             shared.send_voice_state(state.guild, Some(&state));
             shared.publish(&ClientEvent::CallChanged);
         }
+    } else if let Event::Resumed = event {
+        catch_up(shared);
     } else if let Event::VoiceStateUpdate(state) = event {
         shared.voice_state(state);
         connect(shared);
     } else if let Event::VoiceServerUpdate(server) = event {
         voice_server(shared, server);
         connect(shared);
+    }
+}
+
+fn catch_up(shared: &Shared) {
+    let current = shared
+        .gateway_session
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let known = current.and_then(|session| {
+        shared
+            .cache()
+            .my_voice(&session)
+            .map(|state| (state.guild_id, state.self_mute, state.self_deaf))
+    });
+    let call = shared.with_call(|call| {
+        let call = call.as_ref()?;
+        Some((call.state.clone(), call.session.is_some()))
+    });
+    match (call, known) {
+        (Some((state, confirmed)), known) => {
+            let wanted = (state.muted || state.deafened, state.deafened);
+            if !confirmed || known.is_some_and(|(_, mute, deaf)| (mute, deaf) != wanted) {
+                shared.send_voice_state(state.guild, Some(&state));
+            }
+        }
+        (None, Some((guild, ..))) => shared.send_voice_state(guild, None),
+        (None, None) => {}
     }
 }
 
@@ -240,12 +294,15 @@ fn connect(shared: &Arc<Shared>) {
             session: session.clone(),
             token: token.clone(),
             connection_id: random_uuid(),
+            purpose: Purpose::Call,
+            video: shared.theater.wants_video(),
         };
         let (voice, events) = Voice::connect(&shared.line.runtime, config);
         call.audio.send_to(voice.sender());
+        voice.ask(shared.theater.cameras_shown());
         let relay = relay(Arc::downgrade(shared), Arc::clone(&call.audio), events);
         call.link = Some(Link {
-            _voice: voice,
+            voice,
             events: shared.line.runtime.spawn(relay),
         });
     });
@@ -258,6 +315,10 @@ async fn relay(
     mut events: UnboundedReceiver<VoiceEvent>,
 ) {
     while let Some(event) = events.recv().await {
+        let starting = matches!(
+            event,
+            VoiceEvent::Status(Status::Connecting | Status::Reconnecting)
+        );
         let change: Box<dyn FnOnce(&mut CallState) + Send> = match event {
             VoiceEvent::Heard(heard) => {
                 audio.hear(heard);
@@ -265,6 +326,19 @@ async fn relay(
             }
             VoiceEvent::Left(user) => {
                 audio.leave(user);
+                continue;
+            }
+            VoiceEvent::Seen(frame) => {
+                if let Some(shared) = shared.upgrade() {
+                    shared.theater.see(Feed::Camera(frame.user), frame);
+                }
+                continue;
+            }
+            VoiceEvent::Camera { user, camera } => {
+                if let Some(shared) = shared.upgrade() {
+                    shared.theater.note_camera(user, camera);
+                    shared.publish(&ClientEvent::CallChanged);
+                }
                 continue;
             }
             VoiceEvent::Status(status) => Box::new(move |state| state.status = status),
@@ -284,6 +358,9 @@ async fn relay(
         let Some(shared) = shared.upgrade() else {
             return;
         };
+        if starting {
+            shared.theater.forget_cameras();
+        }
         let connected = shared.with_call(|call| {
             let state = &mut call.as_mut()?.state;
             change(state);
@@ -315,6 +392,7 @@ impl Session {
             muted,
             deafened,
         };
+        self.shared.calls.forget_ring(Some(channel));
         self.shared.with_call(|call| {
             *call = Some(Call {
                 state: state.clone(),
@@ -348,8 +426,10 @@ impl Session {
 
     pub fn leave_call(&self) {
         if let Some(state) = self.call() {
+            self.shared.calls.forget_ring(None);
             self.shared.with_call(|call| *call = None);
             self.shared.line.in_call.send_replace(false);
+            self.shared.leave_stream();
             self.shared.send_voice_state(state.guild, None);
             self.shared.publish(&ClientEvent::CallChanged);
         }
@@ -357,4 +437,4 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

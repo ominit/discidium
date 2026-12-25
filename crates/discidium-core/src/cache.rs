@@ -21,6 +21,7 @@ pub struct GuildInfo {
     pub icon: Option<String>,
     pub unavailable: bool,
     pub owner_id: Option<UserId>,
+    pub features: Vec<String>,
     pub roles: Vec<Role>,
     pub emojis: Vec<GuildEmoji>,
     pub stickers: Vec<GuildSticker>,
@@ -166,14 +167,20 @@ pub struct Cache {
     loaded_forums: BTreeSet<ChannelId>,
     pins: BTreeMap<ChannelId, Vec<Message>>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
+    calls: calls::Calls,
     relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
     profiles: profiles::Profiles,
     commands: BTreeMap<CommandScope, Vec<AppCommand>>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
     favorite_gifs: Option<FavoriteGifs>,
+    emoji_uses: emoji_uses::Counter,
+    sticker_packs: stickers::Packs,
+    notes: BTreeMap<UserId, Option<String>>,
     bot_access: Option<BotAccess>,
     asked_members: BTreeSet<GuildId>,
+    servers: servers::Servers,
+    cooldowns: BTreeMap<ChannelId, (MessageId, u64)>,
     version: u64,
 }
 
@@ -322,6 +329,7 @@ impl Cache {
                 if let Some(info) = self.guilds.get_mut(&guild.id) {
                     info.name.clone_from(&guild.name);
                     info.icon.clone_from(&guild.icon);
+                    info.features.clone_from(&guild.features);
                     if guild.owner_id.is_some() {
                         info.owner_id = guild.owner_id;
                     }
@@ -361,6 +369,11 @@ impl Cache {
                 {
                     info.my_roles = Some(update.roles.clone());
                 }
+                self.note_time_out(
+                    update.guild_id,
+                    update.user.id,
+                    update.communication_disabled_until.as_ref(),
+                );
                 self.build_member_list(update.guild_id);
             }
             Event::GuildMemberRemove(removed) => {
@@ -375,6 +388,14 @@ impl Cache {
                     info.roles.push(change.role.clone());
                 }
                 self.build_member_list(change.guild_id);
+            }
+            Event::GuildBanAdd(ban) => self.ban_changed(ban.guild_id, &ban.user, true),
+            Event::GuildBanRemove(ban) => self.ban_changed(ban.guild_id, &ban.user, false),
+            Event::InviteCreate(invite) => self.add_invite(invite),
+            Event::InviteDelete(invite) => {
+                if let Some(guild) = invite.guild_id {
+                    self.remove_invite(guild, &invite.code);
+                }
             }
             Event::GuildRoleDelete(delete) => {
                 if let Some(info) = self.guilds.get_mut(&delete.guild_id) {
@@ -408,12 +429,34 @@ impl Cache {
             Event::ChannelPinsUpdate(update) => {
                 self.pins.remove(&update.channel_id);
             }
-            Event::VoiceServerUpdate(_) => {}
-            Event::VoiceStateUpdate(state) => {
-                if let Some(guild) = state.guild_id {
-                    self.set_voice_state(guild, state);
+            Event::RecipientAdd(change) => {
+                self.users.insert(change.user.id, change.user.clone());
+                if let Some(channel) = self.channels.get_mut(&change.channel_id) {
+                    fill_recipients(channel, &self.users);
+                    channel.recipients.retain(|user| user.id != change.user.id);
+                    channel.recipients.push(change.user.clone());
                 }
             }
+            Event::RecipientRemove(change) => {
+                if let Some(channel) = self.channels.get_mut(&change.channel_id) {
+                    fill_recipients(channel, &self.users);
+                    channel.recipients.retain(|user| user.id != change.user.id);
+                }
+            }
+            Event::NoteUpdate(update) => {
+                self.notes.insert(update.id, Some(update.note.clone()));
+            }
+            Event::VoiceServerUpdate(_) | Event::Stream(_) => {}
+            Event::VoiceStateUpdate(state) => {
+                if let Some(guild) = state.guild_id {
+                    self.left_call_for_server(state);
+                    self.set_voice_state(guild, state);
+                } else {
+                    self.set_call_voice(state);
+                }
+            }
+            Event::CallCreate(update) | Event::CallUpdate(update) => self.update_call(update),
+            Event::CallDelete(delete) => self.end_call(*delete),
             Event::GuildEmojisUpdate(update) => {
                 if let Some(info) = self.guilds.get_mut(&update.guild_id) {
                     info.emojis.clone_from(&update.emojis);
@@ -426,7 +469,7 @@ impl Cache {
             }
             Event::UserSettingsProtoUpdate(update) => {
                 if update.settings.kind == favorites::FRECENCY_SETTINGS {
-                    self.update_favorite_gifs(update);
+                    self.update_frecency(update);
                 } else if update.settings.kind == 1
                     && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
                 {
@@ -489,6 +532,7 @@ impl Cache {
                                 user_id: Some(*user),
                                 member: None,
                                 emoji: Some(reaction.emoji.clone()),
+                                kind: 0,
                             },
                             true,
                         );
@@ -639,6 +683,7 @@ impl Cache {
             interaction: None,
             thread: None,
             actor: None,
+            call: None,
         };
         self.messages
             .entry(channel)
@@ -744,8 +789,12 @@ impl Cache {
 
     fn ready(&mut self, ready: &Ready) {
         let version = self.version;
+        let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
+        let sticker_packs = std::mem::take(&mut self.sticker_packs);
         *self = Self {
             version,
+            emoji_uses,
+            sticker_packs,
             bot_access: self.bot_access,
             ..Self::default()
         };
@@ -875,6 +924,7 @@ impl Cache {
                 icon: guild.icon.clone(),
                 unavailable: guild.unavailable,
                 owner_id: guild.owner_id,
+                features: guild.features.clone(),
                 roles: guild.roles.clone(),
                 emojis: guild.emojis.clone(),
                 stickers: guild.stickers.clone(),
@@ -948,6 +998,7 @@ impl Cache {
         }
         self.messages.remove(&id);
         self.joined_threads.remove(&id);
+        self.forget_call(id);
     }
 
     fn remember_author(&mut self, message: &Message) {
@@ -972,6 +1023,7 @@ impl Cache {
         self.open_bot_dm(&message);
         self.remember_author(&message);
         self.note_read_state(&message);
+        self.start_cooldown(&message);
         if let Some(channel) = self.channels.get_mut(&message.channel_id)
             && channel.last_message_id.is_none_or(|last| message.id > last)
         {
@@ -998,6 +1050,13 @@ impl Cache {
     }
 }
 
+fn fill_recipients(channel: &mut Channel, users: &BTreeMap<UserId, User>) {
+    let ids = std::mem::take(&mut channel.recipient_ids);
+    if channel.recipients.is_empty() {
+        channel.recipients = ids.iter().filter_map(|id| users.get(id)).cloned().collect();
+    }
+}
+
 fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
     members
         .iter()
@@ -1007,12 +1066,22 @@ fn find_roles(members: &[Member], user: UserId) -> Option<Vec<RoleId>> {
 
 use crate::AppCommand;
 
+mod calls;
+pub use calls::OngoingCall;
+mod arrange;
+pub use arrange::ChannelMove;
+mod authority;
+pub use authority::{ChannelPowers, MemberPowers, ServerPowers};
 mod layout;
 pub use layout::RailEntry;
 pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
+mod notes;
 use members::GuildMember;
 pub use members::MemberCounts;
+mod cooldown;
+mod emoji_uses;
+pub use emoji_uses::KeptEmojiUses;
 mod favorites;
 mod roster;
 pub use roster::BotAccess;
@@ -1020,8 +1089,13 @@ mod passive;
 mod people;
 mod profiles;
 mod reactions;
+mod roles;
 pub(crate) use reactions::ReactorQuery;
+pub use roles::Step;
 mod relationships;
+mod servers;
+pub use servers::{Bans, Listing};
+mod stickers;
 
 mod read_state;
 #[cfg(test)]

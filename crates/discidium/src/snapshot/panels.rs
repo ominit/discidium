@@ -47,100 +47,6 @@ impl FriendItem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProfileView {
-    pub id: UserId,
-    pub name: String,
-    pub username: String,
-    pub tag: Option<ServerTag>,
-    pub initials: String,
-    pub avatar: Option<String>,
-    pub status: Status,
-    pub platforms: Vec<Platform>,
-    pub roles: Vec<(String, Option<u32>)>,
-    pub created: String,
-    pub bot: bool,
-    pub own: bool,
-    pub can_block: bool,
-    pub relationship: Option<RelationshipKind>,
-    pub pronouns: Option<String>,
-    pub bio: Option<Rendered>,
-    pub activity: Option<String>,
-    pub badges: Vec<String>,
-    pub mutual_guilds: Vec<String>,
-    pub mutual_friends: Vec<String>,
-    pub connections: Vec<(String, String)>,
-}
-
-pub(super) fn profile_view(
-    cache: &Cache,
-    guild: Option<GuildId>,
-    id: UserId,
-    today: &ZonedDateTime,
-) -> Option<ProfileView> {
-    let user = cache.user(id)?;
-    let name = guild
-        .and_then(|guild| cache.nickname(guild, id))
-        .unwrap_or_else(|| user.display_name())
-        .to_owned();
-    let details = cache.profile(id, guild);
-    let lookup = CacheNames::new(cache, guild);
-    let names = lookup.names();
-    Some(ProfileView {
-        id,
-        initials: initials(&name),
-        name,
-        tag: user.server_tag(),
-        username: user.handle(),
-        avatar: user.avatar_url(AVATAR_SIZE),
-        status: cache
-            .presence(id)
-            .map_or(Status::Offline, |presence| presence.status),
-        platforms: platforms(cache, id),
-        activity: activity_line(cache, id),
-        roles: guild
-            .map(|guild| {
-                cache
-                    .member_roles(guild, id)
-                    .into_iter()
-                    .map(|role| (role.name.clone(), (role.color != 0).then_some(role.color)))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        created: day_label(id.timestamp_ms(), today),
-        bot: user.bot,
-        own: cache.me().is_some_and(|me| me.id == id),
-        can_block: cache.me().is_some_and(|me| !me.bot),
-        relationship: cache.relationship(id),
-        pronouns: details
-            .and_then(|details| details.pronouns())
-            .map(str::to_owned),
-        bio: details
-            .and_then(|details| details.bio())
-            .map(|bio| markdown::render_with(bio, &names)),
-        badges: details
-            .iter()
-            .flat_map(|details| &details.badges)
-            .map(|badge| badge.description.clone())
-            .collect(),
-        mutual_guilds: details
-            .iter()
-            .flat_map(|details| &details.mutual_guilds)
-            .filter_map(|mutual| cache.guild(mutual.id)?.name.clone())
-            .collect(),
-        mutual_friends: details
-            .iter()
-            .flat_map(|details| &details.mutual_friends)
-            .map(|friend| friend.display_name().to_owned())
-            .collect(),
-        connections: details
-            .iter()
-            .flat_map(|details| &details.connected_accounts)
-            .map(|account| (account.service.clone(), account.name.clone()))
-            .collect(),
-    })
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinItem {
     pub id: MessageId,
     pub author: String,
@@ -181,6 +87,7 @@ pub(super) fn pin_items(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Forum {
+    pub can_post: bool,
     pub loaded: bool,
     pub posts: Vec<PostItem>,
 }
@@ -192,7 +99,15 @@ pub struct PostItem {
     pub author: Option<String>,
     pub replies: u32,
     pub activity: String,
+    pub tags: Vec<String>,
     pub unread: bool,
+}
+
+pub fn tag_label(tag: &discidium_core::model::ForumTag) -> String {
+    match tag.emoji_name.as_deref().filter(|emoji| !emoji.is_ascii()) {
+        Some(emoji) => format!("{emoji} {}", tag.name),
+        None => tag.name.clone(),
+    }
 }
 
 pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &ZonedDateTime) -> Vec<PostItem> {
@@ -217,6 +132,12 @@ pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &ZonedDateTime) 
                     .timestamp_ms(),
                 today,
             ),
+            tags: forum
+                .available_tags
+                .iter()
+                .filter(|tag| post.applied_tags.contains(&tag.id))
+                .map(tag_label)
+                .collect(),
             unread: cache.is_unread(post),
         })
         .collect()

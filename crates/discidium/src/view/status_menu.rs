@@ -103,7 +103,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
     }
     panel = panel.child(menu_divider(p));
     for (index, other) in s.other_accounts().enumerate() {
-        let name = other.unwrap_or("another account");
+        let name = other.unwrap_or_else(|| "another account".to_owned());
         panel = panel.child(
             menu_item(
                 format!("account-{index}"),

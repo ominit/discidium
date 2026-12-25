@@ -5,6 +5,8 @@ use tokio::time::{Instant, interval, timeout};
 
 use super::*;
 
+mod video;
+
 const WAIT: Duration = Duration::from_secs(10);
 
 struct Person {
@@ -13,8 +15,8 @@ struct Person {
     time: u32,
 }
 
-fn join(server: &FakeVoice, user: u64) -> Person {
-    let config = Config {
+fn config(server: &FakeVoice, user: u64) -> Config {
+    Config {
         transport: Transport::bot().unwrap(),
         url: server.url(),
         server: 2_000,
@@ -23,7 +25,16 @@ fn join(server: &FakeVoice, user: u64) -> Person {
         session: format!("session-{user}"),
         token: "token".to_owned(),
         connection_id: "connection".to_owned(),
-    };
+        purpose: Purpose::Call,
+        video: true,
+    }
+}
+
+fn join(server: &FakeVoice, user: u64) -> Person {
+    enter(config(server, user))
+}
+
+fn enter(config: Config) -> Person {
     let (voice, events) = Voice::connect(&Handle::current(), config);
     Person {
         voice,
@@ -112,6 +123,8 @@ async fn people_in_a_call_hear_each_other() {
         VoiceEvent::PrivacyCode(code) => code,
         VoiceEvent::Status(_)
         | VoiceEvent::Heard(_)
+        | VoiceEvent::Seen(_)
+        | VoiceEvent::Camera { .. }
         | VoiceEvent::Left(_)
         | VoiceEvent::Ping(_)
         | VoiceEvent::Lost { .. } => None,

@@ -4,7 +4,7 @@ use discidium_http::Endpoint;
 use serde::Deserialize;
 use tracing::debug;
 
-use super::{ClientEvent, Error, Session, Shared};
+use super::{AccountKind, ClientEvent, Error, Session, Shared};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GifQuery {
@@ -62,6 +62,9 @@ impl Session {
     }
 
     pub fn note_gif_picked(&self, id: String, query: String) {
+        if self.kind() == AccountKind::Bot {
+            return;
+        }
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             if let Err(error) = shared.request(Endpoint::SelectGif { id, query }).await {

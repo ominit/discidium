@@ -1,6 +1,11 @@
+pub mod card;
+pub mod h264;
+mod robot;
+mod trouble;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -19,34 +24,73 @@ use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use serde_json::{Value, json};
 use str0m::config::Fingerprint;
-use str0m::media::{MediaKind, Mid};
+use str0m::media::{MediaKind, Mid, Pt};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{Extension, ExtensionMap, RtpPacket, RtpWrite};
+use str0m::unversioned::{H264Packetizer, Packetizer, Vp8Packetizer};
 use str0m::{Candidate, Event, IceCreds, Input, Output, Rtc};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+pub use self::robot::FakeCamera;
+use self::robot::{Order, Outgoing, Robot};
+use self::trouble::Line;
+pub use self::trouble::Trouble;
+
 const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256;
 const TICK: Duration = Duration::from_millis(5);
 const LARGEST_PACKET: usize = 2_000;
+const VIDEO_PAYLOAD: usize = 1_100;
+const OPUS: u8 = 111;
+const VP8: u8 = 96;
+const VP8_RTX: u8 = 97;
+const H264: u8 = 102;
+const H264_RTX: u8 = 103;
+const BASELINE: u32 = 0x42_E0_1F;
+const QUARTER_SSRC: u32 = 1 << 30;
 
 type ClientId = u64;
 type Problem = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCodec {
+    H264,
+    Vp8,
+}
 
 enum Incoming {
     Opened(UnboundedSender<Message>),
     Text(Value),
     Binary(Vec<u8>),
     Packet(SocketAddr, Vec<u8>),
+    Hired {
+        messages: UnboundedSender<Message>,
+        orders: UnboundedSender<Order>,
+        user: u64,
+        group: u64,
+    },
+    Camera(Option<bool>),
+    Video(Outgoing),
+    Sound(Vec<u8>),
+    Trouble(Trouble),
     Closed,
 }
 
 type Mailbox = UnboundedSender<(ClientId, Incoming)>;
 
+#[derive(Default)]
+struct Notes {
+    wants: BTreeMap<u64, Value>,
+    videos: BTreeMap<u64, Value>,
+    keyframes: u64,
+}
+
 pub struct FakeVoice {
     addr: SocketAddr,
+    mailbox: Mailbox,
+    notes: Arc<Mutex<Notes>>,
     tasks: [JoinHandle<()>; 2],
 }
 
@@ -63,8 +107,11 @@ impl FakeVoice {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (mailbox, incoming) = unbounded_channel();
-        let room = Room::new(mailbox.clone()).map_err(std::io::Error::other)?;
-        let router = Router::new().route("/call/", get(open)).with_state(mailbox);
+        let notes = Arc::<Mutex<Notes>>::default();
+        let room = Room::new(mailbox.clone(), Arc::clone(&notes)).map_err(std::io::Error::other)?;
+        let router = Router::new()
+            .route("/call/", get(open))
+            .with_state(mailbox.clone());
         let serve = tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, router).await {
                 warn!(%error, "fake voice server stopped");
@@ -72,12 +119,57 @@ impl FakeVoice {
         });
         Ok(Self {
             addr,
+            mailbox,
+            notes,
             tasks: [serve, tokio::spawn(room.run(incoming))],
         })
     }
 
     pub fn url(&self) -> String {
         format!("ws://{}/call/", self.addr)
+    }
+
+    pub fn camera(&self, user: u64, group: u64) -> FakeCamera {
+        let id = fastrand::u64(..);
+        let (messages, received) = unbounded_channel();
+        let (orders, ordered) = unbounded_channel();
+        let _ = self.mailbox.send((
+            id,
+            Incoming::Hired {
+                messages,
+                orders: orders.clone(),
+                user,
+                group,
+            },
+        ));
+        let robot = Robot {
+            id,
+            user,
+            group,
+            mailbox: self.mailbox.clone(),
+        };
+        tokio::spawn(robot.run(received, ordered));
+        FakeCamera { orders }
+    }
+
+    pub fn trouble(&self, trouble: Trouble) {
+        let _ = self.mailbox.send((0, Incoming::Trouble(trouble)));
+    }
+
+    fn notes(&self) -> std::sync::MutexGuard<'_, Notes> {
+        self.notes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn wants(&self, user: u64) -> Value {
+        self.notes().wants.get(&user).cloned().unwrap_or_default()
+    }
+
+    pub fn video_state(&self, user: u64) -> Value {
+        self.notes().videos.get(&user).cloned().unwrap_or_default()
+    }
+
+    pub fn keyframe_requests(&self) -> u64 {
+        self.notes().keyframes
     }
 }
 
@@ -132,15 +224,44 @@ impl Drop for Media {
 
 struct Client {
     sender: UnboundedSender<Message>,
+    orders: Option<UnboundedSender<Order>>,
+    camera: Option<bool>,
+    sent: BTreeMap<u32, u64>,
     sequence: u16,
     user: u64,
-    channel: u64,
+    group: u64,
     ssrc: Option<u32>,
     wants: Value,
     media: Option<Media>,
 }
 
 impl Client {
+    const fn new(sender: UnboundedSender<Message>) -> Self {
+        Self {
+            sender,
+            orders: None,
+            camera: None,
+            sent: BTreeMap::new(),
+            sequence: 0,
+            user: 0,
+            group: 0,
+            ssrc: None,
+            wants: Value::Null,
+            media: None,
+        }
+    }
+
+    fn video_ssrc(&self) -> Option<u32> {
+        self.orders.as_ref()?;
+        Some(self.ssrc? + 1)
+    }
+
+    fn next(&mut self, ssrc: u32) -> u64 {
+        let sent = self.sent.entry(ssrc).or_insert(1);
+        *sent += 1;
+        *sent
+    }
+
     fn wants(&self, ssrc: u32) -> bool {
         self.wants
             .get(ssrc.to_string())
@@ -207,6 +328,9 @@ struct Room {
     pending: Option<Change>,
     transition: u16,
     unready: BTreeSet<ClientId>,
+    notes: Arc<Mutex<Notes>>,
+    line: Line,
+    started: Instant,
 }
 
 fn attribute<'a>(offer: &'a str, name: &str) -> Option<&'a str> {
@@ -215,6 +339,10 @@ fn attribute<'a>(offer: &'a str, name: &str) -> Option<&'a str> {
             .strip_prefix(name)?
             .strip_prefix(':')
     })
+}
+
+fn video_mid(ssrc: u32) -> Mid {
+    Mid::from(format!("v{ssrc}").as_str())
 }
 
 fn number(value: &Value, name: &str) -> u64 {
@@ -226,7 +354,7 @@ fn number(value: &Value, name: &str) -> u64 {
 }
 
 impl Room {
-    fn new(mailbox: Mailbox) -> Result<Self, Problem> {
+    fn new(mailbox: Mailbox, notes: Arc<Mutex<Notes>>) -> Result<Self, Problem> {
         let signer = SignatureKeyPair::new(SUITE.signature_algorithm())
             .map_err(|error| format!("no signing key: {error:?}"))?;
         let credential = BasicCredential::new(b"voice".to_vec());
@@ -243,6 +371,9 @@ impl Room {
             pending: None,
             transition: 0,
             unready: BTreeSet::new(),
+            notes,
+            line: Line::default(),
+            started: Instant::now(),
         })
     }
 
@@ -267,15 +398,7 @@ impl Room {
     async fn receive(&mut self, id: ClientId, message: Incoming) -> Result<(), Problem> {
         match message {
             Incoming::Opened(sender) => {
-                let mut client = Client {
-                    sender,
-                    sequence: 0,
-                    user: 0,
-                    channel: 0,
-                    ssrc: None,
-                    wants: Value::Null,
-                    media: None,
-                };
+                let mut client = Client::new(sender);
                 client.send(8, &json!({ "v": 9, "heartbeat_interval": 13_750.0 }));
                 self.clients.insert(id, client);
             }
@@ -300,9 +423,161 @@ impl Room {
                         .handle_input(Input::Receive(Instant::now(), received))?;
                 }
             }
+            Incoming::Hired {
+                messages,
+                orders,
+                user,
+                group,
+            } => self.hire(id, Client::new(messages), orders, (user, group)),
+            Incoming::Camera(camera) => self.change_camera(id, camera),
+            Incoming::Video(video) => self.broadcast(id, &video)?,
+            Incoming::Sound(opus) => self.play(id, &opus),
+            Incoming::Trouble(trouble) => self.line.trouble = trouble,
             Incoming::Closed => self.leave(id)?,
         }
         Ok(())
+    }
+
+    fn hire(
+        &mut self,
+        id: ClientId,
+        mut client: Client,
+        orders: UnboundedSender<Order>,
+        (user, group): (u64, u64),
+    ) {
+        for other in self.clients.values_mut() {
+            other.send(11, &json!({ "user_ids": [user.to_string()] }));
+        }
+        let ssrc = fastrand::u32(QUARTER_SSRC..2 * QUARTER_SSRC);
+        client.orders = Some(orders);
+        client.user = user;
+        client.group = group;
+        client.ssrc = Some(ssrc);
+        client.send_binary(25, &self.external_sender);
+        let others: Vec<ClientId> = self.clients.keys().copied().collect();
+        self.clients.insert(id, client);
+        for other in others {
+            self.introduce(other, user, ssrc);
+        }
+    }
+
+    fn change_camera(&mut self, id: ClientId, camera: Option<bool>) {
+        let Some(client) = self.clients.get_mut(&id) else {
+            return;
+        };
+        if client.camera == camera {
+            return;
+        }
+        client.camera = camera;
+        let others: Vec<ClientId> = self.clients.keys().copied().collect();
+        for other in others {
+            self.introduce_camera(other, id);
+        }
+    }
+
+    fn introduce_camera(&mut self, to: ClientId, from: ClientId) {
+        let Some((user, audio, ssrc, camera)) = self
+            .clients
+            .get(&from)
+            .and_then(|from| Some((from.user, from.ssrc?, from.video_ssrc()?, from.camera)))
+        else {
+            return;
+        };
+        let Some(client) = self.clients.get_mut(&to).filter(|_| to != from) else {
+            return;
+        };
+        if let Some(media) = &mut client.media {
+            let mut api = media.rtc.direct_api();
+            if api.stream_tx(&ssrc.into()).is_none() {
+                let mid = video_mid(ssrc);
+                api.declare_media(mid, MediaKind::Video);
+                api.declare_stream_tx(ssrc.into(), Some((ssrc + 1).into()), mid, None);
+            }
+        }
+        let streams: Vec<Value> = camera
+            .iter()
+            .map(|active| {
+                json!({
+                    "type": "video", "rid": "100", "ssrc": ssrc, "rtx_ssrc": ssrc + 1,
+                    "quality": 100, "active": active,
+                })
+            })
+            .collect();
+        client.send(
+            12,
+            &json!({
+                "user_id": user.to_string(), "audio_ssrc": audio,
+                "video_ssrc": if camera.is_some() { ssrc } else { 0 }, "streams": streams,
+            }),
+        );
+    }
+
+    fn broadcast(&mut self, from: ClientId, video: &Outgoing) -> Result<(), Problem> {
+        let Some(ssrc) = self.clients.get(&from).and_then(Client::video_ssrc) else {
+            return Ok(());
+        };
+        let (payload_type, packets) = match video.codec {
+            VideoCodec::H264 => {
+                let packets = H264Packetizer::default().packetize(VIDEO_PAYLOAD, &video.data)?;
+                (H264, packets)
+            }
+            VideoCodec::Vp8 => {
+                let packets = Vp8Packetizer::default().packetize(VIDEO_PAYLOAD, &video.data)?;
+                (VP8, packets)
+            }
+        };
+        let now = Instant::now();
+        let time = u32::try_from((self.started.elapsed().as_millis() * 90) & 0xFFFF_FFFF)?;
+        for client in self.others(from).filter(|client| client.wants(ssrc)) {
+            let mut left = packets.len();
+            for packet in &packets {
+                left -= 1;
+                let sequence = client.next(ssrc);
+                let Some(media) = &mut client.media else {
+                    break;
+                };
+                if let Some(stream) = media.rtc.direct_api().stream_tx(&ssrc.into()) {
+                    stream.write_rtp(
+                        RtpWrite::new(
+                            Pt::from(payload_type),
+                            sequence.into(),
+                            time,
+                            now,
+                            packet.clone(),
+                        )
+                        .marker(left == 0)
+                        .nackable(true),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn play(&mut self, from: ClientId, opus: &[u8]) {
+        let Some(ssrc) = self.clients.get(&from).and_then(|client| client.ssrc) else {
+            return;
+        };
+        for client in self.others(from) {
+            let sequence = client.next(ssrc);
+            let time = u32::try_from((sequence * 960) & 0xFFFF_FFFF).unwrap_or_default();
+            if let Some(media) = &mut client.media
+                && let Some(stream) = media.rtc.direct_api().stream_tx(&ssrc.into())
+            {
+                let now = Instant::now();
+                stream.write_rtp(RtpWrite::new(
+                    Pt::from(OPUS),
+                    sequence.into(),
+                    time,
+                    now,
+                    opus.to_vec(),
+                ));
+            }
+        }
+    }
+
+    fn note(&self, change: impl FnOnce(&mut Notes)) {
+        change(&mut self.notes.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
     fn media(&mut self, id: ClientId) -> Option<&mut Media> {
@@ -332,6 +607,17 @@ impl Room {
             15 => {
                 if let Some(client) = self.clients.get_mut(&id) {
                     client.wants = data.clone();
+                    let user = client.user;
+                    self.note(|notes| {
+                        notes.wants.insert(user, data.clone());
+                    });
+                }
+            }
+            12 => {
+                if let Some(user) = self.clients.get(&id).map(|client| client.user) {
+                    self.note(|notes| {
+                        notes.videos.insert(user, data.clone());
+                    });
                 }
             }
             23 => {
@@ -354,7 +640,12 @@ impl Room {
             .collect();
         if let Some(client) = self.clients.get_mut(&id) {
             client.user = user;
-            client.channel = number(data, "channel_id");
+            let stream = data.pointer("/streams/0/type").and_then(Value::as_str);
+            client.group = if stream == Some("screen") {
+                number(data, "server_id").saturating_sub(1)
+            } else {
+                number(data, "channel_id")
+            };
             client.send(
                 2,
                 &json!({
@@ -376,13 +667,17 @@ impl Room {
         let mut extensions = ExtensionMap::empty();
         extensions.set(1, Extension::AudioLevel);
         extensions.set(3, Extension::TransportSequenceNumber);
-        let mut rtc = Rtc::builder()
+        let mut config = Rtc::builder()
             .set_rtp_mode(true)
             .set_ice_lite(true)
             .clear_codecs()
             .enable_opus(true, false)
-            .set_extension_map(extensions)
-            .build(Instant::now());
+            .enable_vp8(true)
+            .set_extension_map(extensions);
+        config
+            .codec_config()
+            .add_h264(Pt::from(H264), Some(Pt::from(H264_RTX)), true, BASELINE);
+        let mut rtc = config.build(Instant::now());
         let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
         let local = socket.local_addr()?;
         rtc.add_local_candidate(Candidate::host(local, Protocol::Udp)?);
@@ -431,6 +726,15 @@ impl Room {
             .collect();
         for (user, ssrc) in known {
             self.introduce(id, user, ssrc);
+        }
+        let cameras: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, client)| client.camera.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        for camera in cameras {
+            self.introduce_camera(id, camera);
         }
         Ok(())
     }
@@ -523,14 +827,14 @@ impl Room {
             return Ok(());
         };
         let members = group.members();
-        let channel = self
+        let id = self
             .clients
             .values()
-            .map(|client| client.channel)
-            .find(|channel| *channel != 0)
+            .map(|client| client.group)
+            .find(|group| *group != 0)
             .unwrap_or_default();
         let message = proposal(
-            GroupId::from_slice(&channel.to_be_bytes()),
+            GroupId::from_slice(&id.to_be_bytes()),
             GroupEpoch::from(group.epoch),
             &self.signer,
         )?
@@ -642,6 +946,7 @@ impl Room {
     async fn flush(&mut self) -> Result<(), Problem> {
         loop {
             let mut heard = Vec::new();
+            let mut unclear = Vec::new();
             for (id, client) in &mut self.clients {
                 let Some(media) = &mut client.media else {
                     continue;
@@ -650,18 +955,22 @@ impl Room {
                     match media.rtc.poll_output()? {
                         Output::Timeout(_) => break,
                         Output::Transmit(packet) => {
-                            media
-                                .socket
-                                .send_to(&packet.contents, packet.destination)
-                                .await?;
+                            for bytes in self.line.carry(*id, packet.contents.to_vec()) {
+                                media.socket.send_to(&bytes, packet.destination).await?;
+                            }
                         }
                         Output::Event(event) => {
                             if let Event::RtpPacket(packet) = event {
                                 heard.push((*id, packet));
+                            } else if let Event::KeyframeRequest(request) = event {
+                                unclear.push(request.mid);
                             }
                         }
                     }
                 }
+            }
+            for mid in unclear {
+                self.renew(mid);
             }
             if heard.is_empty() {
                 return Ok(());
@@ -669,6 +978,17 @@ impl Room {
             for (from, packet) in heard {
                 self.forward(from, &packet);
             }
+        }
+    }
+
+    fn renew(&self, mid: Mid) {
+        self.note(|notes| notes.keyframes += 1);
+        let camera = self
+            .clients
+            .values()
+            .find(|client| client.video_ssrc().map(video_mid) == Some(mid));
+        if let Some(orders) = camera.and_then(|camera| camera.orders.as_ref()) {
+            let _ = orders.send(Order::Keyframe);
         }
     }
 

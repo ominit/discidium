@@ -11,6 +11,7 @@ mod form;
 mod forum;
 mod friends;
 mod group;
+mod group_settings;
 mod join;
 mod lightbox;
 mod locked;
@@ -18,24 +19,34 @@ mod login;
 mod members;
 mod message;
 mod message_menu;
+mod note;
 mod pins;
+mod poll;
+mod private_call;
 mod profile;
 pub mod rail;
+mod recorder;
 mod search;
+mod servers;
 mod settings;
 #[cfg(all(windows, feature = "self-update"))]
 pub mod setup;
 mod sidebar;
+mod sound;
 mod status_menu;
 mod switcher;
 pub mod title_bar;
 mod updating;
+mod video;
+mod window;
 
 use std::sync::OnceLock;
 
+use rune::tok::TextStyle;
 use rune::{Color, Cx, El, HelpLook, col, el, oklch, row, text};
 
-use crate::palette::{BODY, LABEL, Palette, SMALL_STRONG, TITLE};
+use crate::palette::{BODY, LABEL, Palette, SMALL_STRONG};
+use crate::settings::SIDEBAR_WIDTH;
 use crate::snapshot::Place;
 use crate::state::{ClientScreen, Screen, State};
 
@@ -76,7 +87,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(controls::spinner(28.0, p))
             .child(text("Starting").font(BODY).color(p.muted)),
         Screen::Login(form) => login::view(form, s.can_use_password(), updating::card(s, p), p),
-        Screen::Client(client) => screen(s, client, window_width(cx), p),
+        Screen::Client(client) => {
+            let members_left = cx.layout(members::PANEL).map(|[left, ..]| left);
+            screen(s, client, window_width(cx), members_left, p)
+        }
     };
     col()
         .w_full()
@@ -85,6 +99,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(s.client().map(|client| controls::spot(client.spot)))
         .child(title_bar::view(s, cx.chrome_insets(), p))
         .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
+        .children(private_call::incoming(s, p))
+        .children(s.full_screen().map(|tile| video::full_screen(s, &tile, p)))
 }
 
 fn window_width(cx: &Cx<State>) -> f32 {
@@ -92,50 +108,36 @@ fn window_width(cx: &Cx<State>) -> f32 {
         .map_or(f32::INFINITY, |[left, _, right, _]| right - left)
 }
 
-fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
+fn screen(
+    s: &State,
+    client: &ClientScreen,
+    width: f32,
+    members_left: Option<f32>,
+    p: &Palette,
+) -> El {
     if let Some(action) = &client.snapshot.required_action {
         return locked::view(action, updating::card(s, p), p);
     }
+    let room = width - sidebar::width(s, width) + f32::from(SIDEBAR_WIDTH);
     let mut root = row()
         .key(ROOT)
         .w_full()
         .h_full()
         .fill(p.rail)
-        .child(sidebar::view(s, client, p))
-        .child(main_pane(s, client, width, p));
+        .child(sidebar::view(s, client, width, p))
+        .child(main_pane(s, client, room, p))
+        .child(sidebar::grip(s, width, p));
     root = root
         .children(context::view(client, p))
         .children(message_menu::view(client, &s.images, p))
         .children(client.status_menu.then(|| status_menu::view(s, client, p)))
-        .children(client.emoji.as_ref().map(|panel| {
-            let user = client.session.kind() == discidium_core::AccountKind::User;
-            emoji::view(panel, user, &s.images, p)
-        }))
-        .children(client.snapshot.profile.clone().map(|mut profile| {
-            if profile.own {
-                profile.activity = sidebar::own_activity(s, client);
-                profile.status = client.session.presence().status;
-            }
-            let heard = !profile.own
-                && s.call().is_some_and(|(_, call)| {
-                    let cache = client.session.cache();
-                    cache.channel(call.channel).is_some_and(|channel| {
-                        let mut people = cache.voice_members(channel).into_iter();
-                        people.any(|state| state.user_id == profile.id)
-                    })
-                });
-            let volume = heard.then(|| s.volume_of(profile.id));
-            profile::view(
-                &profile,
-                s.settings.platform_indicators,
-                volume,
-                &s.images,
-                p,
-            )
-        }));
+        .children(composer::attach_menu(client, p))
+        .children(sound::volume_menu(s, p))
+        .children(profile::view(s, client, members_left, p));
     if let Some(page) = client.settings {
         root = root.child(settings::view(s, client, page, p));
     }
+    root = root.children(servers::view(s, client, p));
     root.children(client.switcher.as_ref().map(|switcher| {
         switcher::switcher_panel(switcher, client.forwarding.is_some(), &s.images, p)
     }))
@@ -145,8 +147,30 @@ fn screen(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
             .as_ref()
             .map(|open| group::view(open, client, &s.images, p)),
     )
+    .children(
+        client
+            .group_edit
+            .as_ref()
+            .and_then(|edit| group_settings::view(edit, client, &s.images, p)),
+    )
     .children(client.join.as_ref().map(|dialog| join::view(dialog, p)))
     .children(client.form.as_ref().map(|open| form::view(open, p)))
+    .children(
+        client
+            .poll
+            .as_ref()
+            .map(|poll| poll::view(poll, &s.images, p)),
+    )
+    .children(client.emoji.as_ref().map(|panel| {
+        let user = client.session.kind() == discidium_core::AccountKind::User;
+        emoji::view(panel, user, &s.images, p)
+    }))
+    .children(
+        client
+            .emoji
+            .as_ref()
+            .and_then(|panel| emoji::tone_menu(panel, &s.images, p)),
+    )
     .children(confirm::view(client, &s.images, p))
     .children(
         client
@@ -254,7 +278,7 @@ fn avatar(initials: &str, seed: u64, size: f32, image: Option<&rune::image::Imag
         .child(
             text(shown)
                 .font(if size >= 64.0 {
-                    TITLE
+                    TextStyle::new((size * 0.36).round(), 600.0)
                 } else if size < 28.0 {
                     crate::palette::BADGE
                 } else {
