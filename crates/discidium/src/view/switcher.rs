@@ -6,7 +6,7 @@ use crate::images::Images;
 use crate::palette::{BODY_STRONG, Palette, SMALL, TIME, TITLE};
 use crate::snapshot::ChannelLook;
 use crate::state::State;
-use crate::switcher::{Hit, Switcher};
+use crate::switcher::{Errand, Hit, Switcher};
 
 const ROW: f32 = 42.0;
 const MOST_SHOWN: f32 = 8.0;
@@ -66,16 +66,11 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
         )
 }
 
-pub(super) fn switcher_panel(
-    switcher: &Switcher,
-    forwarding: bool,
-    images: &Images,
-    p: &Palette,
-) -> El {
-    let (label, prompt) = if forwarding {
-        ("Forward message", "Where should this message go?")
-    } else {
-        ("Find a conversation", "Where would you like to go?")
+pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) -> El {
+    let (label, prompt) = match switcher.errand {
+        Errand::Visit => ("Find a conversation", "Where would you like to go?"),
+        Errand::Forward(..) => ("Forward message", "Where should this message go?"),
+        Errand::Landing => ("Choose where to start", "Where should Discidium open?"),
     };
     let input = text_input(&switcher.query, TITLE)
         .single_line()
@@ -134,11 +129,15 @@ pub(super) fn switcher_panel(
         );
     }
     card = card.child(
-        text("Start with @ to see only people. Ctrl+K opens this from anywhere.")
-            .font(TIME)
-            .color(p.faint)
-            .px(10.0)
-            .pt(10.0),
+        text(if switcher.errand == Errand::Visit {
+            "Start with @ to see only people. Ctrl+K opens this from anywhere."
+        } else {
+            "Start with @ to see only people."
+        })
+        .font(TIME)
+        .color(p.faint)
+        .px(10.0)
+        .pt(10.0),
     );
     dialog(
         "switcher",

@@ -296,7 +296,7 @@ async fn sends_commands() {
 }
 
 #[tokio::test]
-async fn closes_the_socket_when_dropped() {
+async fn says_goodbye_and_waits_for_the_server_to_hang_up() {
     let server = Server::start().await;
     let (goodbye, mut goodbyes) = mpsc::channel(1);
     let config = Config {
@@ -310,7 +310,7 @@ async fn closes_the_socket_when_dropped() {
     drop(gateway);
     loop {
         match timeout(WAIT, peer.socket.next()).await.unwrap() {
-            None | Some(Err(_)) => break,
+            None | Some(Err(_)) => panic!("hung up without a goodbye"),
             Some(Ok(WsMessage::Close(frame))) => {
                 assert_eq!(frame.map(|frame| frame.code), Some(CloseCode::Normal));
                 break;
@@ -318,6 +318,12 @@ async fn closes_the_socket_when_dropped() {
             Some(Ok(_)) => {}
         }
     }
+    let gone = timeout(Duration::from_millis(100), goodbyes.recv()).await;
+    assert!(
+        gone.is_err(),
+        "hung up before the server had read the goodbye"
+    );
+    drop(peer);
     let finished = timeout(WAIT, goodbyes.recv()).await.unwrap();
     assert!(finished.is_none());
 }

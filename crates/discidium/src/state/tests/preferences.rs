@@ -94,47 +94,6 @@ fn one_attachment_can_hide_its_name_with_the_setting_off() {
 }
 
 #[test]
-fn links_are_cleaned_when_sending_only_if_turned_on() {
-    let mut h = in_general();
-    let rules = r#"{"providers": {"all": {"urlPattern": ".*", "rules": ["utm_source"]}}}"#;
-    h.change(|state| {
-        state
-            .links
-            .loaded(crate::links::parse_rules(rules).unwrap())
-    });
-    let link = "https://a.example/?utm_source=x";
-    let sent = |h: &mut Harness, count: usize| {
-        h.change(|state| state.composer_field().insert(link));
-        h.change(|state| state.send());
-        h.frames_until(|rt| posted(rt, "POST", "/channels/2101/messages").len() == count);
-        posted(&h.rt, "POST", "/channels/2101/messages").remove(count - 1)["content"].clone()
-    };
-    assert_eq!(sent(&mut h, 1), link);
-    set(&mut h, "settings-messages", "clean-links");
-    assert_eq!(sent(&mut h, 2), "https://a.example/");
-}
-
-#[test]
-fn who_reacted_asks_only_when_turned_on() {
-    let mut h = in_general();
-    let asked = |h: &Harness| {
-        let state = &h.state();
-        let requests = state.backend.replay.as_ref().unwrap().requests();
-        requests
-            .iter()
-            .filter(|request| request.method == "GET" && request.path.contains("/reactions/"))
-            .count()
-    };
-    assert_eq!(asked(&h), 0);
-    set(&mut h, "settings-appearance", "who-reacted");
-    h.frames_until(|rt| rt.find("reactor-3005-0-1003").is_some());
-    h.frames_until(|rt| rt.find("reactor-3005-1-1000").is_some());
-    assert_eq!(asked(&h), 2);
-    h.click("reactor-3005-0-1001");
-    h.frames_until(|rt| rt.state.client().unwrap().snapshot.profile.is_some());
-}
-
-#[test]
 fn member_counts_show_above_the_list() {
     let mut h = in_general();
     h.frames_until(|rt| rt.find("member-1001").is_some());

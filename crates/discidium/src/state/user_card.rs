@@ -142,7 +142,7 @@ impl State {
                 continue;
             }
             changed = true;
-            if self.settings.dnd_idle {
+            if self.plugins.status_setter().is_some() {
                 session.save_chosen_status(Status::Online, None);
             } else if let Err(error) = session.set_status(Status::Online, None) {
                 warn!(%error, "could not end the status");

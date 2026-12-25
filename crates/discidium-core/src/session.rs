@@ -10,16 +10,15 @@ use discidium_http::{
 };
 use discidium_model::gateway::{Command, Event, PresenceUpdate};
 use discidium_model::traffic::Tap;
-use discidium_model::{
-    ChannelId, ChannelKind, GuildId, Message, MessageId, ReactionEmoji, StickerItem, UserId,
-};
+use discidium_model::{ChannelId, ChannelKind, GuildId, Message, MessageId, ReactionEmoji, UserId};
 use discidium_net::Transport;
 use discidium_net::client as wreq;
+use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::debug;
 
-use crate::middleware::{self, Middleware, Outbound};
+use crate::middleware::{Layers, Outbound};
 use crate::{
     Account, AccountKind, Cache, Capabilities, CaptchaSolver, ClientEvent, ClientProperties,
     ConnectionState, Liveness,
@@ -52,7 +51,7 @@ pub struct SessionConfig {
     pub account: Account,
     pub endpoints: Endpoints,
     pub properties: ClientProperties,
-    pub middleware: Vec<Arc<dyn Middleware>>,
+    pub middleware: Layers,
     pub tap: Option<Arc<dyn Tap>>,
     pub presence: Option<PresenceUpdate>,
     pub compress: bool,
@@ -68,7 +67,7 @@ impl SessionConfig {
             account,
             endpoints: Endpoints::default(),
             properties: ClientProperties::detect(),
-            middleware: Vec::new(),
+            middleware: Layers::default(),
             tap: None,
             presence: None,
             compress: true,
@@ -80,7 +79,7 @@ impl SessionConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplyTo {
     pub message: MessageId,
     pub ping: bool,
@@ -95,8 +94,8 @@ pub enum SearchScope {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("blocked by the {by} plugin")]
-    Blocked { by: String },
+    #[error("blocked by the {by} plugin{}", because(why.as_deref()))]
+    Blocked { by: String, why: Option<String> },
     #[error(transparent)]
     Http(#[from] discidium_http::Error),
     #[error(transparent)]
@@ -127,6 +126,10 @@ pub enum Error {
     NoRuntime,
 }
 
+fn because(why: Option<&str>) -> String {
+    why.map(|why| format!(": {why}")).unwrap_or_default()
+}
+
 struct Audience {
     connection: ConnectionState,
     subscribers: Vec<UnboundedSender<ClientEvent>>,
@@ -135,7 +138,7 @@ struct Audience {
 struct Shared {
     kind: AccountKind,
     http: Client,
-    middleware: Vec<Arc<dyn Middleware>>,
+    middleware: Layers,
     cache: RwLock<Cache>,
     audience: Mutex<Audience>,
     loading_history: Mutex<BTreeSet<ChannelId>>,
@@ -196,13 +199,7 @@ impl Shared {
     }
 
     async fn request(&self, endpoint: Endpoint) -> Result<Response, Error> {
-        let mut outbound = Outbound::Rest(endpoint);
-        middleware::run(&self.middleware, &mut outbound).map_err(|by| Error::Blocked { by })?;
-        let Outbound::Rest(endpoint) = outbound else {
-            return Err(Error::Blocked {
-                by: "a plugin that turned a request into a gateway command".to_owned(),
-            });
-        };
+        let endpoint = self.middleware.run_request(endpoint).await?;
         Ok(self.http.execute(&endpoint).await?)
     }
 
@@ -241,10 +238,11 @@ impl Session {
                 config.presence.clone(),
                 &config.liveness,
             )?)));
-        middleware::run(&config.middleware, &mut identify).map_err(|by| Error::Blocked { by })?;
+        config.middleware.run(&mut identify)?;
         let Outbound::Gateway(Command::Identify(identify)) = identify else {
             return Err(Error::Blocked {
                 by: "a plugin that replaced the identify payload".to_owned(),
+                why: None,
             });
         };
 
@@ -367,106 +365,6 @@ impl Session {
 
     pub fn cache(&self) -> RwLockReadGuard<'_, Cache> {
         self.shared.cache()
-    }
-
-    pub fn send_message(
-        &self,
-        channel: ChannelId,
-        content: String,
-        reply_to: Option<ReplyTo>,
-    ) -> Option<MessageId> {
-        self.post_now(channel, content, Vec::new(), reply_to)
-    }
-
-    pub fn send_sticker(
-        &self,
-        channel: ChannelId,
-        sticker: StickerItem,
-        reply_to: Option<ReplyTo>,
-    ) -> Option<MessageId> {
-        self.post_now(channel, String::new(), vec![sticker], reply_to)
-    }
-
-    fn post_now(
-        &self,
-        channel: ChannelId,
-        content: String,
-        stickers: Vec<StickerItem>,
-        reply_to: Option<ReplyTo>,
-    ) -> Option<MessageId> {
-        let (nonce, sending) = self.post(channel, content, stickers, reply_to)?;
-        self.runtime.spawn(sending);
-        Some(nonce)
-    }
-
-    fn post(
-        &self,
-        channel: ChannelId,
-        content: String,
-        stickers: Vec<StickerItem>,
-        reply_to: Option<ReplyTo>,
-    ) -> Option<(
-        MessageId,
-        impl Future<Output = Result<(), String>> + Send + use<>,
-    )> {
-        let nonce = MessageId::from_timestamp_ms(now_ms());
-        let sticker_ids = stickers
-            .iter()
-            .filter_map(|sticker| Some(sticker.id?.to_string()))
-            .collect();
-        if !self
-            .shared
-            .cache_mut()
-            .add_pending(channel, nonce, content.clone(), stickers)
-        {
-            return None;
-        }
-        self.stop_typing(channel);
-        let reply = self.reply(channel, reply_to);
-        let shared = Arc::clone(&self.shared);
-        let sending = async move {
-            let endpoint = Endpoint::CreateMessage {
-                channel,
-                message: CreateMessage {
-                    mobile_network_type: shared.network_type(),
-                    content,
-                    nonce: Some(nonce.to_string()),
-                    tts: false,
-                    flags: 0,
-                    message_reference: reply.reference,
-                    allowed_mentions: reply.allowed_mentions,
-                    attachments: Vec::new(),
-                    sticker_ids,
-                    poll: None,
-                },
-            };
-            let sent = match shared.request(endpoint).await {
-                Ok(response) => response.json::<Message>().map_err(Error::from),
-                Err(error) => Err(error),
-            };
-            match sent {
-                Ok(message) => {
-                    let id = message.id;
-                    shared.cache_mut().confirm_sent(message);
-                    shared.publish(&ClientEvent::MessageSent { channel, nonce, id });
-                    Ok(())
-                }
-                Err(error) => {
-                    shared.note_slow_mode(channel, &error);
-                    let error = error.to_string();
-                    shared
-                        .cache_mut()
-                        .fail_pending(channel, nonce, error.clone());
-                    shared.publish(&ClientEvent::SendFailed {
-                        channel,
-                        nonce,
-                        error: error.clone(),
-                    });
-                    Err(error)
-                }
-            }
-        };
-        Some((nonce, sending))
     }
 
     pub fn edit_message(&self, channel: ChannelId, message: MessageId, content: String) {
@@ -777,10 +675,6 @@ impl Session {
         });
     }
 
-    pub fn discard_failed(&self, channel: ChannelId, nonce: MessageId) {
-        self.shared.cache_mut().remove_message(channel, nonce);
-    }
-
     pub fn search(&self, scope: SearchScope, query: String) {
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
@@ -1043,11 +937,23 @@ impl Session {
     }
 
     pub fn presence(&self) -> PresenceUpdate {
-        self.shared
-            .presence
+        let sent = self
+            .shared
+            .sent_presence
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        sent.unwrap_or_else(|| {
+            self.shared
+                .presence
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        })
+    }
+
+    pub fn resend_presence(&self) -> Result<(), Error> {
+        self.update_presence(|_unchanged| {})
     }
 
     pub fn update_presence(&self, change: impl FnOnce(&mut PresenceUpdate)) -> Result<(), Error> {
@@ -1065,8 +971,7 @@ impl Session {
 
     pub fn send_command(&self, command: Command) -> Result<(), Error> {
         let mut outbound = Outbound::Gateway(command);
-        middleware::run(&self.shared.middleware, &mut outbound)
-            .map_err(|by| Error::Blocked { by })?;
+        self.shared.middleware.run(&mut outbound)?;
         match outbound {
             Outbound::Gateway(command) => {
                 if let Command::PresenceUpdate(presence) = &command {
@@ -1233,18 +1138,19 @@ mod posts;
 mod profile;
 mod profiles;
 mod reactors;
+mod sending;
 mod servers;
 mod stickers;
 mod stream;
 mod voice;
 pub use calls::CallRefusal;
 pub use gifs::{Gif, GifCategory, GifOverview, GifQuery, GifResults};
-pub use outgoing::{OutgoingFile, VoiceMessage};
 pub use people::PeopleSearch;
 pub use polls::NewPoll;
 pub use posts::PostDraft;
 pub use profile::{Picture, ProfileChanges};
 pub use profiles::SendFailure;
+pub use sending::VOICE_FILE;
 pub use servers::{ActionId, CheckRequest, ServerEvent};
 pub use stream::{CallVideo, Feed, Refusal, StreamStage, StreamState};
 pub use voice::{CallAudio, CallEnd, CallState};

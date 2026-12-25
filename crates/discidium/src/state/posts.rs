@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use discidium_core::PostDraft;
 use discidium_core::model::{ChannelId, ForumTag, Id};
 use rune::TextEdit;
@@ -6,6 +8,7 @@ use super::files::{StagedFile, outgoing};
 use super::password_login::focused;
 use super::servers::{Dialog, Manage, written};
 use super::{ClientScreen, State};
+use crate::unsent::{SavedPost, SavedText};
 
 pub const MOST_TAGS: usize = 5;
 const LONGEST_TITLE: usize = 100;
@@ -33,9 +36,33 @@ impl PostDialog {
     pub(super) fn is_written(&self) -> bool {
         written(&self.title).is_some() || written(&self.body).is_some() || !self.files.is_empty()
     }
+
+    pub(super) fn save(&self, folder: &Path) -> SavedPost {
+        SavedPost {
+            title: SavedText::of(&self.title),
+            body: SavedText::of(&self.body),
+            tags: self.tags.clone(),
+            files: self.files.iter().map(|file| file.save(folder)).collect(),
+        }
+    }
+
+    pub(super) fn restore(forum: ChannelId, saved: SavedPost, files: Vec<StagedFile>) -> Self {
+        Self {
+            forum,
+            title: focused(saved.title.open()),
+            body: saved.body.open(),
+            tags: saved.tags,
+            files,
+        }
+    }
 }
 
 impl Manage {
+    pub(super) fn posts(&self) -> impl Iterator<Item = &PostDialog> {
+        let kept = self.unposted.values().map(Box::as_ref);
+        kept.chain(self.post())
+    }
+
     pub(super) fn post(&self) -> Option<&PostDialog> {
         if let Some(Dialog::Post(dialog)) = &self.dialog {
             Some(dialog)
@@ -85,7 +112,7 @@ impl State {
             let post = client
                 .manage
                 .unposted
-                .take_if(|kept| kept.forum == forum)
+                .remove(&forum)
                 .unwrap_or_else(|| Box::new(PostDialog::new(forum)));
             client.manage.open(Dialog::Post(post));
         }

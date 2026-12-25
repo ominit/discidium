@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use discidium_core::http::{CheckMethod, MemberChange, NewInvite, ServerRequest};
@@ -114,7 +114,7 @@ pub struct Manage {
     pub role: Option<RoleEditor>,
     pub(super) arriving: Option<GuildId>,
     pub drop_on: Option<ChannelId>,
-    pub(super) unposted: Option<Box<PostDialog>>,
+    pub(super) unposted: BTreeMap<ChannelId, Box<PostDialog>>,
     pub captcha: Option<CaptchaPage>,
 }
 
@@ -134,7 +134,7 @@ impl Manage {
         if let Some(Dialog::Post(post)) = self.dialog.take()
             && post.is_written()
         {
-            self.unposted = Some(post);
+            self.unposted.insert(post.forum, post);
         }
         self.busy = None;
         self.error = None;

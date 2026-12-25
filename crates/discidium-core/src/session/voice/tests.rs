@@ -2,7 +2,7 @@ use discidium_replay::{FakeDiscord, FakeVoice, Recording};
 
 use super::super::tests::{WAIT, config, connected, wait_for};
 use super::*;
-use crate::Decision;
+use crate::{Decision, Middleware};
 
 const GUILD: GuildId = GuildId::new(2_000);
 const LOUNGE: ChannelId = ChannelId::new(2_201);
@@ -163,8 +163,10 @@ impl Middleware for Witness {
 async fn is_ready_for_the_answer_before_asking_to_join() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let witness = Arc::new(Witness::default());
-    let mut config = config(&fake, AccountKind::User);
-    config.middleware = vec![Arc::<Witness>::clone(&witness)];
+    let config = config(&fake, AccountKind::User);
+    config
+        .middleware
+        .set([Arc::<Witness>::clone(&witness) as Arc<dyn Middleware>]);
     let session = Session::start(config).unwrap();
     assert!(witness.session.set(session.clone()).is_ok());
     session.join_call(Some(GUILD), LOUNGE, false, false, Arc::new(Ears::default()));

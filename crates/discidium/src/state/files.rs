@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use discidium_core::OutgoingFile;
-use discidium_core::http::Upload;
+use discidium_core::{FileSource, OutgoingFile};
 use rune::{FileDialogOptions, Tx};
 use tracing::warn;
 
 use super::{Inbox, Screen, State};
 use crate::snapshot::Lightbox;
+use crate::unsent::{SavedAttachment, SavedFile};
 
 const PREVIEW_LIMIT: u64 = 25 * 1024 * 1024;
 const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
@@ -24,7 +24,7 @@ pub struct StagedFile {
     pub size: Option<u64>,
     pub spoiler: bool,
     pub preview: Option<String>,
-    file: OutgoingFile,
+    pub(super) source: FileSource,
 }
 
 impl StagedFile {
@@ -34,16 +34,33 @@ impl StagedFile {
 
     fn to_send(&self) -> OutgoingFile {
         let mark = if self.spoiler { SPOILER } else { "" };
-        let name = format!("{mark}{}", self.name);
-        match &self.file {
-            OutgoingFile::Path { path, .. } => OutgoingFile::Path {
-                path: path.clone(),
-                name,
-            },
-            OutgoingFile::Ready(upload) => OutgoingFile::Ready(Upload {
-                name,
-                bytes: upload.bytes.clone(),
-            }),
+        OutgoingFile {
+            name: format!("{mark}{}", self.name),
+            size: self.size,
+            source: self.source.clone(),
+        }
+    }
+
+    pub(super) fn save(&self, folder: &Path) -> SavedAttachment {
+        SavedAttachment {
+            original: self.original.clone(),
+            spoiler: self.spoiler,
+            file: SavedFile::new(&self.name, self.size, &self.source, folder),
+        }
+    }
+
+    pub(super) fn restore(saved: SavedAttachment, id: u64, folder: &Path) -> Self {
+        let OutgoingFile { name, size, source } = saved.file.open(folder);
+        let shown = can_show(&saved.original, size);
+        Self {
+            id,
+            name,
+            original: saved.original,
+            sized: false,
+            size,
+            spoiler: saved.spoiler,
+            preview: shown.then(|| preview_key(id)),
+            source,
         }
     }
 
@@ -66,8 +83,16 @@ fn random_name(original: &str) -> String {
     format!("{random}{}", original.get(start..).unwrap_or_default())
 }
 
-fn is_image(path: &Path) -> bool {
-    path.extension()
+fn preview_key(id: u64) -> String {
+    format!("staged:{id}")
+}
+
+fn can_show(name: &str, size: Option<u64>) -> bool {
+    size.is_some_and(|size| size <= PREVIEW_LIMIT) && is_image(Path::new(name))
+}
+
+fn is_image(name: &Path) -> bool {
+    name.extension()
         .and_then(|ending| ending.to_str())
         .is_some_and(|ending| {
             IMAGE_ENDINGS
@@ -110,53 +135,25 @@ impl State {
                 || "file".to_owned(),
                 |name| name.to_string_lossy().into_owned(),
             );
-            let shown = is_image(&path) && size.is_some_and(|size| size <= PREVIEW_LIMIT);
-            let Some(preview) = self.push_staged(
-                name.clone(),
-                size,
-                OutgoingFile::Path {
-                    path: path.clone(),
-                    name,
-                },
-                shown,
-            ) else {
+            if !self.push_staged(name, size, FileSource::Disk(path)) {
                 return;
-            };
-            if !shown {
-                continue;
             }
-            self.show_file(path, preview);
         }
     }
 
     pub(super) fn stage_image(&mut self, bytes: Vec<u8>) {
         let size = u64::try_from(bytes.len()).ok();
-        let file = OutgoingFile::Ready(Upload {
-            name: "image.png".to_owned(),
-            bytes: bytes.clone(),
-        });
-        if let Some(preview) = self.push_staged("image.png".to_owned(), size, file, true) {
-            self.images.loaded(preview, bytes);
-        }
+        self.push_staged("image.png".to_owned(), size, FileSource::memory(bytes));
     }
 
-    fn push_staged(
-        &mut self,
-        name: String,
-        size: Option<u64>,
-        file: OutgoingFile,
-        shown: bool,
-    ) -> Option<String> {
+    fn push_staged(&mut self, name: String, size: Option<u64>, source: FileSource) -> bool {
         if !self.can_attach() {
             self.notify_problem("You can't attach files here.".to_owned());
-            return None;
+            return false;
         }
         self.staged_files += 1;
         let id = self.staged_files;
-        let key = format!("staged:{id}");
-        if shown {
-            self.images.expect(&key, PREVIEW_PT);
-        }
+        let shown = can_show(&name, size);
         let spoiler = name.starts_with(SPOILER);
         let name = name.trim_start_matches(SPOILER).to_owned();
         let mut staged = StagedFile {
@@ -166,20 +163,22 @@ impl State {
             sized: false,
             size,
             spoiler,
-            preview: shown.then(|| key.clone()),
-            file,
+            preview: shown.then(|| preview_key(id)),
+            source,
         };
         if self.settings.hide_file_names {
             staged.hide_name();
         }
-        let client = self.client_mut()?;
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
         if let Some(post) = client.manage.post_mut() {
             post.files.push(staged);
         } else {
             client.files.push(staged);
             client.composer.focused = true;
         }
-        Some(key)
+        true
     }
 
     pub(super) fn previews_ready(&mut self) -> bool {
@@ -187,13 +186,24 @@ impl State {
             return false;
         };
         let mut ready = false;
+        let mut hidden = Vec::new();
         for file in client.staged_mut().filter(|file| !file.sized) {
-            file.sized = file
-                .preview
-                .as_deref()
-                .and_then(|key| self.images.get(key))
+            let Some(key) = &file.preview else {
+                continue;
+            };
+            if !self.images.is_expected(key) {
+                self.images.expect(key, PREVIEW_PT);
+                hidden.push((file.source.clone(), key.clone()));
+                continue;
+            }
+            file.sized = self
+                .images
+                .get(key)
                 .is_some_and(|image| image.size().is_some());
             ready |= file.sized;
+        }
+        for (source, key) in hidden {
+            self.show_file(source, key);
         }
         ready
     }
@@ -228,20 +238,24 @@ impl State {
         let Some(key) = file.preview.clone() else {
             return;
         };
-        let (name, source) = (file.name.clone(), file.file.clone());
+        let (name, source) = (file.name.clone(), file.source.clone());
         let full = format!("{key}:full");
         let picture = Lightbox::of_file(full.clone(), name);
         if !self.images.is_expected(&full) {
             self.images.expect(&full, picture.image.longest());
-            match source {
-                OutgoingFile::Path { path, .. } => self.show_file(path, full),
-                OutgoingFile::Ready(upload) => self.images.loaded(full, upload.bytes),
-            }
+            self.show_file(source, full);
         }
         self.open_picture(picture);
     }
 
-    fn show_file(&self, path: PathBuf, key: String) {
+    fn show_file(&mut self, source: FileSource, key: String) {
+        let path = match source {
+            FileSource::Disk(path) => path,
+            FileSource::Memory { bytes, .. } => {
+                self.images.loaded(key, bytes.to_vec());
+                return;
+            }
+        };
         let (inbox, wake) = (self.inbox_tx.clone(), Arc::clone(&self.backend.wake));
         self.backend.runtime.spawn(async move {
             match tokio::fs::read(&path).await {

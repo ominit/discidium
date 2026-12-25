@@ -50,6 +50,20 @@ impl Cache {
         self.read.get(&channel).map_or(0, |mark| mark.mentions)
     }
 
+    pub fn newest_mention(&self) -> Option<&Channel> {
+        let mentioned = self.read.iter().filter(|(_, mark)| mark.mentions > 0);
+        mentioned
+            .filter_map(|(channel, _)| self.channels.get(channel))
+            .filter(|channel| {
+                if channel.kind.is_private() {
+                    !self.is_muted(channel)
+                } else {
+                    channel.kind.has_text() && self.can_view(channel)
+                }
+            })
+            .max_by_key(|channel| channel.last_message_id)
+    }
+
     pub fn is_muted(&self, channel: &Channel) -> bool {
         self.muted_channels.contains(&channel.id)
             || channel

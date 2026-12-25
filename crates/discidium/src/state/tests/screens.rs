@@ -1,4 +1,4 @@
-use discidium_core::OutgoingFile;
+use discidium_core::FileSource;
 
 use super::*;
 
@@ -125,7 +125,7 @@ fn a_pasted_image_is_staged_with_a_preview() {
     let staged = h.change(|state| std::mem::take(&mut state.client_mut().unwrap().files));
     assert!(staged[0].preview.is_some());
     let files = files::outgoing(&staged);
-    assert!(matches!(&files[0], OutgoingFile::Ready(file) if file.bytes == [1, 2, 3]));
+    assert!(matches!(&files[0].source, FileSource::Memory { bytes, .. } if **bytes == [1, 2, 3]));
 }
 
 #[test]
@@ -643,6 +643,17 @@ fn sending_from_further_up_goes_down_to_the_new_message() {
     });
     h.frames_until(|rt| rt.state.client().unwrap().at_bottom);
     assert!(h.texts().iter().any(|text| text == "down here"));
+}
+
+#[test]
+fn the_send_button_leaves_the_message_box_ready_to_type() {
+    let mut h = in_general();
+    h.click("composer");
+    h.change(|state| state.composer_field().insert("one"));
+    h.click("send-button");
+    h.rt.frame(0.0);
+    assert!(client(&h).composer.text.is_empty());
+    assert!(client(&h).composer.focused);
 }
 
 #[test]

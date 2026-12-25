@@ -26,7 +26,7 @@ Below is LLM generated
 
 Discidium is early, and you will run into bugs. It runs on Windows, macOS and x86_64 Linux. Most of the testing so far has been on NixOS, and nobody has tried it on a real Mac yet.
 
-The plugin system isn't built yet. For now every feature is compiled in, and you can turn some of them on or off in the settings.
+You can write your own plugins in [Gleam](https://gleam.run). The Plugins page in the settings opens the folder they go in, and you don't need to install Gleam. They can add to messages and the message bar, change what you send, and use the websites they list. There are [three examples](crates/discidium-outside/samples) to start from. Installing a plugin from a link isn't built yet, and the default client is still compiled in instead of being a set of plugins.
 
 What works:
 

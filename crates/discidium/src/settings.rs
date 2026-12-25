@@ -1,16 +1,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use directories::ProjectDirs;
 use discidium_audio::Settings as AudioSettings;
-use discidium_core::model::UserId;
-use discidium_dnd_idle::Settings as DndIdleSettings;
+use discidium_core::model::{ChannelId, GuildId, UserId};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::clock::TimeFormat;
-
+use crate::plugins::{self, SavedPlugins};
 pub const SIDEBAR_WIDTH: u16 = 248;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,30 +83,47 @@ impl VoiceSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Landing {
+    #[default]
+    Friends,
+    LatestConversation,
+    LastPlace,
+    LastServer,
+    Chosen,
+    Ask,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub guild: Option<GuildId>,
+    pub channel: Option<ChannelId>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub compact: bool,
     pub time_format: TimeFormat,
+    pub landing: Landing,
+    pub chosen_landings: BTreeMap<UserId, Address>,
+    pub mentions_first: bool,
     pub show_members: bool,
     pub sidebar_width: u16,
     pub member_counts: bool,
     pub role_colors: bool,
     pub platform_indicators: bool,
-    pub who_reacted: bool,
     pub media_links: bool,
     pub desktop_notifications: bool,
     pub reply_pings: bool,
     pub typing_button: bool,
     pub silent_typing: bool,
-    pub clean_links: bool,
     pub hide_file_names: bool,
     pub share_games: bool,
     pub game_button: bool,
-    pub dnd_idle: bool,
-    pub idle_minutes: u64,
-    pub push_while_idle: bool,
     pub picker: crate::emoji::Habits,
+    pub plugins: SavedPlugins,
     pub voice: VoiceSettings,
 }
 
@@ -117,25 +132,24 @@ impl Default for Settings {
         Self {
             compact: false,
             time_format: TimeFormat::default(),
+            landing: Landing::default(),
+            chosen_landings: BTreeMap::new(),
+            mentions_first: false,
             show_members: true,
             sidebar_width: SIDEBAR_WIDTH,
             member_counts: false,
             role_colors: false,
             platform_indicators: false,
-            who_reacted: false,
             media_links: false,
             desktop_notifications: true,
             reply_pings: true,
             typing_button: false,
             silent_typing: false,
-            clean_links: false,
             hide_file_names: false,
             share_games: true,
             game_button: false,
-            dnd_idle: false,
-            idle_minutes: 10,
-            push_while_idle: true,
             picker: crate::emoji::Habits::default(),
+            plugins: SavedPlugins::new(),
             voice: VoiceSettings::default(),
         }
     }
@@ -145,14 +159,6 @@ impl Settings {
     fn tidied(mut self) -> Self {
         self.typing_button |= self.silent_typing;
         self
-    }
-
-    pub fn dnd_idle(&self) -> DndIdleSettings {
-        DndIdleSettings {
-            enabled: self.dnd_idle,
-            idle_after: Duration::from_mins(self.idle_minutes.max(1)),
-            push_while_idle: self.push_while_idle,
-        }
     }
 }
 
@@ -173,12 +179,17 @@ impl Store {
         Self { path: Some(path) }
     }
 
+    pub fn plugins_folder(&self) -> Option<PathBuf> {
+        Some(self.path.as_ref()?.parent()?.join("plugins"))
+    }
+
     pub fn load(&self) -> Settings {
         let Some(path) = &self.path else {
             return Settings::default();
         };
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text)
+                .and_then(|saved| serde_json::from_value(plugins::move_old_settings(saved)))
                 .map(Settings::tidied)
                 .unwrap_or_else(|error| {
                     warn!(%error, path = %path.display(), "ignoring unreadable settings");

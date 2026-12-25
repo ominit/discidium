@@ -2,6 +2,7 @@ use discidium_replay::{FakeDiscord, Recording};
 use serde_json::json;
 
 use super::*;
+use crate::FileSource;
 use crate::session::tests::{connected, wait_for};
 
 const FORUM: ChannelId = ChannelId::new(2104);
@@ -11,10 +12,11 @@ fn draft() -> PostDraft {
         title: "Look at this".to_owned(),
         tags: vec![Id::new(7201)],
         content: "It works".to_owned(),
-        files: vec![OutgoingFile::Ready(Upload {
+        files: vec![OutgoingFile {
             name: "shot.png".to_owned(),
-            bytes: vec![1, 2, 3],
-        })],
+            size: Some(3),
+            source: FileSource::memory(vec![1, 2, 3]),
+        }],
     }
 }
 
@@ -67,9 +69,10 @@ async fn a_missing_file_stops_the_post() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, mut events) = connected(&fake, AccountKind::User).await;
     let mut draft = draft();
-    draft.files = vec![OutgoingFile::Path {
-        path: "does-not-exist.png".into(),
+    draft.files = vec![OutgoingFile {
         name: "gone.png".to_owned(),
+        size: None,
+        source: FileSource::Disk("does-not-exist.png".into()),
     }];
     session.create_post(FORUM, draft);
     let done = wait_for(&mut events, |event| {

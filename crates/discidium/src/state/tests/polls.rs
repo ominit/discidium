@@ -102,3 +102,44 @@ fn escape_closes_the_emoji_picker_before_the_poll() {
     h.rt.frame(0.0);
     assert!(h.rt.find("attach-menu").is_none());
 }
+
+#[test]
+fn an_unfinished_poll_waits_in_its_channel_through_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("unsent/1000/unsent.json");
+    let general = |h: &mut Harness| {
+        h.frames_until(|rt| connected(rt) && rt.state.client().unwrap().keeping.seen.is_some());
+        h.click("guild-2000");
+        h.change(|state| state.select_channel(ChannelId::new(2101)));
+        h.frames_until(|rt| rt.find("msg-3005").is_some());
+    };
+    let mut h = Harness::build_in(Recording::demo(), None, Some(dir.path().to_owned()));
+    general(&mut h);
+    h.change(State::open_poll);
+    h.change(State::close_poll);
+    assert!(h.state().client().unwrap().polls.is_empty());
+    h.change(State::open_poll);
+    write(&mut h, "Lunch?", ["Soup", ""]);
+    h.change(State::add_poll_answer);
+    h.change(|state| state.set_poll_hours(4));
+    h.change(|state| state.select_channel(ChannelId::new(2102)));
+    assert!(draft(&h).is_none());
+
+    let mut h = h.restart();
+    general(&mut h);
+    h.change(State::open_poll);
+    let poll = draft(&h).unwrap();
+    assert_eq!(poll.question.text, "Lunch?");
+    let answers = poll.answers.iter();
+    let answers: Vec<_> = answers
+        .map(|one| (one.id, one.text.text.as_str()))
+        .collect();
+    assert_eq!(answers, [(0, "Soup"), (1, ""), (2, "")]);
+    assert_eq!(poll.hours, 4);
+    h.change(|state| state.poll_answer(1).insert("Bread"));
+    h.change(State::send_poll);
+    h.frames_until(|rt| rt.state.client().unwrap().poll.is_none());
+    h.frames_until(|_| !file.exists());
+    h.change(State::open_poll);
+    assert_eq!(draft(&h).unwrap().question.text, "");
+}

@@ -324,7 +324,7 @@ fn a_bot_keeps_its_timed_status_here() {
 #[test]
 fn the_plugin_says_it_chooses_the_status() {
     let mut h = card();
-    h.change(|state| state.change_settings(|settings| settings.dnd_idle = true));
+    h.change(|state| state.toggle_plugin(DND_IDLE));
     h.rt.frame(0.3);
     assert!(has(&mut h, "status-chosen"));
     rest(&mut h, "status-chosen");

@@ -118,16 +118,6 @@ impl Messages {
             self.entries.remove(index);
         }
     }
-
-    fn take_pending(&mut self, nonce: &str) -> bool {
-        let found = self.entries.iter().position(|entry| {
-            entry.state != MessageState::Sent && entry.message.nonce_str().as_deref() == Some(nonce)
-        });
-        if let Some(index) = found {
-            self.entries.remove(index);
-        }
-        found.is_some()
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +142,7 @@ pub struct Cache {
     users: BTreeMap<UserId, User>,
     presences: BTreeMap<UserId, Presence>,
     messages: BTreeMap<ChannelId, Messages>,
+    unsent: BTreeMap<MessageId, Unsent>,
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
     read: BTreeMap<ChannelId, ReadMark>,
     member_lists: BTreeMap<GuildId, members::MemberList>,
@@ -653,72 +644,13 @@ impl Cache {
         let newest = window.entries.last().map(|entry| entry.message.id);
         window.detached = latest.is_some_and(|latest| newest.is_none_or(|newest| newest < latest));
         self.messages.insert(channel, window);
+        self.show_all_unsent(Some(channel));
     }
 
     pub fn reset_messages(&mut self, channel: ChannelId) {
         self.version = self.version.wrapping_add(1);
         self.messages.remove(&channel);
-    }
-
-    pub fn add_pending(
-        &mut self,
-        channel: ChannelId,
-        nonce: MessageId,
-        content: String,
-        sticker_items: Vec<StickerItem>,
-    ) -> bool {
-        let Some(me) = self.me.clone() else {
-            return false;
-        };
-        self.version = self.version.wrapping_add(1);
-        let guild_id = self.channels.get(&channel).and_then(|c| c.guild_id);
-        let message = Message {
-            id: nonce,
-            channel_id: channel,
-            guild_id,
-            author: me,
-            content,
-            timestamp: String::new(),
-            edited_timestamp: None,
-            attachments: Vec::new(),
-            embeds: Vec::new(),
-            mentions: Vec::new(),
-            mention_everyone: false,
-            kind: 0,
-            nonce: Some(serde_json::Value::String(nonce.to_string())),
-            referenced_message: None,
-            flags: 0,
-            reactions: Vec::new(),
-            sticker_items,
-            mention_roles: Vec::new(),
-            member: None,
-            pinned: false,
-            message_snapshots: Vec::new(),
-            poll: None,
-            components: Vec::new(),
-            application_id: None,
-            interaction: None,
-            thread: None,
-            actor: None,
-            call: None,
-        };
-        self.messages
-            .entry(channel)
-            .or_default()
-            .upsert(message, MessageState::Pending);
-        true
-    }
-
-    pub fn fail_pending(&mut self, channel: ChannelId, nonce: MessageId, error: String) {
-        self.version = self.version.wrapping_add(1);
-        if let Some(entry) = self
-            .messages
-            .get_mut(&channel)
-            .and_then(|messages| messages.get_mut(nonce))
-            && entry.state == MessageState::Pending
-        {
-            entry.state = MessageState::Failed(error);
-        }
+        self.show_all_unsent(Some(channel));
     }
 
     pub fn set_my_votes(&mut self, channel: ChannelId, message: MessageId, answers: &[u32]) {
@@ -808,6 +740,7 @@ impl Cache {
         let version = self.version;
         let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
         let sticker_packs = std::mem::take(&mut self.sticker_packs);
+        let unsent = std::mem::take(&mut self.unsent);
         let own_settings = if ready.user.bot {
             std::mem::take(&mut self.settings)
         } else {
@@ -817,6 +750,7 @@ impl Cache {
             version,
             emoji_uses,
             sticker_packs,
+            unsent,
             bot_access: self.bot_access,
             ..Self::default()
         };
@@ -864,6 +798,7 @@ impl Cache {
         for settings in &ready.user_guild_settings.0 {
             self.apply_guild_settings(settings);
         }
+        self.show_all_unsent(None);
     }
 
     fn ready_supplemental(&mut self, data: &RawValue) {
@@ -985,6 +920,7 @@ impl Cache {
             for channel in info.channels {
                 self.channels.remove(&channel);
                 self.messages.remove(&channel);
+                self.forget_unsent_in(channel);
             }
         }
     }
@@ -1019,6 +955,7 @@ impl Cache {
             info.channels.retain(|channel| *channel != id);
         }
         self.messages.remove(&id);
+        self.forget_unsent_in(id);
         self.joined_threads.remove(&id);
         self.forget_call(id);
     }
@@ -1060,10 +997,10 @@ impl Cache {
             typers.retain(|(id, _)| *id != message.author.id);
         }
         self.note_reply(&message);
-        let messages = self.messages.entry(message.channel_id).or_default();
-        if let Some(nonce) = message.nonce_str() {
-            messages.take_pending(&nonce);
+        if let Some(nonce) = message.nonce_str().and_then(|nonce| nonce.parse().ok()) {
+            self.take_unsent(nonce);
         }
+        let messages = self.messages.entry(message.channel_id).or_default();
         let newest = messages.entries.last().map(|entry| entry.message.id);
         if messages.detached && newest.is_some_and(|newest| message.id > newest) {
             return;
@@ -1123,4 +1060,6 @@ mod read_state;
 #[cfg(test)]
 mod tests;
 mod threads;
+mod unsent;
+pub use unsent::{FileSource, Outgoing, OutgoingFile, Unsent, VoiceClip};
 mod voice;

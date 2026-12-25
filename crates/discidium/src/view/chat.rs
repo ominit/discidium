@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use discidium_core::ConnectionState;
+use discidium_plugin::Reach;
 use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, memo, row, text};
 
 use super::components::Voting;
@@ -11,8 +12,9 @@ use super::sidebar::channel_icon;
 use super::{avatar, palette};
 use crate::icons;
 use crate::images::Images;
+use crate::markdown::render_with;
 use crate::palette::{BODY, HEADLINE, Palette, SMALL_STRONG};
-use crate::snapshot::{ChannelLook, ChannelView};
+use crate::snapshot::{CacheNames, ChannelLook, ChannelView};
 use crate::state::{ClientScreen, State};
 
 const TOP_ROW: &str = "history-top";
@@ -147,6 +149,17 @@ fn row_at(s: &State, index: usize) -> El {
     let Some(message) = channel.messages.get(index - 1) else {
         return el();
     };
+    let words = |text: &str| {
+        let today = client.today();
+        let cache = client.session.cache();
+        let guild = cache.channel(channel.id).and_then(|open| open.guild_id);
+        let shown = render_with(
+            text,
+            &CacheNames::new(&cache, guild).with_times(&today).names(),
+        );
+        drop(cache);
+        shown
+    };
     let view = RowView {
         channel,
         every_tool: client.every_tool,
@@ -156,7 +169,8 @@ fn row_at(s: &State, index: usize) -> El {
             .map(|(_, tool)| tool),
         show_platforms: s.settings.platform_indicators,
         role_colors: s.settings.role_colors,
-        show_reactors: s.settings.who_reacted,
+        plugins: &s.plugins,
+        words: &words,
         compact: s.settings.compact,
         menu_open: client.menu == Some(message.id),
         highlighted: client.highlight == Some(message.id),
@@ -177,7 +191,7 @@ fn row_at(s: &State, index: usize) -> El {
         images: &s.images,
     };
     let loaded = message
-        .images(view.show_reactors)
+        .images(s.plugins.reaches(&Reach::Reactions))
         .filter(|(url, _)| s.images.is_loaded(url))
         .count();
     let quick = {
@@ -227,8 +241,8 @@ fn row_at(s: &State, index: usize) -> El {
                 view.revealed,
                 view.show_platforms,
                 view.role_colors,
-                view.show_reactors,
                 view.media_links,
+                s.plugins.revision(),
             ),
             loaded,
             faces,

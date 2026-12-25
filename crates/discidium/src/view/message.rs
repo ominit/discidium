@@ -5,10 +5,12 @@ use rune::{
 };
 
 use discidium_core::model::MessageId;
+use discidium_plugin::{Author, Message, Reaction, Slot};
 
 use super::avatar;
 use super::components::Voting;
 use super::controls::{icon_button, mention, moment, open_url, text_button};
+use super::pieces::{self, Brush, Buttons, Drawn};
 use crate::clock::Moment;
 use crate::icons;
 use crate::images::Images;
@@ -16,16 +18,17 @@ use crate::markdown::{Block, Rendered, Style, Syntax};
 use crate::palette::{
     BADGE, BODY, BODY_STRONG, CODE, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE,
 };
+use crate::plugins::Plugins;
 use crate::snapshot::{
     AttachmentItem, ChannelView, Delivery, EmbedItem, LatestReply, Lightbox, MessageItem, Preview,
-    ReactionItem, Reactor, ReplyItem, SystemKind, ThreadItem,
+    ReactionItem, ReplyItem, SystemKind, ThreadItem,
 };
 use crate::state::listening::{Listening, Playable};
 use crate::state::{Pressed, Spot, State};
 
 const AVATAR: f32 = 40.0;
 const GUTTER: f32 = 16.0;
-const TOOL: f32 = 30.0;
+pub(super) const TOOL: f32 = 30.0;
 const THREAD_CARD: f32 = 620.0;
 const REACTION: f32 = 30.0;
 const REACTION_EMOJI: TextStyle = TextStyle::new(17.0, 400.0).lh(22.0);
@@ -38,7 +41,8 @@ pub(super) struct RowView<'a> {
     pub(super) pointed_tool: Option<&'static str>,
     pub(super) show_platforms: bool,
     pub(super) role_colors: bool,
-    pub(super) show_reactors: bool,
+    pub(super) plugins: &'a Plugins,
+    pub(super) words: &'a dyn Fn(&str) -> Rendered,
     pub(super) menu_open: bool,
     pub(super) images: &'a Images,
     pub(super) highlighted: bool,
@@ -155,22 +159,19 @@ fn reply_line(message: &MessageItem, reply: &ReplyItem, view: &RowView<'_>, p: &
         .child(line.child(preview))
 }
 
-fn shown_text<'a>(message: &'a MessageItem, view: &RowView<'_>) -> &'a str {
+fn shown_words<'a>(message: &'a MessageItem, view: &RowView<'_>) -> &'a Rendered {
     let link = message.media_link.as_ref().filter(|_| view.media_links);
-    &link.unwrap_or(&message.formatted).text
+    link.unwrap_or(&message.formatted)
 }
 
-fn content(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
+fn content(message: &MessageItem, words: &Rendered, view: &RowView<'_>, p: &Palette) -> El {
     let color = match message.delivery {
         Delivery::Sent if message.system.is_some() => p.muted,
         Delivery::Sent => p.text,
         Delivery::Pending => p.faint,
         Delivery::Failed(_) => p.danger_text,
     };
-    let mut formatted = message.formatted.clone();
-    if let Some(link) = message.media_link.as_ref().filter(|_| view.media_links) {
-        formatted = link.clone();
-    }
+    let mut formatted = words.clone();
     if let Some(at) = &message.edited {
         let start = formatted.text.len();
         formatted.text.push_str(" (edited)");
@@ -181,7 +182,7 @@ fn content(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let hide = (!view.revealed).then_some(message.id);
     let look = Look {
         images: Some(view.images),
-        jumbo: message.formatted.only_emoji(),
+        jumbo: words.only_emoji(),
         message: Some(message.id),
         role_colors: view.role_colors,
     };
@@ -207,12 +208,16 @@ fn file_card(attachment: &AttachmentItem, p: &Palette) -> El {
                 .child(
                     text(attachment.name.as_str())
                         .font(BODY)
-                        .color(p.link)
+                        .color(if attachment.url.is_empty() {
+                            p.text
+                        } else {
+                            p.link
+                        })
                         .truncate_middle(),
                 )
                 .child(text(attachment.size.as_str()).font(TIME).color(p.faint)),
         )
-        .child(icon(&icons::EXTERNAL, 18.0).color(p.faint))
+        .children((!attachment.url.is_empty()).then(|| icon(&icons::EXTERNAL, 18.0).color(p.faint)))
 }
 
 fn attachment(
@@ -267,6 +272,9 @@ fn attachment(
         Some(preview) => media(preview, view.images, 1.0, p),
         None => file_card(attachment, p),
     };
+    if attachment.url.is_empty() {
+        return item.key(key);
+    }
     let url = attachment.url.clone();
     let viewable = attachment.full.is_some();
     item.key(key)
@@ -282,60 +290,25 @@ fn attachment(
         })
 }
 
-fn reactor(
-    message: MessageId,
-    index: usize,
-    person: &Reactor,
-    ring: Option<Color>,
-    images: &Images,
-) -> El {
-    let id = person.id;
-    let image = person.avatar.as_deref().and_then(|url| images.get(url));
-    el().key(format!("reactor-{message}-{index}-{id}"))
-        .size(24.0, 24.0)
-        .center()
-        .radius(12.0)
-        .fill(ring.unwrap_or(Color::TRANSPARENT))
-        .ml(if ring.is_some() { -8.0 } else { 0.0 })
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(person.name.clone())
-        .help(person.name.clone())
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
-        .child(avatar(&person.initials, id.get(), 21.0, image))
-}
-
-fn reactors(
-    message: MessageId,
-    index: usize,
-    reaction: &ReactionItem,
-    cutout: Color,
-    images: &Images,
-    p: &Palette,
-) -> El {
-    let shown = u32::try_from(reaction.reactors.len()).unwrap_or(u32::MAX);
-    let more = reaction.count.saturating_sub(shown);
-    row()
-        .pl(3.0)
-        .center_y()
-        .children(reaction.reactors.iter().enumerate().map(|(at, person)| {
-            let ring = (at > 0).then_some(cutout);
-            reactor(message, index, person, ring, images)
-        }))
-        .children((more > 0).then(|| text(format!("+{more}")).font(LABEL).color(p.faint).ml(4.0)))
-}
-
 fn reaction(
     id: MessageId,
     index: usize,
     reaction: &ReactionItem,
-    show_reactors: bool,
     cutout: Color,
-    images: &Images,
+    view: &RowView<'_>,
     p: &Palette,
 ) -> El {
-    let image = reaction.image.as_deref().and_then(|url| images.get(url));
-    let faces = show_reactors && !reaction.reactors.is_empty();
+    let image = reaction
+        .image
+        .as_deref()
+        .and_then(|url| view.images.get(url));
+    let extras = pieces::draw(
+        view.plugins,
+        &Slot::Reaction(&Reaction {
+            count: reaction.count,
+            people: &reaction.reactors,
+        }),
+    );
     row()
         .key(format!("reaction-{id}-{index}"))
         .h(REACTION)
@@ -386,7 +359,14 @@ fn reaction(
                 .color(if reaction.me { p.mention } else { p.muted }),
         )
         .children((reaction.supers > 0).then(|| icon(&icons::STAR, 13.0).color(p.idle).ml(-2.0)))
-        .children(faces.then(|| reactors(id, index, reaction, cutout, images, p)))
+        .children(extras.paint(&Brush {
+            place: format!("{id}-{index}"),
+            buttons: Buttons::Inline,
+            words: &|text| embed_text(&(view.words)(text), BODY, view.images, p),
+            images: view.images,
+            ring: cutout,
+            p,
+        }))
 }
 
 fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
@@ -402,17 +382,13 @@ fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         .pt(4.0)
         .gap(4.0)
         .flex_wrap()
-        .children(message.reactions.iter().enumerate().map(|(index, item)| {
-            reaction(
-                id,
-                index,
-                item,
-                view.show_reactors,
-                cutout(item.me),
-                view.images,
-                p,
-            )
-        }))
+        .children(
+            message
+                .reactions
+                .iter()
+                .enumerate()
+                .map(|(index, item)| reaction(id, index, item, cutout(item.me), view, p)),
+        )
         .child(
             el().key(format!("add-reaction-{id}"))
                 .size(34.0, REACTION)
@@ -558,14 +534,73 @@ fn failure(message: &MessageItem, error: &str, p: &Palette) -> El {
         )
 }
 
-fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
+fn no_words(_text: &str) -> El {
+    el()
+}
+
+fn brush<'a>(
+    message: &MessageItem,
+    buttons: Buttons,
+    view: &RowView<'a>,
+    p: &'a Palette,
+) -> Brush<'a> {
+    Brush {
+        place: message.id.to_string(),
+        buttons,
+        words: &no_words,
+        images: view.images,
+        ring: p.cutout,
+        p,
+    }
+}
+
+pub(super) fn for_plugins(channel: &ChannelView, message: &MessageItem) -> Option<Message> {
+    let plain = message.delivery == Delivery::Sent && message.system.is_none() && !message.starter;
+    plain.then(|| Message {
+        id: message.id,
+        channel: channel.id,
+        text: message.raw.clone(),
+        author: Author {
+            id: message.author_id,
+            name: message.author.clone(),
+            bot: message.bot,
+        },
+        own: message.own,
+    })
+}
+
+fn text_pieces(
+    message: &MessageItem,
+    shown: Option<&Message>,
+    view: &RowView<'_>,
+    p: &Palette,
+) -> Vec<El> {
+    let extras = shown.map_or_else(Drawn::none, |shown| {
+        pieces::draw(view.plugins, &Slot::MessageText(shown))
+    });
+    let words = shown_words(message, view);
+    let own =
+        (!extras.replaces() && !words.text.is_empty()).then(|| content(message, words, view, p));
+    own.into_iter()
+        .chain(extras.paint(&Brush {
+            words: &|text| content(message, &(view.words)(text), view, p),
+            ..brush(message, Buttons::Inline, view, p)
+        }))
+        .collect()
+}
+
+fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &Palette) -> El {
     let mut body = col().grow(1.0).shrink().min_w(0.0).gap(4.0);
     if message.system.is_some() {
         return body.child(
             row()
                 .gap(8.0)
                 .items_start()
-                .child(content(message, view, p).shrink().min_w(0.0))
+                .child(
+                    content(message, &message.formatted, view, p)
+                        .shrink()
+                        .min_w(0.0),
+                )
                 .child(moment(&message.time, p).mt(3.0))
                 .children(message.call.map(|call| {
                     super::private_call::message_action(message.id, view.channel.id, call, p)
@@ -596,12 +631,13 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     }
     if view.compact {
         let mut line = row().gap(8.0).child(author_name(message, p));
-        if !shown_text(message, view).is_empty() {
-            line = line.child(content(message, view, p).grow(1.0).shrink().min_w(0.0));
+        let words = text_pieces(message, shown, view, p);
+        if !words.is_empty() {
+            line = line.child(col().gap(4.0).grow(1.0).shrink().min_w(0.0).children(words));
         }
         body = body.child(line);
-    } else if !shown_text(message, view).is_empty() {
-        body = body.child(content(message, view, p));
+    } else {
+        body = body.children(text_pieces(message, shown, view, p));
     }
     for (name, url) in &message.stickers {
         body = body.child(sticker(message.id, name, url, view.images, p));
@@ -632,6 +668,13 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         );
     if !message.reactions.is_empty() {
         body = body.child(reactions(message, view, p));
+    }
+    if let Some(shown) = shown {
+        let below = pieces::draw(view.plugins, &Slot::MessageBelow(shown));
+        body = body.children(below.paint(&Brush {
+            words: &|text| embed_text(&(view.words)(text), BODY, view.images, p),
+            ..brush(message, Buttons::Inline, view, p)
+        }));
     }
     if let Some(thread) = &message.thread {
         body = body.child(thread_card(thread, view.images, p));
@@ -830,7 +873,7 @@ fn tool(key: &str, id: MessageId, label: &str, glyph: &'static Icon, p: &Palette
         .help_side(rune::Side::Top)
 }
 
-fn toolbar(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
+fn toolbar(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &Palette) -> El {
     let mut bar = row()
         .key(format!("toolbar-{}", message.id))
         .padding(3.0)
@@ -844,7 +887,13 @@ fn toolbar(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     if !view.menu_open {
         bar = bar.group_opacity(0.0, 1.0);
     }
-    if view.every_tool {
+    let extras = shown.map_or_else(Drawn::none, |shown| {
+        pieces::draw(view.plugins, &Slot::MessageTools(shown))
+    });
+    let bar = bar.children(extras.paint(&brush(message, Buttons::Tools, view, p)));
+    if extras.replaces() {
+        bar
+    } else if view.every_tool {
         every_tool(bar, message, view, p)
     } else {
         quick_tools(bar, message, view, p)
@@ -856,6 +905,9 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
         return separated(message, blocked_row(message, p), p);
     }
     let id = message.id;
+    let shown = (!view.plugins.is_idle())
+        .then(|| for_plugins(view.channel, message))
+        .flatten();
     let mut line = col()
         .w_full()
         .px(GUTTER)
@@ -903,10 +955,10 @@ pub(super) fn message_row(message: &MessageItem, view: &RowView<'_>, p: &Palette
             .w_full()
             .gap(GUTTER)
             .child(gutter(message, view, p))
-            .child(body(message, view, p)),
+            .child(body(message, shown.as_ref(), view, p)),
     );
     if message.delivery == Delivery::Sent && !message.starter {
-        line = line.child(toolbar(message, view, p));
+        line = line.child(toolbar(message, shown.as_ref(), view, p));
     }
     separated(message, line, p)
 }

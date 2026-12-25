@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use discidium_replay::{FakeDiscord, Recording};
+use discidium_replay::{FakeDiscord, ReceivedRequest, Recording};
 use serde_json::json;
 
 use super::*;
@@ -122,9 +122,7 @@ async fn sends_a_message_and_confirms_it() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, mut events) = connected(&fake, AccountKind::User).await;
     let channel = ChannelId::new(2101);
-    let nonce = session
-        .send_message(channel, "hello".to_owned(), None)
-        .unwrap();
+    let nonce = session.send_message(channel, "hello".to_owned(), None);
     let pending = session.cache().messages(channel).cloned().unwrap();
     assert_eq!(pending.entries().last().unwrap().message.id, nonce);
     wait_for(
@@ -157,9 +155,7 @@ async fn marks_a_rejected_message_as_failed() {
     );
     let (session, mut events) = connected(&fake, AccountKind::User).await;
     let channel = ChannelId::new(2101);
-    session
-        .send_message(channel, "hello".to_owned(), None)
-        .unwrap();
+    session.send_message(channel, "hello".to_owned(), None);
     wait_for(&mut events, |event| {
         matches!(event, ClientEvent::SendFailed { .. })
     })
@@ -271,16 +267,14 @@ async fn replies_edits_and_deletes() {
     })
     .await;
 
-    let nonce = session
-        .send_message(
-            channel,
-            "agreed".to_owned(),
-            Some(ReplyTo {
-                message: MessageId::new(3005),
-                ping: false,
-            }),
-        )
-        .unwrap();
+    let nonce = session.send_message(
+        channel,
+        "agreed".to_owned(),
+        Some(ReplyTo {
+            message: MessageId::new(3005),
+            ping: false,
+        }),
+    );
     let ClientEvent::MessageSent { id, .. } = wait_for(
         &mut events,
         |event| matches!(event, ClientEvent::MessageSent { nonce: sent, .. } if *sent == nonce),
@@ -435,4 +429,20 @@ async fn loads_who_reacted_once_and_follows_changes() {
         .filter(|request| request.path.contains("/reactions/"))
         .count();
     assert_eq!(asked, 2);
+}
+
+pub(super) fn sent(fake: &FakeDiscord, method: &str, path: &str) -> Vec<ReceivedRequest> {
+    fake.requests()
+        .into_iter()
+        .filter(|request| request.method == method && request.path == path)
+        .collect()
+}
+
+pub(super) async fn wait_sent(fake: &FakeDiscord, method: &str, path: &str) -> ReceivedRequest {
+    assert!(
+        fake.wait_until(WAIT, |fake| !sent(fake, method, path).is_empty())
+            .await,
+        "{method} {path} was never sent"
+    );
+    sent(fake, method, path).remove(0)
 }

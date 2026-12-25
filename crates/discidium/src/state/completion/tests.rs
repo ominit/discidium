@@ -87,3 +87,21 @@ fn suggests_emoji_after_two_letters() {
         "animated emoji need Nitro"
     );
 }
+
+#[test]
+fn text_with_mentions_goes_in_at_the_caret() {
+    let names = Names {
+        user: &|_| Some("Grace".to_owned()),
+        channel: &|_| None,
+        role: &|_| None,
+        color: &|_| None,
+        avatar: &|_| None,
+        today: None,
+    };
+    let mut edit = typed("before after");
+    edit.set_caret(7);
+    insert_with_pills(&mut edit, "<@1002> and <@1002> ", &names);
+    assert_eq!(edit.text, "before @Grace and @Grace after");
+    edit.insert("then ");
+    assert_eq!(expand_pills(&edit), "before <@1002> and <@1002> then after");
+}

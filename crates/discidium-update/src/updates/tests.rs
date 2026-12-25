@@ -7,6 +7,7 @@ use rune_update::platform::{Platform, Report, StageStep};
 use rune_update::store::MemoryUpdateStore;
 
 use super::*;
+use crate::Release;
 
 const NEXT: &str = "0.1.8";
 const DOWNLOAD: &str = "https://example.com/discidium.AppImage";
@@ -87,7 +88,10 @@ fn updates(fake: Fake) -> Updates {
     let mut config = config(Path::new("unused"));
     config.initial_delay = Duration::ZERO;
     let news = Arc::new(News::default());
-    news.publish(NEXT, "- Fix calls on Macs\n\n* Add an icon\n");
+    let manifest = format!(
+        r#"{{"release":{{"history":[{{"version":"{NEXT}","notes":"- Fix calls on Macs"}}]}}}}"#
+    );
+    news.publish(&manifest, "0.1.7");
     Updates::with_platform(
         &config,
         Box::new(move || Some(Arc::new(fake))),
@@ -95,6 +99,14 @@ fn updates(fake: Fake) -> Updates {
         news,
         Arc::new(|| {}),
     )
+}
+
+fn news() -> Vec<Release> {
+    vec![Release {
+        version: NEXT.to_owned(),
+        changes: vec!["Fix calls on Macs".to_owned()],
+        ..Release::default()
+    }]
 }
 
 fn until(updates: &mut Updates, done: impl Fn(&Status) -> bool) -> Option<Exit> {
@@ -128,7 +140,7 @@ fn downloads_by_itself_then_waits_to_be_asked() {
     downloaded.store(true, Ordering::Release);
     let ready = Status::Ready {
         version: NEXT.to_owned(),
-        changes: vec!["Fix calls on Macs".to_owned(), "Add an icon".to_owned()],
+        news: news(),
     };
     until(&mut updates, |status| *status == ready);
     updates.install();
@@ -166,7 +178,7 @@ fn opens_the_download_when_it_cannot_replace_itself() {
     });
     let elsewhere = Status::Elsewhere {
         version: NEXT.to_owned(),
-        changes: vec!["Fix calls on Macs".to_owned(), "Add an icon".to_owned()],
+        news: news(),
     };
     until(&mut updates, |status| *status == elsewhere);
     updates.install();

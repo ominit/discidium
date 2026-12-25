@@ -1,0 +1,15 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-plugin"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+discidium-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,3 +1,4 @@
+use discidium_core::{Outgoing, Unsent};
 use discidium_replay::Recording;
 use rune::HourCycle;
 
@@ -85,7 +86,14 @@ fn consecutive_messages_from_one_author_share_a_header() {
     let first = MessageId::from_timestamp_ms(1_800_000_000_000);
     let second = MessageId::from_timestamp_ms(1_800_000_060_000);
     for id in [first, second] {
-        cache.add_pending(channel, id, "hi".to_owned(), Vec::new());
+        let message = Outgoing::new(channel, "hi".to_owned());
+        cache.keep_unsent(
+            id,
+            Unsent {
+                message,
+                error: None,
+            },
+        );
     }
     let view = build(
         &cache,

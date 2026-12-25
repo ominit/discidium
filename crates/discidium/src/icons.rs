@@ -3,6 +3,12 @@ use rune::Icon;
 macro_rules! icons {
     ($($name:ident = $file:literal),+ $(,)?) => {
         $(pub static $name: Icon = Icon::svg($file, include_str!(concat!("icons/", $file, ".svg")));)+
+
+        pub fn named(name: &str) -> Option<&'static Icon> {
+            [$(($file, &$name)),+]
+                .into_iter()
+                .find_map(|(file, icon)| (file == name).then_some(icon))
+        }
     };
 }
 
@@ -78,6 +84,7 @@ icons! {
     PLAY = "play",
     PLUS = "plus",
     POLL = "chart-bar-big",
+    POWER = "power",
     PUZZLE = "puzzle",
 
     RELOAD = "refresh-cw",

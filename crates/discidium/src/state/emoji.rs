@@ -3,7 +3,7 @@ use std::ops::Range;
 use discidium_core::model::{
     ChannelId, FavoriteGif, MessageId, ReactionEmoji, StickerItem, UsedIn,
 };
-use discidium_core::{AccountKind, GifQuery, ReplyTo};
+use discidium_core::{AccountKind, GifQuery, Outgoing, ReplyTo};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use super::{ClientScreen, Draft, Screen, Spot, State};
@@ -240,7 +240,11 @@ impl State {
             return;
         };
         let reply_to = client.take_reply();
-        client.session.send_sticker(channel, sticker, reply_to);
+        client.session.send(Outgoing {
+            stickers: vec![sticker],
+            reply_to,
+            ..Outgoing::new(channel, String::new())
+        });
         self.close_emoji();
         self.refresh_client();
     }

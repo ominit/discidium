@@ -18,6 +18,24 @@ impl Middleware for Shout {
     }
 }
 
+struct Slow;
+
+impl Middleware for Slow {
+    fn name(&self) -> &str {
+        "slow"
+    }
+
+    fn request<'a>(&'a self, endpoint: &'a mut Endpoint) -> Option<Answer<'a>> {
+        Some(Box::pin(async move {
+            tokio::task::yield_now().await;
+            if let Endpoint::CreateMessage { message, .. } = endpoint {
+                message.content.push_str(" later");
+            }
+            Decision::Continue
+        }))
+    }
+}
+
 struct BlockAll;
 
 impl Middleware for BlockAll {
@@ -26,12 +44,20 @@ impl Middleware for BlockAll {
     }
 
     fn outbound(&self, _outbound: &mut Outbound) -> Decision {
-        Decision::Drop
+        Decision::Drop {
+            why: Some("not today".to_owned()),
+        }
     }
 }
 
-fn message() -> Outbound {
-    Outbound::Rest(Endpoint::CreateMessage {
+fn layers(stack: Vec<Arc<dyn Middleware>>) -> Layers {
+    let layers = Layers::default();
+    layers.set(stack);
+    layers
+}
+
+fn message() -> Endpoint {
+    Endpoint::CreateMessage {
         channel: ChannelId::new(1),
         message: CreateMessage {
             mobile_network_type: None,
@@ -45,23 +71,41 @@ fn message() -> Outbound {
             sticker_ids: Vec::new(),
             poll: None,
         },
-    })
+    }
 }
 
-#[test]
-fn layers_rewrite_in_order() {
-    let mut outbound = message();
-    run(&[Arc::new(Shout)], &mut outbound).unwrap();
-    let Outbound::Rest(Endpoint::CreateMessage { message, .. }) = outbound else {
+async fn sent(layers: &Layers) -> String {
+    let Endpoint::CreateMessage { message, .. } = layers.run_request(message()).await.unwrap()
+    else {
         panic!("changed kind");
     };
-    assert_eq!(message.content, "HI");
+    message.content
 }
 
-#[test]
-fn a_drop_names_the_layer_and_stops_the_chain() {
-    let mut outbound = message();
-    let layers: Vec<Arc<dyn Middleware>> = vec![Arc::new(BlockAll), Arc::new(Shout)];
-    assert_eq!(run(&layers, &mut outbound), Err("block-all".to_owned()));
-    assert_eq!(outbound, message());
+#[tokio::test]
+async fn layers_rewrite_in_order_and_may_take_their_time() {
+    let layers = layers(vec![Arc::new(Slow), Arc::new(Shout)]);
+    assert_eq!(sent(&layers).await, "HI later");
+}
+
+#[tokio::test]
+async fn a_drop_names_the_layer_and_stops_the_chain() {
+    let mut outbound = Outbound::Rest(message());
+    let layers = layers(vec![Arc::new(BlockAll), Arc::new(Shout)]);
+    let error = layers.run(&mut outbound).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "blocked by the block-all plugin: not today"
+    );
+    assert_eq!(outbound, Outbound::Rest(message()));
+    assert!(layers.run_request(message()).await.is_err());
+}
+
+#[tokio::test]
+async fn layers_change_for_everyone_who_holds_them() {
+    let layers = layers(Vec::new());
+    let held = layers.clone();
+    assert_eq!(sent(&held).await, "hi");
+    layers.set([Arc::new(Shout) as Arc<dyn Middleware>]);
+    assert_eq!(sent(&held).await, "HI");
 }

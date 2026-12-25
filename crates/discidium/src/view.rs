@@ -22,6 +22,7 @@ mod members;
 mod message;
 mod message_menu;
 mod note;
+mod pieces;
 mod pins;
 mod poll;
 mod private_call;
@@ -141,7 +142,7 @@ fn screen(
     };
     root = root
         .children(context::view(client, p))
-        .children(message_menu::view(client, &s.images, p))
+        .children(message_menu::view(client, &s.plugins, &s.images, p))
         .children(profile::own::view(s, client, p))
         .children(composer::attach_menu(client, p))
         .children(sound::volume_menu(s, p))
@@ -151,9 +152,12 @@ fn screen(
         root = root.child(settings::view(s, client, page, p));
     }
     root = root.children(servers::view(s, client, p));
-    root.children(client.switcher.as_ref().map(|switcher| {
-        switcher::switcher_panel(switcher, client.forwarding.is_some(), &s.images, p)
-    }))
+    root.children(
+        client
+            .switcher
+            .as_ref()
+            .map(|switcher| switcher::switcher_panel(switcher, &s.images, p)),
+    )
     .children(
         client
             .group

@@ -458,7 +458,7 @@ fn reactors(
     channel: &Channel,
     message: MessageId,
     emoji: &discidium_core::model::ReactionEmoji,
-) -> Vec<Reactor> {
+) -> Vec<Face> {
     cache
         .reactors(channel.id, message, emoji)
         .unwrap_or_default()
@@ -469,7 +469,7 @@ fn reactors(
                 .guild_id
                 .and_then(|guild| cache.nickname(guild, user.id))
                 .map_or_else(|| user.display_name().to_owned(), str::to_owned);
-            Reactor {
+            Face {
                 id: user.id,
                 initials: initials(&name),
                 name,

@@ -22,7 +22,7 @@ use self::linux as system;
 use self::macos as system;
 #[cfg(windows)]
 pub use self::system::Setup;
-pub use self::system::run_if_asked;
+pub use self::system::{next_version, run_if_asked};
 #[cfg(windows)]
 use self::windows as system;
 use crate::SLUG;
@@ -43,9 +43,11 @@ impl Feed for Releases {
 
     fn check(&self, context: &CheckCtx<'_>) -> Result<FeedOutcome, UpdateError> {
         let outcome = self.feed.check(context)?;
-        if let FeedOutcome::Available(found) = &outcome {
-            let notes = found.offer.notes.as_deref().unwrap_or_default();
-            self.news.publish(&found.offer.version, notes);
+        if matches!(outcome, FeedOutcome::Available(_))
+            && let Some(url) = self.feed.latest_download_url()
+            && let Some(manifest) = context.cache.and_then(|cache| cache.get(&url))
+        {
+            self.news.publish(&manifest.body, context.current_version);
         }
         Ok(outcome)
     }
@@ -73,3 +75,6 @@ pub fn platform(
         .with_signing_keys(signature::releases());
     system::platform(&std::env::current_exe().ok()?, Arc::new(engine))
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,11 +1,11 @@
 use rune::{Cursor, El, Icon, col, el, icon, row, text};
 
+mod plugins;
 mod profile;
+mod startup;
 mod voice;
 
-use super::controls::{
-    Face, Tone, button, divider, face, icon_button, radio, section, strong, switch,
-};
+use super::controls::{Face, Tone, button, divider, face, radio, section, strong, switch};
 use super::window::{self, Window, tab};
 use crate::clock::{TimeFormat, Today};
 use crate::format::masked;
@@ -14,7 +14,7 @@ use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::settings::Settings;
 use crate::state::{ClientScreen, SettingsPage, State, unix_ms};
 
-const PAGES: [(SettingsPage, &str, &str, &Icon); 8] = [
+const PAGES: [(SettingsPage, &str, &str, &Icon); 9] = [
     (
         SettingsPage::Account,
         "settings-account",
@@ -32,6 +32,12 @@ const PAGES: [(SettingsPage, &str, &str, &Icon); 8] = [
         "settings-appearance",
         "Appearance",
         &icons::PALETTE,
+    ),
+    (
+        SettingsPage::Startup,
+        "settings-startup",
+        "Startup",
+        &icons::POWER,
     ),
     (
         SettingsPage::Messages,
@@ -146,7 +152,7 @@ struct Toggle {
     field: fn(&mut Settings) -> &mut bool,
 }
 
-const APPEARANCE: [Toggle; 6] = [
+const APPEARANCE: [Toggle; 5] = [
     Toggle {
         key: "compact",
         title: "Compact messages",
@@ -172,12 +178,6 @@ const APPEARANCE: [Toggle; 6] = [
         field: |s| &mut s.platform_indicators,
     },
     Toggle {
-        key: "who-reacted",
-        title: "Who reacted",
-        detail: "Shows the avatars of people who reacted. Asks Discord for each reaction on screen, which its own app doesn't do.",
-        field: |s| &mut s.who_reacted,
-    },
-    Toggle {
         key: "media-links",
         title: "Links above pictures and GIFs",
         detail: "Keeps showing the link when a message is only a link to a picture or a GIF.",
@@ -185,7 +185,7 @@ const APPEARANCE: [Toggle; 6] = [
     },
 ];
 
-const MESSAGES: [Toggle; 4] = [
+const MESSAGES: [Toggle; 3] = [
     Toggle {
         key: "reply-pings",
         title: "Mention people when you reply",
@@ -197,12 +197,6 @@ const MESSAGES: [Toggle; 4] = [
         title: "Typing button",
         detail: "Adds a button to the message bar that hides or shows that you're typing.",
         field: |s| &mut s.typing_button,
-    },
-    Toggle {
-        key: "clean-links",
-        title: "Remove tracking from links",
-        detail: "Cleans links when you send or edit a message. Downloads its rules from the ClearURLs project on GitHub.",
-        field: |s| &mut s.clean_links,
     },
     Toggle {
         key: "hide-file-names",
@@ -305,33 +299,6 @@ fn appearance(s: &State, p: &Palette) -> El {
         .child(toggles(s, &APPEARANCE, p))
 }
 
-fn option(
-    key: &str,
-    label: &str,
-    value: &str,
-    p: &Palette,
-    change: impl Fn(&mut State) + 'static,
-) -> El {
-    row()
-        .w_full()
-        .gap(12.0)
-        .center_y()
-        .child(
-            text(label.to_owned())
-                .font(SMALL)
-                .color(p.text)
-                .wrap()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        )
-        .child(
-            button(key, value, Tone::Secondary, p)
-                .label(format!("{label}: {value}"))
-                .on_press(change),
-        )
-}
-
 fn detail(label: &str, value: String, p: &Palette) -> El {
     row()
         .w_full()
@@ -399,85 +366,6 @@ fn account(client: &ClientScreen, p: &Palette) -> El {
     )
 }
 
-const DND_IDLE: Toggle = Toggle {
-    key: "dnd-idle",
-    title: "Do not disturb, idle when away",
-    detail: "Shows do not disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.",
-    field: |s| &mut s.dnd_idle,
-};
-
-fn dnd_idle(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    let gear = icon_button(
-        "dnd-idle-options",
-        "Plugin settings",
-        &icons::SETTINGS,
-        28.0,
-        p,
-    )
-    .on_press(|s: &mut State| s.toggle_plugin_options(DND_IDLE.key));
-    let mut card = col()
-        .w_full()
-        .min_w(0.0)
-        .min_h(112.0)
-        .padding(16.0)
-        .gap(8.0)
-        .radius(10.0)
-        .fill(p.card)
-        .border(1.0, p.separator)
-        .child(
-            row()
-                .w_full()
-                .min_h(28.0)
-                .gap(8.0)
-                .center_y()
-                .child(
-                    strong(DND_IDLE.title, p)
-                        .wrap()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0),
-                )
-                .child(gear)
-                .child(setting_switch(s, &DND_IDLE, p)),
-        )
-        .child(text(DND_IDLE.detail).font(SMALL).color(p.muted).wrap());
-    if client.open_plugin == Some(DND_IDLE.key) {
-        card = card
-            .child(divider(p))
-            .child(option(
-                "idle-timeout",
-                "Go idle after",
-                &format!("{} min", s.settings.idle_minutes),
-                p,
-                |s| s.cycle_idle_timeout(),
-            ))
-            .child(option(
-                "idle-pushes",
-                "Phone notifications while idle",
-                if s.settings.push_while_idle {
-                    "On"
-                } else {
-                    "Off"
-                },
-                p,
-                |s| {
-                    s.change_settings(|settings| {
-                        settings.push_while_idle = !settings.push_while_idle;
-                    });
-                },
-            ));
-    }
-    card
-}
-
-fn plugins(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    col()
-        .w_full()
-        .gap(12.0)
-        .auto_fit_columns(300.0)
-        .child(dnd_idle(s, client, p))
-}
-
 pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -> El {
     let title = PAGES
         .iter()
@@ -487,11 +375,12 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         SettingsPage::Account => account(client, p),
         SettingsPage::Profile => profile::view(s, client, p),
         SettingsPage::Appearance => appearance(s, p),
+        SettingsPage::Startup => startup::view(s, client, p),
         SettingsPage::Messages => toggles(s, &MESSAGES, p),
         SettingsPage::Voice => voice::view(s, p),
         SettingsPage::Activity => toggles(s, &ACTIVITY, p),
         SettingsPage::Notifications => toggles(s, &NOTIFICATIONS, p),
-        SettingsPage::Plugins => plugins(s, client, p),
+        SettingsPage::Plugins => plugins::view(s, client, p),
     };
     window::view(
         &Window {

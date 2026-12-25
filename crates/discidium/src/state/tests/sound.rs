@@ -126,7 +126,7 @@ fn a_recorded_voice_message_is_sent_as_one() {
     let sent = posted(&h.rt, "POST", MESSAGES).remove(0);
     assert_eq!(sent["flags"], 8192);
     assert_eq!(sent["attachments"][0]["duration_secs"], 1.5);
-    assert!(h.state().voice_note.is_none());
+    assert!(h.state().client().unwrap().voice_note.is_none());
     h.frames_until(|rt| {
         let channel = rt.state.client().unwrap().snapshot.channel.as_ref();
         let last = channel.unwrap().messages.last().unwrap();
@@ -166,7 +166,7 @@ fn a_broken_microphone_ends_the_recording() {
         &mut h,
         AudioEvent::InputFailed("no microphone found".to_owned()),
     );
-    assert!(h.state().voice_note.is_none());
+    assert!(h.state().client().unwrap().voice_note.is_none());
     let notice = h.state().client().unwrap().notice.clone().unwrap();
     assert!(notice.contains("no microphone found"), "{notice}");
 }

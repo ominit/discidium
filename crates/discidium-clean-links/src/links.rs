@@ -1,15 +1,7 @@
-use std::path::PathBuf;
-use std::sync::mpsc::Sender;
-
-use discidium_core::net::Transport;
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
-use tokio::runtime::Handle;
-use tracing::{debug, warn};
+use tracing::warn;
 
-use crate::state::{Inbox, Wake};
-
-const RULES_URL: &str = "https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json";
 const TRAILING: &[char] = &[
     '.', ',', ':', ';', '"', '\'', '>', ')', '|', ']', '*', '_', '~', '!', '?',
 ];
@@ -31,7 +23,7 @@ struct ProviderRules {
     exceptions: Vec<String>,
 }
 
-pub struct Provider {
+struct Provider {
     site: Regex,
     params: Option<Regex>,
     raw: Vec<Regex>,
@@ -41,7 +33,6 @@ pub struct Provider {
 #[derive(Default)]
 pub struct Links {
     providers: Vec<Provider>,
-    requested: bool,
 }
 
 fn compile(pattern: &str) -> Option<Regex> {
@@ -70,65 +61,32 @@ fn any_of(patterns: &[String], whole: bool) -> Option<Regex> {
     })
 }
 
-pub fn parse_rules(json: &str) -> serde_json::Result<Vec<Provider>> {
-    let file: RuleFile = serde_json::from_str(json)?;
-    Ok(file
-        .providers
-        .into_iter()
-        .filter_map(|(name, provider)| {
-            let provider: ProviderRules = serde_json::from_value(provider)
-                .inspect_err(|error| warn!(%error, %name, "skipping a link rule"))
-                .ok()?;
-            Some(Provider {
-                site: compile(&provider.url_pattern)?,
-                params: any_of(&provider.rules, true),
-                raw: provider
-                    .raw_rules
-                    .iter()
-                    .filter_map(|rule| compile(rule))
-                    .collect(),
-                exceptions: any_of(&provider.exceptions, false),
-            })
-        })
-        .collect())
-}
-
 impl Links {
-    pub fn load(
-        &mut self,
-        transport: Transport,
-        file: PathBuf,
-        runtime: &Handle,
-        inbox: Sender<Inbox>,
-        wake: Wake,
-    ) {
-        if std::mem::replace(&mut self.requested, true) {
-            return;
-        }
-        runtime.spawn(async move {
-            if let Ok(saved) = tokio::fs::read_to_string(&file).await {
-                publish(saved, &inbox, &wake).await;
-            }
-            let fresh = match download(&transport).await {
-                Ok(fresh) => fresh,
-                Err(error) => {
-                    debug!(%error, "could not update the link rules");
-                    return;
-                }
-            };
-            if publish(fresh.clone(), &inbox, &wake).await
-                && let Err(error) = tokio::fs::write(&file, fresh).await
-            {
-                warn!(%error, "could not save the link rules");
-            }
-        });
+    pub fn parse(json: &str) -> serde_json::Result<Self> {
+        let file: RuleFile = serde_json::from_str(json)?;
+        let providers = file
+            .providers
+            .into_iter()
+            .filter_map(|(name, provider)| {
+                let provider: ProviderRules = serde_json::from_value(provider)
+                    .inspect_err(|error| warn!(%error, %name, "skipping a link rule"))
+                    .ok()?;
+                Some(Provider {
+                    site: compile(&provider.url_pattern)?,
+                    params: any_of(&provider.rules, true),
+                    raw: provider
+                        .raw_rules
+                        .iter()
+                        .filter_map(|rule| compile(rule))
+                        .collect(),
+                    exceptions: any_of(&provider.exceptions, false),
+                })
+            })
+            .collect();
+        Ok(Self { providers })
     }
 
-    pub fn loaded(&mut self, providers: Vec<Provider>) {
-        self.providers = providers;
-    }
-
-    pub fn clean(&self, text: &str) -> String {
+    pub fn clean(&self, text: &str, keep: &[String]) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(start) = next_link(rest) {
@@ -139,7 +97,11 @@ impl Links {
                 .unwrap_or(link.len());
             let (link, after) = link.split_at(end);
             let url = link.trim_end_matches(TRAILING);
-            out.push_str(&self.clean_url(url));
+            if keep.iter().any(|site| is_on(url, site)) {
+                out.push_str(url);
+            } else {
+                out.push_str(&self.clean_url(url));
+            }
             out.push_str(link.get(url.len()..).unwrap_or_default());
             rest = after;
         }
@@ -200,23 +162,19 @@ fn without_params(url: &str, tracking: &Regex) -> String {
     cleaned
 }
 
-async fn download(
-    transport: &Transport,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let response = transport.page(RULES_URL).send().await?.error_for_status()?;
-    Ok(response.text().await?)
+pub fn host(url: &str) -> String {
+    url.split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
 }
 
-async fn publish(json: String, inbox: &Sender<Inbox>, wake: &Wake) -> bool {
-    let parsed = tokio::task::spawn_blocking(move || parse_rules(&json)).await;
-    let Ok(Ok(rules)) = parsed else {
-        warn!("could not read the link rules");
-        return false;
-    };
-    if inbox.send(Inbox::LinkRules(rules)).is_ok() {
-        wake();
-    }
-    true
+fn is_on(url: &str, site: &str) -> bool {
+    host(url)
+        .strip_suffix(site)
+        .is_some_and(|before| before.is_empty() || before.ends_with('.'))
 }
 
 #[cfg(test)]

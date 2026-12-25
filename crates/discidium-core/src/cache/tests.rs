@@ -9,11 +9,11 @@ pub(super) fn event(name: &str, data: &Value) -> Event {
     Event::parse(name, &raw).unwrap()
 }
 
-fn user(id: &str, name: &str) -> Value {
+pub(super) fn user(id: &str, name: &str) -> Value {
     json!({"id": id, "username": name})
 }
 
-fn message(id: &str, channel: &str, author: &Value, content: &str) -> Value {
+pub(super) fn message(id: &str, channel: &str, author: &Value, content: &str) -> Value {
     json!({
         "id": id,
         "channel_id": channel,
@@ -23,9 +23,8 @@ fn message(id: &str, channel: &str, author: &Value, content: &str) -> Value {
     })
 }
 
-pub(super) fn ready_cache() -> Cache {
-    let mut cache = Cache::default();
-    cache.apply(&event(
+pub(super) fn ready() -> Event {
+    event(
         "READY",
         &json!({
             "user": user("1", "me"),
@@ -48,7 +47,12 @@ pub(super) fn ready_cache() -> Cache {
                 {"id": "201", "type": 3, "recipient_ids": ["2", "3"], "last_message_id": "9"},
             ],
         }),
-    ));
+    )
+}
+
+pub(super) fn ready_cache() -> Cache {
+    let mut cache = Cache::default();
+    cache.apply(&ready());
     cache
 }
 
@@ -121,53 +125,6 @@ fn keeps_messages_sorted_and_deduplicated() {
     assert_eq!(contents, ["a", "b", "c"]);
     assert!(messages.history_loaded && messages.reached_start);
     assert_eq!(messages.oldest_sent(), Some(MessageId::new(10)));
-}
-
-#[test]
-fn replaces_a_pending_message_by_nonce() {
-    let mut cache = ready_cache();
-    let channel = ChannelId::new(111);
-    let nonce = MessageId::new(77);
-    assert!(cache.add_pending(channel, nonce, "hello".to_owned(), Vec::new()));
-    assert_eq!(
-        cache
-            .messages(channel)
-            .unwrap()
-            .entries()
-            .first()
-            .unwrap()
-            .state,
-        MessageState::Pending
-    );
-    let mut sent = message("90", "111", &user("1", "me"), "hello");
-    sent["nonce"] = json!("77");
-    cache.apply(&event("MESSAGE_CREATE", &sent));
-    let entries = cache.messages(channel).unwrap().entries();
-    assert_eq!(entries.len(), 1);
-    let entry = entries.first().unwrap();
-    assert_eq!(
-        (entry.message.id, &entry.state),
-        (MessageId::new(90), &MessageState::Sent)
-    );
-}
-
-#[test]
-fn marks_failed_sends() {
-    let mut cache = ready_cache();
-    let channel = ChannelId::new(111);
-    let nonce = MessageId::new(77);
-    cache.add_pending(channel, nonce, "hello".to_owned(), Vec::new());
-    cache.fail_pending(channel, nonce, "blocked".to_owned());
-    assert_eq!(
-        cache
-            .messages(channel)
-            .unwrap()
-            .entries()
-            .first()
-            .unwrap()
-            .state,
-        MessageState::Failed("blocked".to_owned())
-    );
 }
 
 #[test]

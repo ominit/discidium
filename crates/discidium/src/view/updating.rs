@@ -1,46 +1,36 @@
-use discidium_update::{NAME, Status};
-use rune::{Align, Cursor, El, Side, col, row, text};
+use std::time::Duration;
 
-use super::controls::{Tone, button, menu};
+use discidium_update::{NAME, Release, Status};
+use rune::{Align, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
+
+use super::controls::{Tone, button, divider, popover, with_scroll_bar};
+use crate::clock::age;
 use crate::icons;
-use crate::palette::{BODY_STRONG, LABEL, Palette, SMALL, SMALL_STRONG};
-use crate::state::State;
+use crate::palette::{NAME as TITLE, Palette, SMALL, SMALL_STRONG, TIME};
+use crate::state::{State, UpdateMenu, unix_ms};
 
-const MOST_CHANGES: usize = 8;
+const REST: Duration = Duration::from_millis(150);
+const TALLEST: f32 = 320.0;
+const WIDTH: f32 = 320.0;
 
 pub(super) fn badge(s: &State, p: &Palette) -> Option<El> {
     if s.client()?.snapshot.required_action.is_some() {
         return None;
     }
     let good = (p.online, p.online_text);
-    let (label, help, glyph, (fill, ink)) = match &s.updating.status {
+    let (label, glyph, (fill, ink)) = match &s.updating.status {
         Status::Current => return None,
-        Status::Ready { version, .. } => (
-            "Update",
-            format!("{version} is ready"),
-            &icons::RELOAD,
-            good,
-        ),
-        Status::Elsewhere { version, .. } => (
-            "Update",
-            format!("{version} is out"),
-            &icons::DOWNLOAD,
-            good,
-        ),
-        Status::Restarting => (
-            "Updating",
-            "Restarting to update".to_owned(),
-            &icons::RELOAD,
-            good,
-        ),
-        Status::Failed(_) => (
-            "Update failed",
-            "The update didn't install".to_owned(),
-            &icons::ALERT,
-            (p.danger, p.danger_text),
-        ),
+        Status::Ready { .. } => ("Update", &icons::RELOAD, good),
+        Status::Elsewhere { .. } => ("Update", &icons::DOWNLOAD, good),
+        Status::Restarting => ("Updating", &icons::RELOAD, good),
+        Status::Failed(_) => ("Update failed", &icons::ALERT, (p.danger, p.danger_text)),
     };
-    let strength = if s.updating.open { 0.4 } else { 0.2 };
+    let strength = match s.updating.menu {
+        UpdateMenu::Closed => 0.2,
+        UpdateMenu::Peeking => 0.3,
+        UpdateMenu::Open => 0.4,
+    };
+    let breaks = !s.updating.plugin_warnings.is_empty();
     Some(
         row()
             .key("update")
@@ -51,17 +41,23 @@ pub(super) fn badge(s: &State, p: &Palette) -> Option<El> {
             .center_y()
             .radius(12.0)
             .fill(fill.alpha(strength))
-            .hover(p.selected)
             .press(p.selected)
             .cursor(Cursor::Pointer)
             .role("button")
-            .label(help.clone())
-            .help(help)
+            .label(label)
             .focusable(true)
+            .hover_delays(REST, Duration::ZERO)
+            .on_hover_change(|s: &mut State, inside, _tx: &mut Tx| s.peek_at_update(inside))
             .on_press(|s: &mut State| s.toggle_update_menu())
             .modal_exempt(true)
-            .child(rune::icon(glyph, 14.0).color(ink))
-            .child(text(label).font(LABEL).color(ink)),
+            .child(icon(glyph, 14.0).color(ink))
+            .child(text(label).font(SMALL_STRONG).color(ink))
+            .children(breaks.then(|| {
+                el().key("update-breaks-plugins")
+                    .size(7.0, 7.0)
+                    .radius(3.5)
+                    .fill(p.danger_text)
+            })),
     )
 }
 
@@ -81,87 +77,112 @@ fn change(line: &str, p: &Palette) -> El {
         )
 }
 
-fn news(changes: &[String], body: El, p: &Palette) -> El {
-    if changes.is_empty() {
-        return body;
-    }
-    body.child(text("What's new").font(SMALL_STRONG).color(p.muted))
-        .children(
-            changes
-                .iter()
-                .take(MOST_CHANGES)
-                .map(|line| change(line, p)),
-        )
+fn title(value: &str, p: &Palette) -> El {
+    text(value.to_owned()).font(TITLE).color(p.heading).wrap()
 }
 
-fn restart(s: &State, label: &str, body: El, p: &Palette) -> El {
-    if s.call().is_some() {
-        return body.child(
-            text("You can restart after your call.")
-                .key("after-call")
-                .font(SMALL)
-                .color(p.muted)
-                .wrap(),
-        );
-    }
-    body.children(s.unsent().then(|| {
-        text("Messages you haven't sent will be lost.")
-            .key("unsent-warning")
-            .font(SMALL)
-            .color(p.danger_text)
-            .wrap()
-    }))
-    .child(
-        button("restart-to-update", label, Tone::Primary, p)
+fn release(release: &Release, p: &Palette) -> El {
+    let published = release
+        .published_ms
+        .map(|at| text(age(at, unix_ms())).font(TIME).color(p.faint));
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(title(&release.version, p))
+                .children(published),
+        )
+        .children(release.changes.iter().map(|line| change(line, p)))
+}
+
+fn news(releases: &[Release], p: &Palette) -> El {
+    with_scroll_bar(
+        col()
+            .key("update-news")
             .w_full()
-            .on_press(|s: &mut State| s.restart_to_update()),
+            .max_h(TALLEST)
+            .gap(14.0)
+            .scroll(ScrollSpec::default())
+            .children(releases.iter().map(|entry| release(entry, p))),
+        p,
     )
 }
 
-fn details(s: &State, p: &Palette) -> El {
-    let body = col().w_full().gap(10.0);
-    let title = |title: String| text(title).font(BODY_STRONG).color(p.heading).wrap();
+fn plugins(s: &State, p: &Palette) -> Option<El> {
+    let warnings = &s.updating.plugin_warnings;
+    (!warnings.is_empty()).then(|| {
+        let rows = warnings.iter().enumerate().map(|(index, warning)| {
+            row()
+                .key(format!("plugin-warning-{index}"))
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&icons::PUZZLE, 14.0).color(p.muted))
+                .child(
+                    text(warning.plugin.clone())
+                        .font(SMALL_STRONG)
+                        .color(p.heading)
+                        .truncate()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(
+                    text(warning.trouble.clone())
+                        .font(TIME)
+                        .color(p.danger_text),
+                )
+        });
+        col().w_full().gap(10.0).child(divider(p)).children(rows)
+    })
+}
+
+fn details(s: &State, p: &Palette, asking: bool) -> El {
+    let body = col().w_full().gap(12.0);
+    let act = |key: &str, label: &str, act: fn(&mut State)| {
+        asking.then(|| button(key, label, Tone::Primary, p).w_full().on_press(act))
+    };
+    let restart = |label| act("restart-to-update", label, State::restart_to_update);
     match &s.updating.status {
         Status::Current => body,
-        Status::Ready { version, changes } => {
-            let body = body.child(title(format!("{NAME} {version} is ready")));
-            restart(s, "Restart to update", news(changes, body, p), p)
-        }
-        Status::Elsewhere { version, changes } => {
-            let body = body.child(title(format!("{NAME} {version} is out")));
-            news(changes, body, p)
-                .child(
-                    text(format!("{NAME} can't update itself in the folder it's in."))
-                        .font(SMALL)
-                        .color(p.muted)
-                        .wrap(),
-                )
-                .child(
-                    button("download-update", "Download", Tone::Primary, p)
-                        .w_full()
-                        .on_press(|s: &mut State| s.download_update()),
-                )
-        }
-        Status::Restarting => body.child(title("Restarting to update".to_owned())),
-        Status::Failed(reason) => restart(
-            s,
-            "Try again",
-            body.child(title("The update didn't install".to_owned()))
-                .child(text(reason.clone()).font(SMALL).color(p.muted).wrap()),
-            p,
+        Status::Ready { news: releases, .. } => body
+            .child(news(releases, p))
+            .children(plugins(s, p))
+            .children(restart("Restart and update")),
+        Status::Elsewhere { news: releases, .. } => body.child(news(releases, p)).children(
+            act("download-update", "Download", State::download_update).map(|button| {
+                button.help(format!("{NAME} can't update itself in the folder it's in"))
+            }),
         ),
+        Status::Restarting => body.child(title("Restarting to update", p)),
+        Status::Failed(reason) => body
+            .child(title("The update didn't install", p))
+            .child(text(reason.clone()).font(SMALL).color(p.muted).wrap())
+            .children(restart("Try again")),
     }
 }
 
 pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
-    s.updating.open.then(|| {
-        menu("update-menu", p)
-            .w(280.0)
-            .padding(14.0)
-            .label("Update")
-            .anchored_fit("update", Side::Bottom, Align::Center, 8.0)
+    let open = match s.updating.menu {
+        UpdateMenu::Closed => return None,
+        UpdateMenu::Peeking => false,
+        UpdateMenu::Open => true,
+    };
+    let menu = popover("update-menu", p)
+        .w(WIDTH)
+        .padding(14.0)
+        .label("Update")
+        .anchored_fit("update", Side::Bottom, Align::Center, 8.0)
+        .child(details(s, p, open));
+    Some(if open {
+        menu.role("menu")
             .modal(true, |s: &mut State| s.close_update_menu())
-            .child(details(s, p))
+    } else {
+        menu
     })
 }
 
@@ -173,6 +194,6 @@ pub(super) fn card(s: &State, p: &Palette) -> Option<El> {
             .padding(16.0)
             .radius(12.0)
             .fill(p.card)
-            .child(details(s, p))
+            .child(details(s, p, true))
     })
 }

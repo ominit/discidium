@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::process::Command;
 
 use crate::{Exit, Status, Wake};
 
@@ -10,6 +11,10 @@ impl Updates {
     }
 
     pub const fn status(&self) -> Status {
+        match *self {}
+    }
+
+    pub const fn next_version(&self) -> Option<Command> {
         match *self {}
     }
 

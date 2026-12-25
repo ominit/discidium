@@ -373,7 +373,38 @@ pub enum Endpoint {
     },
 }
 
+pub struct Written<'a> {
+    pub channel: ChannelId,
+    pub text: &'a mut String,
+    pub edit: bool,
+}
+
 impl Endpoint {
+    pub fn written(&mut self) -> Option<Written<'_>> {
+        let (channel, text, edit) = if let Self::CreateMessage { channel, message } = self {
+            (*channel, &mut message.content, false)
+        } else if let Self::UploadMessage {
+            channel, message, ..
+        } = self
+        {
+            (*channel, &mut message.content, false)
+        } else if let Self::CreatePost { channel, post, .. } = self {
+            (*channel, &mut post.message.content, false)
+        } else if let Self::EditMessage {
+            channel, content, ..
+        } = self
+        {
+            (*channel, content, true)
+        } else {
+            return None;
+        };
+        (!text.is_empty()).then_some(Written {
+            channel,
+            text,
+            edit,
+        })
+    }
+
     pub const fn method(&self, caller: Caller) -> Method {
         match self {
             Self::CurrentUser

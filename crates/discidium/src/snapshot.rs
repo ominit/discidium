@@ -7,6 +7,7 @@ use discidium_core::model::{
     ServerTag, Status, User, UserId,
 };
 use discidium_core::{Cache, GuildInfo, MemberCounts, MessageState, RailEntry};
+use discidium_plugin::Face;
 
 use crate::format::{Mentioned, Names, initials, parse_timestamp_ms, render_content};
 
@@ -221,15 +222,7 @@ pub struct ReactionItem {
     pub me: bool,
     pub image: Option<String>,
     pub emoji: discidium_core::model::ReactionEmoji,
-    pub reactors: Vec<Reactor>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Reactor {
-    pub id: UserId,
-    pub name: String,
-    pub initials: String,
-    pub avatar: Option<String>,
+    pub reactors: Vec<Face>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -726,8 +719,7 @@ fn guild_item(
         private: is_private(channel),
         tag: None,
         detail: None,
-        joinable: matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage)
-            && cache.permissions(channel).contains(Permissions::CONNECT),
+        joinable: cache.can_join(channel),
         capacity: channel.user_limit.filter(|limit| *limit > 0),
         voice: cache
             .voice_members(channel)

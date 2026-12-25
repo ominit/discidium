@@ -1,26 +1,14 @@
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use discidium_core::model::Status;
 use discidium_core::model::gateway::{Command, PresenceUpdate};
-use discidium_core::{Decision, Middleware, Outbound};
+use discidium_core::{ClientEvent, ConnectionState, Decision, Middleware, Outbound};
+use discidium_plugin::{About, Ask, Choice, Host, Kind, Moment, Plugin, Reach, Setting, Values};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Settings {
-    pub enabled: bool,
-    pub idle_after: Duration,
-    pub push_while_idle: bool,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            idle_after: Duration::from_mins(10),
-            push_while_idle: true,
-        }
-    }
-}
+const AFTER: &str = "after";
+const PHONE: &str = "phone";
+const CHECK_EVERY: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -28,131 +16,173 @@ enum Phase {
     Idle { since_unix_ms: u64 },
 }
 
-struct Inner {
-    settings: Settings,
+struct Running {
+    host: Host,
+    idle_after: Duration,
+    push_while_idle: bool,
     phase: Phase,
     sent: Option<PresenceUpdate>,
 }
 
+impl Running {
+    fn configure(&mut self, values: &Values) {
+        let minutes = values.text(AFTER).parse().unwrap_or(1);
+        self.idle_after = Duration::from_mins(minutes);
+        self.push_while_idle = values.is_on(PHONE);
+        self.sent = None;
+    }
+
+    fn presence(&self) -> PresenceUpdate {
+        let (since, status, afk) = match self.phase {
+            Phase::Active => (None, Status::Dnd, false),
+            Phase::Idle { since_unix_ms } => {
+                (Some(since_unix_ms), Status::Idle, self.push_while_idle)
+            }
+        };
+        PresenceUpdate {
+            since,
+            activities: Vec::new(),
+            status,
+            afk,
+        }
+    }
+}
+
 pub struct DndIdle {
-    inner: Mutex<Inner>,
+    about: About,
+    running: Mutex<Option<Running>>,
+}
+
+impl Default for DndIdle {
+    fn default() -> Self {
+        let choice = |minutes: u8| Choice {
+            value: minutes.to_string(),
+            label: format!("{minutes} min"),
+        };
+        Self {
+            about: About {
+                name: "Do not disturb, idle when away".to_owned(),
+                description: "Shows do not disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.".to_owned(),
+                author: None,
+                version: None,
+                reach: vec![Reach::Status, Reach::Notifications],
+                settings: vec![
+                    Setting {
+                        key: AFTER.to_owned(),
+                        label: "Go idle after".to_owned(),
+                        kind: Kind::Choice {
+                            default: "10".to_owned(),
+                            options: [1, 5, 10, 15, 30].map(choice).into(),
+                        },
+                    },
+                    Setting {
+                        key: PHONE.to_owned(),
+                        label: "Phone notifications while idle".to_owned(),
+                        kind: Kind::Toggle { default: true },
+                    },
+                ],
+            },
+            running: Mutex::new(None),
+        }
+    }
 }
 
 impl DndIdle {
-    pub const fn new(settings: Settings) -> Self {
-        Self {
-            inner: Mutex::new(Inner {
-                settings,
-                phase: Phase::Active,
-                sent: None,
-            }),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub fn settings(&self) -> Settings {
-        self.lock().settings
-    }
-
-    pub fn update_settings(&self, change: impl FnOnce(&mut Settings)) {
-        let mut inner = self.lock();
-        change(&mut inner.settings);
-        inner.sent = None;
-    }
-
-    pub fn suppresses_notifications(&self) -> bool {
-        self.lock().settings.enabled
-    }
-
-    pub fn tick(
-        &self,
-        now: Instant,
-        last_activity: Instant,
-        now_unix_ms: u64,
-    ) -> Option<PresenceUpdate> {
-        let mut inner = self.lock();
-        if !inner.settings.enabled {
-            return None;
-        }
-        let quiet = now.saturating_duration_since(last_activity);
-        inner.phase = match inner.phase {
-            Phase::Active if quiet >= inner.settings.idle_after => {
-                let since = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
-                Phase::Idle {
-                    since_unix_ms: now_unix_ms.saturating_sub(since),
-                }
-            }
-            Phase::Idle { .. } if quiet < inner.settings.idle_after => Phase::Active,
-            phase @ (Phase::Active | Phase::Idle { .. }) => phase,
-        };
-        let presence = presence_for(inner.phase, inner.settings);
-        if inner.sent.as_ref() == Some(&presence) {
-            return None;
-        }
-        inner.sent = Some(presence.clone());
-        drop(inner);
-        Some(presence)
-    }
-
-    pub fn reset_sent(&self) {
-        self.lock().sent = None;
-    }
-
-    fn current(&self) -> Option<PresenceUpdate> {
-        let inner = self.lock();
-        inner
-            .settings
-            .enabled
-            .then(|| presence_for(inner.phase, inner.settings))
+    fn running(&self) -> MutexGuard<'_, Option<Running>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-fn presence_for(phase: Phase, settings: Settings) -> PresenceUpdate {
-    match phase {
-        Phase::Active => PresenceUpdate {
-            since: None,
-            activities: Vec::new(),
-            status: Status::Dnd,
-            afk: false,
-        },
-        Phase::Idle { since_unix_ms } => PresenceUpdate {
-            since: Some(since_unix_ms),
-            activities: Vec::new(),
-            status: Status::Idle,
-            afk: settings.push_while_idle,
-        },
+impl Plugin for DndIdle {
+    fn about(&self) -> &About {
+        &self.about
+    }
+
+    fn start(&self, host: Host, values: &Values) {
+        let mut running = Running {
+            host,
+            idle_after: Duration::ZERO,
+            push_while_idle: true,
+            phase: Phase::Active,
+            sent: None,
+        };
+        running.configure(values);
+        *self.running() = Some(running);
+    }
+
+    fn stop(&self) {
+        let stopped = self.running().take();
+        if let Some(stopped) = stopped {
+            stopped.host.ask(Ask::RestoreStatus);
+        }
+    }
+
+    fn configure(&self, values: &Values) {
+        if let Some(running) = self.running().as_mut() {
+            running.configure(values);
+        }
+    }
+
+    fn event(&self, event: &ClientEvent) {
+        if matches!(event, ClientEvent::Connection(ConnectionState::Connected))
+            && let Some(running) = self.running().as_mut()
+        {
+            running.sent = None;
+        }
+    }
+
+    fn tick(&self, moment: &Moment) -> Option<Duration> {
+        let mut guard = self.running();
+        let running = guard.as_mut()?;
+        let quiet = moment.now.saturating_duration_since(moment.last_input);
+        running.phase = match running.phase {
+            Phase::Active if quiet >= running.idle_after => {
+                let quiet_ms = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
+                Phase::Idle {
+                    since_unix_ms: moment.unix_ms.saturating_sub(quiet_ms),
+                }
+            }
+            Phase::Idle { .. } if quiet < running.idle_after => Phase::Active,
+            phase @ (Phase::Active | Phase::Idle { .. }) => phase,
+        };
+        let presence = running.presence();
+        if running.sent.as_ref() != Some(&presence) {
+            running.sent = Some(presence);
+            running.host.ask(Ask::SendPresence);
+        }
+        drop(guard);
+        Some(CHECK_EVERY)
+    }
+
+    fn sets_status(&self) -> bool {
+        true
+    }
+
+    fn silences_notifications(&self) -> bool {
+        true
     }
 }
 
 impl Middleware for DndIdle {
     fn name(&self) -> &str {
-        "dnd idle"
+        &self.about.name
     }
 
     fn outbound(&self, outbound: &mut Outbound) -> Decision {
-        let Some(wanted) = self.current() else {
+        let wanted = self.running().as_ref().map(Running::presence);
+        let Some(wanted) = wanted else {
             return Decision::Continue;
         };
-        match outbound {
+        let presence = match outbound {
             Outbound::Gateway(Command::Identify(identify)) => {
-                if let Some(presence) = &mut identify.presence {
-                    presence.status = wanted.status;
-                    presence.afk = wanted.afk;
-                    presence.since = wanted.since;
-                } else {
-                    identify.presence = Some(wanted);
-                }
+                identify.presence.get_or_insert_with(|| wanted.clone())
             }
-            Outbound::Gateway(Command::PresenceUpdate(presence)) => {
-                presence.status = wanted.status;
-                presence.afk = wanted.afk;
-                presence.since = wanted.since;
-            }
-            Outbound::Gateway(_) | Outbound::Rest(_) => {}
-        }
+            Outbound::Gateway(Command::PresenceUpdate(presence)) => presence,
+            Outbound::Gateway(_) | Outbound::Rest(_) => return Decision::Continue,
+        };
+        presence.status = wanted.status;
+        presence.afk = wanted.afk;
+        presence.since = wanted.since;
         Decision::Continue
     }
 }

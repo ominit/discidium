@@ -1,8 +1,10 @@
 use discidium_core::NewPoll;
 use discidium_core::model::ReactionEmoji;
 
+use super::password_login::focused;
 use super::*;
 use crate::emoji::Choice;
+use crate::unsent::{SavedPoll, SavedText};
 
 pub const DURATIONS: [(u32, &str); 7] = [
     (1, "1 hour"),
@@ -36,19 +38,21 @@ pub struct PollDraft {
 }
 
 impl PollDraft {
-    fn new(channel: ChannelId) -> Self {
-        let mut question = TextEdit::new("");
-        question.focused = true;
-        let mut draft = Self {
+    fn empty(channel: ChannelId) -> Self {
+        Self {
             channel,
-            question,
+            question: focused(TextEdit::new("")),
             answers: Vec::new(),
             hours: 24,
             several: false,
             sending: false,
             error: None,
             next: 0,
-        };
+        }
+    }
+
+    fn new(channel: ChannelId) -> Self {
+        let mut draft = Self::empty(channel);
         for _ in 0..FEWEST_ANSWERS {
             draft.add_answer();
         }
@@ -63,6 +67,35 @@ impl PollDraft {
                 emoji: None,
             });
             self.next += 1;
+        }
+    }
+
+    pub(super) fn save(&self) -> SavedPoll {
+        let answers = self.answers.iter();
+        SavedPoll {
+            question: SavedText::of(&self.question),
+            answers: answers
+                .map(|answer| (SavedText::of(&answer.text), answer.emoji.clone()))
+                .collect(),
+            hours: self.hours,
+            several: self.several,
+        }
+    }
+
+    pub(super) fn restore(channel: ChannelId, saved: SavedPoll) -> Self {
+        let answers = (0..).zip(saved.answers).map(|(id, (text, emoji))| Answer {
+            id,
+            text: text.open(),
+            emoji,
+        });
+        let answers: Vec<Answer> = answers.collect();
+        Self {
+            question: focused(saved.question.open()),
+            next: answers.last().map_or(0, |answer| answer.id + 1),
+            answers,
+            hours: saved.hours,
+            several: saved.several,
+            ..Self::empty(channel)
         }
     }
 
@@ -105,6 +138,22 @@ impl PollDraft {
     }
 }
 
+impl ClientScreen {
+    pub(super) fn put_down_poll(&mut self) -> bool {
+        let Some(mut poll) = self.poll.take() else {
+            return false;
+        };
+        if poll.save().is_written() {
+            for answer in &mut poll.answers {
+                answer.text.focused = false;
+            }
+            poll.question.focused = true;
+            self.polls.insert(poll.channel, poll);
+        }
+        true
+    }
+}
+
 impl State {
     fn poll_mut(&mut self) -> Option<&mut PollDraft> {
         self.client_mut()?.poll.as_mut()
@@ -134,13 +183,14 @@ impl State {
         {
             client.attach_menu = false;
             client.composer.focused = false;
-            client.poll = Some(PollDraft::new(channel));
+            let kept = client.polls.remove(&channel);
+            client.poll = Some(kept.unwrap_or_else(|| PollDraft::new(channel)));
         }
     }
 
     pub fn close_poll(&mut self) {
         if let Some(client) = self.client_mut() {
-            client.poll = None;
+            client.put_down_poll();
             client.composer.focused = true;
         }
     }
@@ -232,22 +282,25 @@ impl State {
     }
 
     pub(super) fn poll_sent(&mut self, problem: Option<String>) {
-        match problem {
-            None => {
-                if self.poll_mut().is_some_and(|poll| poll.sending) {
-                    self.close_poll();
-                    if let Some(client) = self.client_mut() {
-                        client.jump = Some(Jump::Newest);
-                    }
-                }
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let Some(problem) = problem else {
+            client.polls.retain(|_, poll| !poll.sending);
+            if client.poll.take_if(|poll| poll.sending).is_some() {
+                client.composer.focused = true;
+                client.jump = Some(Jump::Newest);
             }
-            Some(problem) => match self.poll_mut() {
-                Some(poll) => {
-                    poll.sending = false;
-                    poll.error = Some(problem);
-                }
-                None => self.notify_problem(format!("Couldn't send the poll: {problem}")),
-            },
+            return;
+        };
+        let shown = client.poll.as_ref().is_some_and(|poll| poll.sending);
+        let polls = client.poll.iter_mut().chain(client.polls.values_mut());
+        for poll in polls.filter(|poll| poll.sending) {
+            poll.sending = false;
+            poll.error = Some(problem.clone());
+        }
+        if !shown {
+            self.notify_problem(format!("Couldn't send the poll: {problem}"));
         }
     }
 

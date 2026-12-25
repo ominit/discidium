@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use discidium_core::model::{Channel, ChannelId, UserId};
+use discidium_core::model::{Channel, ChannelId, MessageId, UserId};
 use discidium_core::{Cache, PeopleSearch, Session};
 use rune::TextEdit;
 
@@ -41,18 +41,34 @@ pub enum Scope {
     ExistingConversations,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Errand {
+    Visit,
+    Forward(ChannelId, MessageId),
+    Landing,
+}
+
+impl Errand {
+    const fn scope(self) -> Scope {
+        match self {
+            Self::Visit => Scope::Everything,
+            Self::Forward(..) | Self::Landing => Scope::ExistingConversations,
+        }
+    }
+}
+
 pub struct Switcher {
     pub query: TextEdit,
     pub selected: usize,
     pub hits: Vec<Hit>,
-    scope: Scope,
-    searched: Option<(String, usize)>,
+    pub errand: Errand,
+    searched: Option<(String, usize, usize)>,
     asked: Option<String>,
     search: Option<PeopleSearch>,
 }
 
 impl Switcher {
-    pub fn new(scope: Scope, typed: &str) -> Self {
+    pub fn new(errand: Errand, typed: &str) -> Self {
         let mut query = TextEdit::new(typed);
         query.set_caret(typed.len());
         query.focused = true;
@@ -60,7 +76,7 @@ impl Switcher {
             query,
             selected: 0,
             hits: Vec::new(),
-            scope,
+            errand,
             searched: None,
             asked: None,
             search: None,
@@ -68,16 +84,20 @@ impl Switcher {
     }
 
     pub fn refresh(&mut self, cache: &Cache) -> bool {
-        let now = (self.query.text.clone(), cache.known_members());
+        let now = (
+            self.query.text.clone(),
+            cache.known_members(),
+            cache.known_channels(),
+        );
         if self.searched.as_ref() == Some(&now) {
             return false;
         }
         let same_query = self
             .searched
             .as_ref()
-            .is_some_and(|(query, _)| *query == now.0);
+            .is_some_and(|(query, ..)| *query == now.0);
         let chosen = self.chosen().filter(|_| same_query);
-        self.hits = search(cache, &now.0, self.scope);
+        self.hits = search(cache, &now.0, self.errand.scope());
         self.selected = chosen
             .and_then(|chosen| self.hits.iter().position(|hit| hit.target == chosen))
             .unwrap_or_default();
@@ -87,7 +107,7 @@ impl Switcher {
 
     pub fn look_up(&mut self, session: &Session) {
         let name = name_in(&self.query.text);
-        if self.scope == Scope::ExistingConversations || self.asked.as_deref() == Some(name) {
+        if self.errand != Errand::Visit || self.asked.as_deref() == Some(name) {
             return;
         }
         self.search = session.find_people(name);

@@ -14,12 +14,12 @@ mod gifs;
 mod icons;
 mod images;
 mod keychain;
-mod links;
 mod markdown;
 mod notify;
 mod options;
 mod palette;
 mod permissions;
+mod plugins;
 mod private_file;
 mod screens;
 mod settings;
@@ -30,6 +30,7 @@ mod snapshot;
 mod state;
 mod submenus;
 mod switcher;
+mod unsent;
 mod view;
 mod web_app;
 
@@ -39,6 +40,7 @@ use std::sync::Arc;
 
 use directories::ProjectDirs;
 use discidium_core::http::WebApp;
+use discidium_outside::{PluginProcess, this_program};
 use discidium_replay::{FakeDiscord, Recorder, Recording};
 use discidium_update::{APP_ID, NAME, Updates};
 use rune::{App, AppSpec, ColorScheme};
@@ -54,6 +56,9 @@ fn data_dir() -> Option<PathBuf> {
 }
 
 fn main() -> ExitCode {
+    if discidium_outside::run_if_asked() {
+        return ExitCode::SUCCESS;
+    }
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
     #[cfg(all(windows, feature = "self-update"))]
@@ -131,6 +136,10 @@ fn start() -> Result<(), String> {
             Pictures::Real
         },
         settings: crate::settings::Store::system(),
+        plugins: PluginProcess::new(
+            this_program(),
+            data_dir.as_ref().map(|dir| dir.join("compiled-plugins")),
+        ),
         data_dir,
         replay,
         web_app,

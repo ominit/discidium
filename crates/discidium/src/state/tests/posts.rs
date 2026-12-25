@@ -68,3 +68,39 @@ fn closing_a_half_written_post_keeps_it() {
     assert_eq!(post.title.text, "Half an idea");
     assert_eq!(post.tags.len(), 1);
 }
+
+#[test]
+fn an_unfinished_post_comes_back_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let in_forum = |h: &mut Harness| {
+        h.frames_until(connected);
+        h.click("guild-2000");
+        h.click("channel-2104");
+        h.frames_until(|rt| {
+            rt.find("post-2121").is_some() && rt.state.client().unwrap().keeping.seen.is_some()
+        });
+        h.click("new-post");
+    };
+    let mut h = Harness::build_in(Recording::demo(), None, Some(dir.path().to_owned()));
+    in_forum(&mut h);
+    write(&mut h, "Half an idea");
+    h.click("post-body");
+    write(&mut h, "It goes like");
+    h.click("post-tag-7202");
+    h.change(|state| state.stage_image(vec![1, 2, 3]));
+
+    let mut h = h.restart();
+    in_forum(&mut h);
+    h.frames_until(|rt| rt.find("post-title").is_some());
+    let post = h.state().client().unwrap().manage.post().unwrap();
+    assert_eq!(post.title.text, "Half an idea");
+    assert_eq!(post.body.text, "It goes like");
+    assert_eq!((post.tags.len(), post.files.len()), (1, 1));
+    h.change(|state| {
+        let post = state.client_mut().unwrap().manage.post_mut().unwrap();
+        post.title.clear();
+        post.body.clear();
+        post.files.clear();
+    });
+    h.frames_until(|_| !dir.path().join("unsent/1000").exists());
+}

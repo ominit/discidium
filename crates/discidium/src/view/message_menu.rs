@@ -1,11 +1,15 @@
 use discidium_core::model::MessageId;
+use discidium_plugin::Slot;
 use rune::{El, Icon, Side, Tx, el, row, text};
 
-use super::controls::{at_spot, menu, menu_divider, menu_item};
+use super::controls::{at_spot, menu, menu_divider, menu_item, note};
+use super::message::for_plugins;
 use super::palette;
+use super::pieces::{self, Brush, Buttons};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{Palette, TITLE};
+use crate::plugins::Plugins;
 use crate::snapshot::{ChannelView, Delivery, MessageItem, Place};
 use crate::state::{ClientScreen, Spot, State};
 
@@ -179,7 +183,32 @@ fn tools(message: &MessageItem, channel: &ChannelView) -> Vec<El> {
     list
 }
 
-pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Option<El> {
+fn from_plugins(
+    message: &MessageItem,
+    channel: &ChannelView,
+    plugins: &Plugins,
+    images: &Images,
+    p: &Palette,
+) -> Vec<El> {
+    let Some(shown) = for_plugins(channel, message) else {
+        return Vec::new();
+    };
+    pieces::draw(plugins, &Slot::MessageTools(&shown)).paint(&Brush {
+        place: format!("menu-{}", message.id),
+        buttons: Buttons::Menu,
+        words: &|text| note(text, p),
+        images,
+        ring: p.popover,
+        p,
+    })
+}
+
+pub(super) fn view(
+    client: &ClientScreen,
+    plugins: &Plugins,
+    images: &Images,
+    p: &Palette,
+) -> Option<El> {
     let id = client.menu?;
     let message = client.message(id)?;
     let channel = client.snapshot.channel.as_ref()?;
@@ -229,6 +258,7 @@ pub(super) fn view(client: &ClientScreen, images: &Images, p: &Palette) -> Optio
         answers(message, channel),
         tools(message, channel),
         manage.unwrap_or_default(),
+        from_plugins(message, channel, plugins, images, p),
         delete.unwrap_or_default(),
     ];
     let mut list = menu("message-actions", p)

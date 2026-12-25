@@ -34,6 +34,10 @@ impl Cache {
     pub fn known_members(&self) -> usize {
         self.guild_members.len()
     }
+
+    pub fn known_channels(&self) -> usize {
+        self.channels.len()
+    }
 }
 
 impl Cache {

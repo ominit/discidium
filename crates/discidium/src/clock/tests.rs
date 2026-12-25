@@ -83,6 +83,12 @@ fn time_tags_follow_their_style() {
 }
 
 #[test]
+fn an_age_is_never_in_the_future() {
+    assert_eq!(age(0, 7_200_000), "2 hours ago");
+    assert_eq!(age(5000, 0), "now");
+}
+
+#[test]
 fn relative_tags_count_from_now() {
     for (seconds, shown) in [
         (0, "now"),

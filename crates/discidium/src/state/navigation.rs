@@ -3,6 +3,32 @@ use discidium_core::http::ServerRequest;
 use super::*;
 use crate::snapshot::RailItem;
 
+impl ClientScreen {
+    pub(super) fn open_switcher(&mut self, errand: Errand, typed: &str) {
+        let mut switcher = Switcher::new(errand, typed);
+        switcher.refresh(&self.session.cache());
+        self.switcher = Some(switcher);
+    }
+
+    pub(super) fn entrance(&self, guild: GuildId) -> Option<ChannelId> {
+        let openable = |item: &&crate::snapshot::ChannelItem| item.openable;
+        let channels = &self.snapshot.channels;
+        let last = self
+            .last_channels
+            .get(&guild)
+            .copied()
+            .filter(|last| self.session.cache().channel(*last).is_some());
+        last.or_else(|| {
+            channels
+                .iter()
+                .filter(openable)
+                .find(|item| item.look != crate::snapshot::ChannelLook::Voice)
+                .or_else(|| channels.iter().find(openable))
+                .map(|item| item.id)
+        })
+    }
+}
+
 impl State {
     pub fn show_members(&self, rows: &std::ops::Range<usize>) {
         if let Some(client) = self.client()
@@ -31,22 +57,7 @@ impl State {
         client.settings = None;
         client.search = None;
         client.refresh();
-        let openable = |item: &&crate::snapshot::ChannelItem| item.openable;
-        let channels = &client.snapshot.channels;
-        let last = client
-            .last_channels
-            .get(&guild)
-            .copied()
-            .filter(|last| client.session.cache().channel(*last).is_some());
-        let next = last.or_else(|| {
-            channels
-                .iter()
-                .filter(openable)
-                .find(|item| item.look != crate::snapshot::ChannelLook::Voice)
-                .or_else(|| channels.iter().find(openable))
-                .map(|item| item.id)
-        });
-        if let Some(next) = next {
+        if let Some(next) = client.entrance(guild) {
             client.open(next);
         }
     }
@@ -82,15 +93,6 @@ impl State {
     pub fn reveal_account(&mut self) {
         if let Some(client) = self.client_mut() {
             client.revealed_account = !client.revealed_account;
-        }
-    }
-
-    pub fn toggle_plugin_options(&mut self, plugin: &'static str) {
-        if let Some(client) = self.client_mut() {
-            client.open_plugin = match client.open_plugin {
-                Some(open) if open == plugin => None,
-                Some(_) | None => Some(plugin),
-            };
         }
     }
 
@@ -434,7 +436,7 @@ impl State {
         };
         if client.confirm.is_none()
             && (client.emoji.is_none() || client.poll.is_none())
-            && client.poll.take().is_some()
+            && client.put_down_poll()
         {
             client.composer.focused = true;
             return true;
@@ -472,15 +474,17 @@ impl State {
         if client.close_manage_layer() {
             return true;
         }
+        if client.switcher.take().is_some() {
+            return true;
+        }
         if client.settings.take().is_some() {
             return true;
         }
-        client.forwarding = None;
         if client.emoji.is_some() {
             self.close_emoji();
             return true;
         }
-        if client.switcher.take().is_some() || client.context.take().is_some() {
+        if client.context.take().is_some() {
             return true;
         }
 
@@ -502,11 +506,10 @@ impl State {
             return true;
         }
 
-        let channel = client.channel;
-        if self
+        if client
             .voice_note
             .as_ref()
-            .is_some_and(|note| Some(note.channel) == channel)
+            .is_some_and(|note| Some(note.channel) == client.channel)
         {
             self.discard_recording();
             return true;
@@ -538,17 +541,19 @@ impl State {
 
     fn close_switcher(&mut self) {
         if let Some(client) = self.client_mut() {
-            client.forwarding = None;
             client.switcher = None;
         }
     }
 
     fn open_switcher(&mut self, typed: &str) {
         if let Some(client) = self.client_mut() {
-            client.forwarding = None;
-            let mut switcher = Switcher::new(Scope::Everything, typed);
-            switcher.refresh(&client.session.cache());
-            client.switcher = Some(switcher);
+            client.open_switcher(Errand::Visit, typed);
+        }
+    }
+
+    pub fn choose_landing(&mut self) {
+        if let Some(client) = self.client_mut() {
+            client.open_switcher(Errand::Landing, "");
         }
     }
 
@@ -578,7 +583,9 @@ impl State {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let Some(target) = target.or_else(|| client.switcher.as_ref()?.chosen()) else {
+        let open = client.switcher.as_ref();
+        let errand = open.map_or(Errand::Visit, |switcher| switcher.errand);
+        let Some(target) = target.or_else(|| open?.chosen()) else {
             return;
         };
         client.switcher = None;
@@ -589,11 +596,13 @@ impl State {
                 return;
             }
         };
-        if let Some((source, message)) = client.forwarding.take() {
-            client.session.forward(source, message, channel);
-            return;
+        match errand {
+            Errand::Visit => self.reveal_channel(channel),
+            Errand::Forward(source, message) => {
+                client.session.forward(source, message, channel);
+            }
+            Errand::Landing => self.land_on(channel),
         }
-        self.reveal_channel(channel);
     }
 
     pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {

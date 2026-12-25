@@ -5,9 +5,10 @@ use std::sync::Arc;
 use rune_update::apply::ApplyHostConfig;
 use rune_update::engine::UpdateEngine;
 use rune_update::platform::Platform;
+use rune_update::store::UpdateStore;
 use rune_update::win_install::{self, InstallLocation, ProductSpec};
 use rune_update::windows::supervisor::SupervisorConfig;
-use rune_update::windows::{WindowsOptions, WindowsPlatform};
+use rune_update::windows::{WindowsOptions, WindowsPlatform, receipt};
 
 use super::OWNER;
 use crate::updates::Log;
@@ -47,6 +48,13 @@ pub fn platform(exe: &Path, engine: Arc<UpdateEngine>) -> Option<Arc<dyn Platfor
         },
     )?;
     Some(platform)
+}
+
+pub fn next_version(_folder: &Path, store: &dyn UpdateStore, version: &str) -> Option<Command> {
+    let ready = receipt::staged(store).filter(|ready| ready.version == version)?;
+    let exe = std::env::current_exe().ok()?;
+    let folder = ready.staged_path(exe.parent()?);
+    Some(Command::new(folder.join(exe.file_name()?)))
 }
 
 pub struct Setup {

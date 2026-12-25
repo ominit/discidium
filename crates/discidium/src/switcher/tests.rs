@@ -36,7 +36,7 @@ fn skips_categories() {
 
 #[test]
 fn steps_through_hits() {
-    let mut switcher = Switcher::new(Scope::Everything, "");
+    let mut switcher = Switcher::new(Errand::Visit, "");
     switcher.refresh(&demo::cache(&Recording::demo()));
     assert!(switcher.hits.len() > 2);
     switcher.step(true);
@@ -96,7 +96,7 @@ fn people_you_already_talk_to_show_up_once() {
 fn keeps_the_selection_when_more_people_arrive() {
     let mut cache = demo::cache(&Recording::demo());
     with_member(&mut cache, "77", "zed", None);
-    let mut switcher = Switcher::new(Scope::Everything, "@z");
+    let mut switcher = Switcher::new(Errand::Visit, "@z");
     switcher.refresh(&cache);
     with_member(&mut cache, "78", "za", None);
     assert!(switcher.refresh(&cache));

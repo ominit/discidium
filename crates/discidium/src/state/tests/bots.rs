@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::Landing;
 
 fn bot(data: &std::path::Path) -> Harness {
     let mut h = Harness::build_in(Recording::demo(), None, Some(data.to_owned()));
@@ -192,4 +193,39 @@ fn a_bot_picks_gifs_and_stickers_and_keeps_its_emoji_counts() {
     h.click("emoji-button");
     h.click("picker-emoji");
     assert!(h.rt.find("fold-frequent").is_some());
+}
+
+#[test]
+fn a_bot_waits_for_its_conversations_before_opening_the_latest() {
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("bot-conversations.json");
+    std::fs::write(&file, r#"{"1000": ["8800", "8801"]}"#).unwrap();
+    let mut h = Harness::build_in(Recording::demo(), None, Some(data.path().to_owned()));
+    h.frames_until(connected);
+    h.change(|state| {
+        state.change_settings(|settings| settings.landing = Landing::LatestConversation);
+        state.screen = Screen::Starting;
+    });
+    let replay = h.state().backend.replay.as_ref().unwrap();
+    for (channel, newest) in [("8800", "9000000"), ("8801", "9900000")] {
+        replay.respond(
+            "GET",
+            &format!("/channels/{channel}"),
+            200,
+            json!({"id": channel, "type": 1, "last_message_id": newest,
+                "recipients": [{"id": "1001", "username": "ada"}]}),
+        );
+    }
+    h.change(|state| state.sign_in(AccountKind::Bot, "bot".to_owned()));
+    h.frames_until(|rt| {
+        let client = rt.state.client();
+        client.is_some_and(|client| client.channel == Some(ChannelId::new(8801)))
+    });
+    h.change(State::toggle_switcher);
+    let client = h.state().client().unwrap();
+    let hits = &client.switcher.as_ref().unwrap().hits;
+    assert!(
+        hits.iter()
+            .any(|hit| hit.target == Target::Channel(ChannelId::new(8800)))
+    );
 }

@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "name": "Look up",
+  "description": "Adds a button that looks a short message up on Wikipedia and shows what it says below the message.",
+  "author": "Discidium",
+  "version": "1.0.0",
+  "reach": [
+    "messages"
+  ],
+  "sites": [
+    "en.wikipedia.org"
+  ]
+}

@@ -113,9 +113,9 @@ impl State {
         self.voice.session.is_some()
             || self.voice.testing
             || self
-                .voice_note
-                .as_ref()
-                .is_some_and(super::recording::VoiceNote::is_running)
+                .everyone()
+                .filter_map(|client| client.voice_note.as_ref())
+                .any(super::recording::VoiceNote::is_running)
     }
 
     pub(super) fn stop_engine_if_unused(&mut self) {

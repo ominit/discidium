@@ -82,6 +82,7 @@ pub enum ClientEvent {
     ConversationRestored {
         channel: ChannelId,
     },
+    ConversationsRestored,
     LatestReplyLoaded {
         thread: ChannelId,
     },

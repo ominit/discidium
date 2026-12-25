@@ -3,6 +3,11 @@ use discidium_model::VoiceState;
 use super::*;
 
 impl Cache {
+    pub fn can_join(&self, channel: &Channel) -> bool {
+        matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage)
+            && self.permissions(channel).contains(Permissions::CONNECT)
+    }
+
     pub fn voice_members(&self, channel: &Channel) -> Vec<&VoiceState> {
         let mut states: Vec<&VoiceState> = match channel.guild_id {
             Some(guild) => self

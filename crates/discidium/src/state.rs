@@ -14,29 +14,34 @@ use discidium_core::{
     Account, AccountKind, Cache, ClientEvent, ClientProperties, ConnectionState, Fingerprint,
     Liveness, Session, SessionConfig, SessionId,
 };
-use discidium_dnd_idle::DndIdle;
+use discidium_outside::PluginProcess;
+use discidium_plugin::{Moment, Reach};
 use discidium_replay::{FakeDiscord, Recorder};
 use discidium_update::Updates;
 use rune::{HourCycle, TextEdit, Tx};
+use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tracing::warn;
 
 use self::accounts::{Kept, Parked, SavedAccount};
+use self::unsent::{Keeping, Unsent};
 use crate::activity::Activity;
 use crate::clock::Today;
 use crate::emoji::Purpose;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
-use crate::links::{self, Links};
 use crate::markdown::Rendered;
+use crate::plugins::{FoundPlugin, Open, PluginAsk, Plugins};
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Lightbox, Place, Snapshot};
-use crate::switcher::{Scope, Switcher, Target};
+use crate::switcher::{Errand, Switcher, Target};
+use crate::unsent::{Saved, Store as UnsentStore};
 use crate::{cookies, keychain, notify, web_app};
 
 pub use code_login::{CodeLogin, CodeStage, CodeUpdate};
 pub use password_login::{CaptchaPage, PasswordUpdate, SecondStep, SignIn};
+pub use updating::Menu as UpdateMenu;
 
 const NITRO: u8 = 2;
 const COUNT_FROM_LEFT: usize = 200;
@@ -76,7 +81,9 @@ pub enum Inbox {
     },
     GameList(Vec<discidium_core::Game>),
     RunningGame(Option<discidium_core::Game>),
-    LinkRules(Vec<links::Provider>),
+    Plugin(PluginAsk),
+    PluginsFound(Vec<FoundPlugin>),
+    PluginWarnings(u64, Vec<discidium_outside::Warning>),
     Audio(discidium_audio::AudioEvent),
     Picture {
         wanted: pictures::PictureFor,
@@ -88,6 +95,10 @@ pub enum Inbox {
     },
     Saved(Result<(), String>),
     AudioDevices(discidium_audio::Devices),
+    Unsent {
+        session: SessionId,
+        saved: Saved,
+    },
 }
 
 pub struct LoginForm {
@@ -128,8 +139,9 @@ impl LoginForm {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Draft {
+    #[default]
     Message,
     Reply {
         id: MessageId,
@@ -139,19 +151,6 @@ pub enum Draft {
     Edit {
         id: MessageId,
     },
-}
-
-#[derive(Default)]
-struct Unsent {
-    text: TextEdit,
-    files: Vec<files::StagedFile>,
-    reply: Option<Draft>,
-}
-
-impl Unsent {
-    fn is_written(&self) -> bool {
-        !self.text.text.trim().is_empty() || !self.files.is_empty()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,6 +222,7 @@ pub enum SettingsPage {
     Account,
     Profile,
     Appearance,
+    Startup,
     Messages,
     Activity,
     Voice,
@@ -260,6 +260,10 @@ pub struct ClientScreen {
     pub rail_seen: std::collections::BTreeSet<String>,
     pub voice_chats: std::collections::BTreeSet<ChannelId>,
     drafts: std::collections::BTreeMap<ChannelId, Unsent>,
+    polls: std::collections::BTreeMap<ChannelId, polls::PollDraft>,
+    returning: Option<last_place::Returning>,
+    keeping: Keeping,
+    pub voice_note: Option<recording::VoiceNote>,
     pub join: Option<JoinDialog>,
     hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
@@ -272,7 +276,6 @@ pub struct ClientScreen {
     pub profile: Option<profile::OpenProfile>,
     pub emoji: Option<crate::emoji::Panel>,
     pub form: Option<crate::form::Form>,
-    pub forwarding: Option<(ChannelId, MessageId)>,
     pub show_blocked: bool,
     hours: HourCycle,
     pub friends_tab: crate::snapshot::FriendsTab,
@@ -287,7 +290,7 @@ pub struct ClientScreen {
     pub group_edit: Option<group_edit::GroupEdit>,
     shown_age: u64,
     pub revealed_account: bool,
-    pub open_plugin: Option<&'static str>,
+    pub open_plugin: Option<String>,
     seen_reactions: std::collections::BTreeSet<MessageId>,
     pub completion: Option<completion::Completion>,
     completion_key: Option<(String, (usize, usize))>,
@@ -369,6 +372,7 @@ pub struct Backend {
     pub recorder: Option<Arc<Recorder>>,
     pub updates: Option<Updates>,
     pub web_app: Option<WebApp>,
+    pub plugins: Arc<PluginProcess>,
 }
 
 struct PendingSession {
@@ -382,8 +386,11 @@ pub struct State {
     inbox: Receiver<Inbox>,
     pub screen: Screen,
     pub settings: Settings,
-    pub dnd_idle: Arc<DndIdle>,
-    links: Links,
+    pub plugins: Plugins,
+    open_plugin: Open,
+    looking_for_plugins: bool,
+    plugin_notice: Option<String>,
+    to_copy: Option<String>,
     staged_files: u64,
     pub images: Images,
     pub games: Games,
@@ -407,7 +414,9 @@ pub struct State {
     pub call_screen: stage::CallScreen,
     pub system_hours: Cell<HourCycle>,
     pub listening: listening::Desk,
-    pub voice_note: Option<recording::VoiceNote>,
+    unsent: Option<UnsentStore>,
+    last_call: Option<rejoin::LastCall>,
+    last_places: last_place::Saved,
     pub updating: updating::Updating,
     pub resizing: Option<u16>,
     goodbye: Option<mpsc::Sender<Infallible>>,
@@ -443,6 +452,8 @@ impl State {
                 .map(FakeDiscord::pictures_url),
         );
         let settings = backend.settings.load();
+        let plugins = plugins::set_up(&backend, transport.clone(), inbox_tx.clone());
+        let open_plugin = plugins::opener(Arc::clone(&backend.plugins), backend.runtime.clone());
         let updating = updating::Updating::new(backend.updates.take());
         let conversations = conversations::Saved::load(
             backend
@@ -456,15 +467,29 @@ impl State {
                 .as_ref()
                 .map(|dir| dir.join("emoji-uses.json")),
         );
+        let unsent = backend
+            .data_dir
+            .as_ref()
+            .map(|dir| UnsentStore::open(dir.join("unsent")));
+        let last_call = backend.data_dir.as_deref().and_then(rejoin::LastCall::take);
+        let last_places = last_place::Saved::load(
+            backend
+                .data_dir
+                .as_ref()
+                .map(|dir| dir.join("last-place.json")),
+        );
         let (goodbye, goodbyes) = mpsc::channel(1);
         let mut state = Self {
             backend,
             inbox_tx,
             inbox,
             screen: Screen::Starting,
-            dnd_idle: Arc::new(DndIdle::new(settings.dnd_idle())),
+            plugins,
+            open_plugin,
+            looking_for_plugins: false,
+            plugin_notice: None,
+            to_copy: None,
             settings,
-            links: Links::default(),
             staged_files: 0,
             images,
             games: Games::default(),
@@ -486,7 +511,9 @@ impl State {
             call_screen: stage::CallScreen::default(),
             system_hours: Cell::new(HourCycle::H24),
             listening: listening::Desk::default(),
-            voice_note: None,
+            unsent,
+            last_call,
+            last_places,
             updating,
             resizing: None,
             goodbye: Some(goodbye),
@@ -514,9 +541,8 @@ impl State {
                 Arc::clone(&state.backend.wake),
             );
         }
-        if state.settings.clean_links {
-            state.load_link_rules();
-        }
+        state.plugins.apply(&state.settings.plugins);
+        state.look_for_plugins();
         if state.backend.notifications {
             notify::on_click(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
         }
@@ -572,6 +598,9 @@ impl State {
     pub fn window_focus(&mut self, focused: bool) {
         self.focused = focused;
         self.liveness.set_focused(focused, unix_ms());
+        if focused {
+            self.look_for_plugins();
+        }
         self.updating.focus(focused);
     }
 
@@ -590,14 +619,24 @@ impl State {
         if self.images.animations.step() {
             tx.wake_after(crate::images::FRAME);
         }
+        if let Some(copied) = self.to_copy.take() {
+            tx.copy(copied);
+        }
         self.open_captcha(tx);
         changed |= self.follow_calls(tx);
         self.open_server_captcha(tx);
         self.show_new_server();
         self.follow_listening();
         self.follow_recording();
+        self.keep_unsent(tx);
+        self.rejoin_call();
+        for client in self.everyone_mut() {
+            changed |= client.keep_returning();
+        }
+        self.remember_places();
         self.close_audio_when_due(tx);
         changed |= self.updating.poll(tx);
+        self.check_plugins_ahead();
         changed |= self.update_video(tx);
         changed |= self.follow_stage(tx);
         changed |= self.end_statuses(tx);
@@ -626,17 +665,15 @@ impl State {
             );
             tx.wake_after(games::SCAN_EVERY);
         }
-        let dnd_idle = Arc::clone(&self.dnd_idle);
-        let started = self.started;
-        let activity = self.backend.activity.clone();
+        self.tick_plugins(tx);
         let silent = self.settings.silent_typing;
-        let who_reacted = self.settings.who_reacted;
         let hours = self.settings.time_format.hours(self.system_hours.get());
         let attentive = self.is_attentive();
         let own_game = self.settings.share_games && self.games.playing().is_some();
         let Some(client) = self.client_mut() else {
             return changed;
         };
+        let mut refreshed = false;
         client.notice_draft(silent);
         if let Some(switcher) = client.switcher.as_mut() {
             changed |= switcher.refresh(&client.session.cache());
@@ -655,15 +692,6 @@ impl State {
             }
         }
         client.keep_up(attentive);
-        let mut wanted_presence = None;
-        if client.connection == ConnectionState::Connected {
-            let now = Instant::now();
-            let last_input = activity.last_activity(rune::last_input(), started, now);
-            wanted_presence = dnd_idle.tick(now, last_input, unix_ms());
-        }
-        if dnd_idle.settings().enabled {
-            tx.wake_after(Duration::from_secs(15));
-        }
         let ends = client.next_unlock();
         let ticked = ends.is_some() || client.counting_down;
         client.counting_down = ends.is_some();
@@ -682,7 +710,7 @@ impl State {
             || client.snapshot.channels.iter().any(|item| item.typing);
         if stale || typing || ticked {
             client.refresh();
-            client.load_reactors(who_reacted);
+            refreshed = true;
             changed = true;
         }
         if client
@@ -712,19 +740,8 @@ impl State {
         {
             client.session.load_pins(channel);
         }
-        if let Some(wanted) = wanted_presence {
-            let sessions = self
-                .everyone()
-                .filter(|client| client.connection == ConnectionState::Connected);
-            for client in sessions {
-                if let Err(error) = client.session.update_presence(|presence| {
-                    presence.status = wanted.status;
-                    presence.afk = wanted.afk;
-                    presence.since = wanted.since;
-                }) {
-                    warn!(%error, "could not update the presence");
-                }
-            }
+        if refreshed {
+            self.show_plugins_reactions();
         }
         if changed {
             self.request_images();
@@ -873,7 +890,7 @@ impl State {
                     .channel
                     .iter()
                     .flat_map(|channel| &channel.messages)
-                    .flat_map(|message| message.images(self.settings.who_reacted))
+                    .flat_map(|message| message.images(self.plugins.reaches(&Reach::Reactions)))
                     .map(|(url, size)| (url.into_owned(), size)),
             )
             .chain(elsewhere.iter().copied().flat_map(Rendered::images))
@@ -956,24 +973,30 @@ impl State {
                     self.report_game();
                 }
             }
-            Inbox::LinkRules(rules) => self.links.loaded(rules),
+            Inbox::Plugin(asked) => self.plugin_asked(asked),
+            Inbox::PluginsFound(found) => self.plugins_found(found),
+            Inbox::PluginWarnings(check, warnings) => self.updating.warned(check, warnings),
             Inbox::Audio(event) => self.audio_event(event),
             Inbox::Picture { wanted, picture } => self.picture_ready(wanted, picture),
             Inbox::Sound { url, download } => self.sound_loaded(&url, download),
             Inbox::Saved(saved) => self.file_saved(saved),
             Inbox::AudioDevices(devices) => self.voice.devices = devices,
+            Inbox::Unsent { session, saved } => self.unsent_loaded(session, saved),
         }
     }
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
         let notifications = self.backend.notifications
             && self.settings.desktop_notifications
-            && !self.dnd_idle.suppresses_notifications();
+            && !self.plugins.silences_notifications();
         let attentive = self.is_attentive();
+        let arrival = matches!(event, ClientEvent::Connection(ConnectionState::Connected))
+            .then(|| self.arrival(session))
+            .flatten();
         self.remember_conversations(session, &event);
         self.remember_emoji_uses(session, &event);
         self.call_event(session, &event);
-        let dnd_idle = Arc::clone(&self.dnd_idle);
+        self.tell_plugins(session, &event);
         if let ClientEvent::Gateway(gateway) = &event
             && matches!(gateway.as_ref(), Event::UserSettingsProtoUpdate(_))
         {
@@ -1075,6 +1098,9 @@ impl State {
         {
             panel.forget();
         }
+        if matches!(event, ClientEvent::ConversationsRestored) {
+            client.conversations_restored();
+        }
         if let ClientEvent::FormOpened(form) = &event {
             client.open_modal(Arc::clone(form));
         }
@@ -1091,10 +1117,8 @@ impl State {
         let mut remember = false;
         match &connection {
             ConnectionState::Connected => {
-                client.connected_once = true;
-                client.pick_up();
+                client.pick_up(arrival);
                 client.load_open_channel();
-                dnd_idle.reset_sent();
                 remember = client.learn_face() || std::mem::take(&mut client.save_on_connect);
             }
             ConnectionState::Failed { reason } if !client.connected_once => {
@@ -1114,6 +1138,7 @@ impl State {
             self.save_accounts();
         }
         if connected {
+            self.load_unsent(session);
             self.report_presence();
         }
     }
@@ -1202,7 +1227,7 @@ impl State {
         }
         config.liveness = Arc::clone(&self.liveness);
         config.goodbye.clone_from(&self.goodbye);
-        config.middleware.push(Arc::clone(&self.dnd_idle) as _);
+        config.middleware = self.plugins.layers();
         if let Some(recorder) = &self.backend.recorder {
             config.tap = Some(Arc::clone(recorder) as _);
         }
@@ -1268,6 +1293,10 @@ impl State {
             rail_seen: std::collections::BTreeSet::new(),
             voice_chats: std::collections::BTreeSet::new(),
             drafts: std::collections::BTreeMap::new(),
+            polls: std::collections::BTreeMap::new(),
+            returning: None,
+            keeping: Keeping::default(),
+            voice_note: None,
 
             join: None,
             hold_ack: None,
@@ -1281,7 +1310,6 @@ impl State {
             profile: None,
             emoji: None,
             form: None,
-            forwarding: None,
             show_blocked: false,
             hours: HourCycle::H24,
 
@@ -1307,7 +1335,7 @@ impl State {
             unread_from: None,
             caught_up: false,
 
-            notice: None,
+            notice: self.plugin_notice.take(),
             seen_version: None,
             counting_down: false,
             last_draft: String::new(),
@@ -1325,7 +1353,12 @@ impl State {
     }
 
     pub fn quit(&mut self) {
+        self.save_unsent();
+        self.remember_places();
+        self.remember_call();
         self.updating.quitting();
+        self.plugins.quit();
+        self.backend.plugins.close();
         if let Some((client, _)) = self.call() {
             client.session.leave_call();
         }
@@ -1339,6 +1372,9 @@ impl State {
             .block_on(async { tokio::time::timeout(GOODBYE_WITHIN, goodbyes).await });
         if said.is_err() {
             warn!("quit before Discord was told");
+        }
+        if let Some(unsent) = &self.unsent {
+            unsent.finish();
         }
         self.updating.finish_quitting();
     }
@@ -1463,20 +1499,17 @@ impl ClientScreen {
     }
 
     pub(super) fn leave_channel(&mut self) {
+        self.returning = None;
         let Some(previous) = self.channel.take() else {
             return;
         };
-        let written = std::mem::take(&mut self.composer);
-        let draft = std::mem::replace(&mut self.draft, Draft::Message);
-        let mut unsent = Unsent {
-            files: std::mem::take(&mut self.files),
-            ..Unsent::default()
-        };
-        if !matches!(draft, Draft::Edit { .. }) {
-            unsent.text = written;
-            unsent.reply = matches!(draft, Draft::Reply { .. }).then_some(draft);
+        self.put_down_poll();
+        let mut unsent = self.put_down();
+        if matches!(unsent.draft, Draft::Edit { .. }) {
+            unsent.text = TextEdit::default();
+            unsent.draft = Draft::Message;
         }
-        if unsent.is_written() || unsent.reply.is_some() {
+        if !unsent.is_empty() {
             self.drafts.insert(previous, unsent);
         }
     }
@@ -1488,12 +1521,18 @@ impl ClientScreen {
             self.load_open_channel();
             return;
         }
+        self.show(channel);
+        if self.composer.focused {
+            self.session.ack(channel);
+        }
+    }
+
+    fn show(&mut self, channel: ChannelId) {
         self.leave_channel();
         self.show_blocked = false;
         self.seen_reactions.clear();
         self.emoji = None;
         self.attach_menu = false;
-        self.poll = None;
         self.ballots.clear();
         self.settings = None;
         self.menu = None;
@@ -1515,17 +1554,9 @@ impl ClientScreen {
 
         self.jump = self.unread_from.map(|_| Jump::Unread);
         let unsent = self.drafts.remove(&channel).unwrap_or_default();
-        self.composer = unsent.text;
-        self.files = unsent.files;
-        self.draft = unsent.reply.unwrap_or(Draft::Message);
-        let end = self.composer.text.len();
-        self.composer.set_caret(end);
-        self.last_draft.clone_from(&self.composer.text);
+        self.take_up(unsent);
         self.refresh();
         self.composer.focused = !self.hides_chat();
-        if self.composer.focused {
-            self.session.ack(channel);
-        }
         self.load_open_channel();
     }
 
@@ -1564,15 +1595,6 @@ impl ClientScreen {
             id: message,
             requested: false,
         });
-    }
-
-    fn load_reactors(&self, wanted: bool) {
-        let Some(channel) = self.channel.filter(|_| wanted) else {
-            return;
-        };
-        for message in &self.seen_reactions {
-            self.session.load_reactors(channel, *message);
-        }
     }
 
     fn is_folded(&self, channel: ChannelId, message: MessageId) -> bool {
@@ -1789,23 +1811,27 @@ mod forms;
 pub mod group_edit;
 pub mod groups;
 pub mod guilds;
+mod last_place;
 pub mod listening;
 mod messages;
 mod navigation;
 pub mod notes;
 mod password_login;
 pub mod pictures;
+mod plugins;
 pub mod polls;
 pub mod posts;
 mod preferences;
 pub mod profile;
 pub mod profile_edit;
 pub mod recording;
+mod rejoin;
 pub mod search;
 pub mod servers;
 pub mod stage;
 #[cfg(test)]
 mod tests;
+mod unsent;
 mod updating;
 pub mod user_card;
 pub mod video;

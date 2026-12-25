@@ -1,6 +1,7 @@
 use discidium_model::{Channel, Profile, ProfileUser};
 
 use super::*;
+use crate::Outgoing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendFailure {
@@ -53,12 +54,7 @@ impl Session {
                     pending: None,
                 })?,
         };
-        let Some((nonce, sending)) = self.post(channel, content, Vec::new(), None) else {
-            return Err(SendFailure {
-                error: "still connecting".to_owned(),
-                pending: None,
-            });
-        };
+        let (nonce, sending) = self.post(Outgoing::new(channel, content));
         sending.await.map_err(|error| SendFailure {
             error,
             pending: Some((channel, nonce)),

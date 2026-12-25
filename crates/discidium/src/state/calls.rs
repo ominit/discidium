@@ -94,7 +94,7 @@ impl State {
         let client = self
             .everyone()
             .find(|client| client.session.id() == session)?;
-        if self.dnd_idle.suppresses_notifications() || client.is_undisturbed() {
+        if self.plugins.silences_notifications() || client.is_undisturbed() {
             return None;
         }
         if client.session.cache().is_channel_muted(channel) {

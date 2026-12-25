@@ -3,8 +3,6 @@ use rune::{Drag, Phase};
 use super::*;
 use crate::settings::SIDEBAR_WIDTH;
 
-const IDLE_CHOICES: [u64; 5] = [1, 5, 10, 15, 30];
-
 impl State {
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
         let before = self.settings.clone();
@@ -17,48 +15,15 @@ impl State {
             return;
         }
         self.backend.settings.save(&now);
-        if now.dnd_idle() != before.dnd_idle() {
-            self.dnd_idle
-                .update_settings(|settings| *settings = now.dnd_idle());
-        }
-        if now.dnd_idle != before.dnd_idle {
-            self.restore_status();
+        if now.plugins != before.plugins {
+            self.plugins.apply(&now.plugins);
+            self.show_plugins_reactions();
         }
         if now.share_games != before.share_games {
             self.report_game();
         }
         if now.voice != before.voice {
             self.voice_settings_changed(&before.voice);
-        }
-        if let Some(client) = self.client() {
-            client.load_reactors(now.who_reacted);
-        }
-        if now.clean_links {
-            self.load_link_rules();
-        }
-    }
-
-    pub fn cycle_idle_timeout(&mut self) {
-        self.change_settings(|settings| {
-            settings.idle_minutes = IDLE_CHOICES
-                .into_iter()
-                .find(|choice| *choice > settings.idle_minutes)
-                .unwrap_or(IDLE_CHOICES[0]);
-        });
-    }
-
-    pub(super) fn load_link_rules(&mut self) {
-        if self.backend.replay.is_some() {
-            return;
-        }
-        if let (Some(transport), Some(dir)) = (self.transport.clone(), &self.backend.data_dir) {
-            self.links.load(
-                transport,
-                dir.join("link-rules.json"),
-                &self.backend.runtime,
-                self.inbox_tx.clone(),
-                Arc::clone(&self.backend.wake),
-            );
         }
     }
 
@@ -110,15 +75,13 @@ impl State {
     }
 
     pub(super) fn restore_status(&self) {
-        if self.settings.dnd_idle {
+        if self.plugins.status_setter().is_some() {
             return;
         }
         for session in self.connected_sessions() {
             let saved = session.cache().saved_status();
             let restored = session.update_presence(|presence| {
                 presence.status = saved.unwrap_or(presence.status);
-                presence.since = None;
-                presence.afk = false;
             });
             if let Err(error) = restored {
                 warn!(%error, "could not restore the status");

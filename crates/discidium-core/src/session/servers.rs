@@ -174,13 +174,7 @@ impl Shared {
         action: &'static str,
         endpoint: Endpoint,
     ) -> Result<Response, Error> {
-        let mut outbound = Outbound::Rest(endpoint);
-        middleware::run(&self.middleware, &mut outbound).map_err(|by| Error::Blocked { by })?;
-        let Outbound::Rest(endpoint) = outbound else {
-            return Err(Error::Blocked {
-                by: "a plugin that turned a request into a gateway command".to_owned(),
-            });
-        };
+        let endpoint = self.middleware.run_request(endpoint).await?;
         let mut solved = Vec::new();
         let mut verified = None;
         let mut captchas = 0;

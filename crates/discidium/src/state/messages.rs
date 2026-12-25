@@ -1,3 +1,4 @@
+use discidium_core::Outgoing;
 use discidium_core::model::UsedIn;
 
 use super::*;
@@ -26,14 +27,11 @@ impl State {
             return content;
         };
         let cache = client.session.cache();
-        let content =
+        let mut content =
             shortcodes::replace_all(&content, |name| shortcodes::find(&cache, here, name));
         drop(cache);
-        if self.settings.clean_links {
-            self.links.clean(&content)
-        } else {
-            content
-        }
+        self.plugins.compose(&mut content);
+        content
     }
 
     pub fn send(&mut self) {
@@ -87,20 +85,13 @@ impl State {
         client.unread_from = None;
         client.hold_ack = None;
         client.jump = Some(Jump::Newest);
-        if !client.files.is_empty() {
-            let files = super::files::outgoing(&std::mem::take(&mut client.files));
-            client.uploading += 1;
-            client.session.send_files(channel, content, files, reply_to);
-            client.refresh();
-            return;
-        }
-        if client
-            .session
-            .send_message(channel, content, reply_to)
-            .is_none()
-        {
-            warn!("tried to send before the session was ready");
-        }
+        let files = super::files::outgoing(&std::mem::take(&mut client.files));
+        client.uploading += usize::from(!files.is_empty());
+        client.session.send(Outgoing {
+            files,
+            reply_to,
+            ..Outgoing::new(channel, content)
+        });
         client.refresh();
     }
 
@@ -292,14 +283,15 @@ impl State {
     }
 
     pub fn see_reactions(&mut self, message: MessageId, visible: bool) {
-        let wanted = self.settings.who_reacted;
         if let Some(client) = self.client_mut() {
             if visible {
                 client.seen_reactions.insert(message);
-                client.load_reactors(wanted);
             } else {
                 client.seen_reactions.remove(&message);
             }
+        }
+        if visible {
+            self.show_plugins_reactions();
         }
     }
 
@@ -361,38 +353,18 @@ impl State {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let (Some(channel), Some(content)) = (
-            client.channel,
-            client.message(message).map(|item| item.raw.clone()),
-        ) else {
-            return;
-        };
-        let reply_to = client
-            .message(message)
-            .and_then(|item| item.reply_to)
-            .map(|message| discidium_core::ReplyTo {
-                message,
-                ping: true,
-            });
-        client.session.discard_failed(channel, message);
-        if client
-            .session
-            .send_message(channel, content, reply_to)
-            .is_none()
-        {
-            warn!("tried to resend before the session was ready");
+        if let Some(message) = client.session.resend(message) {
+            client.uploading += usize::from(!message.files.is_empty());
+            client.refresh();
         }
-        client.refresh();
     }
 
     pub fn discard(&mut self, message: MessageId) {
         let Some(client) = self.client_mut() else {
             return;
         };
-        if let Some(channel) = client.channel {
-            client.session.discard_failed(channel, message);
-            client.refresh();
-        }
+        client.session.discard_unsent(message);
+        client.refresh();
     }
 
     pub fn open_dm(&mut self, user: discidium_core::model::UserId) {
@@ -480,10 +452,9 @@ impl State {
     pub fn start_forward(&mut self, message: MessageId) {
         if let Some(client) = self.client_mut() {
             client.menu = None;
-            client.forwarding = client.channel.map(|channel| (channel, message));
-            let mut switcher = Switcher::new(Scope::ExistingConversations, "");
-            switcher.refresh(&client.session.cache());
-            client.switcher = Some(switcher);
+            if let Some(channel) = client.channel {
+                client.open_switcher(Errand::Forward(channel, message), "");
+            }
         }
     }
 

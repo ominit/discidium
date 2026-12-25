@@ -92,6 +92,7 @@ impl Session {
                     Err(error) => debug!(%error, "conversation not restored"),
                 }
             }
+            shared.publish(&ClientEvent::ConversationsRestored);
         });
     }
 }

@@ -1,12 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use discidium_core::model::gateway::Event;
-use discidium_core::model::{ChannelId, GuildId, UserSettings};
+use discidium_core::model::{ChannelId, GuildId, MessageId, UserId, UserSettings};
 use discidium_core::{Account, AccountKind, ClientEvent, ConnectionState, SessionId};
 
-use super::{ClientScreen, Screen, State, Unsent};
+use super::last_place::Arrival;
+use super::polls::PollDraft;
+use super::posts::PostDialog;
+use super::recording::VoiceNote;
+use super::unsent::{Keeping, Unsent, interrupted};
+use super::{ClientScreen, Screen, State};
 use crate::images::AVATAR_PT;
-use crate::snapshot::{AVATAR_SIZE, Place};
+use crate::settings::Address;
+use crate::snapshot::AVATAR_SIZE;
+use crate::switcher::Errand;
 use crate::{keychain, notify};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,11 +33,15 @@ pub struct KnownAccount {
 }
 
 pub(super) struct Kept {
-    place: Place,
-    channel: Option<ChannelId>,
+    place: Address,
     last_channels: BTreeMap<GuildId, ChannelId>,
     open_folders: BTreeSet<i64>,
     drafts: BTreeMap<ChannelId, Unsent>,
+    posts: BTreeMap<ChannelId, Box<PostDialog>>,
+    polls: BTreeMap<ChannelId, PollDraft>,
+    messages: Vec<(MessageId, discidium_core::Unsent)>,
+    voice_note: Option<VoiceNote>,
+    keeping: Keeping,
     bot_settings: Option<UserSettings>,
 }
 
@@ -45,8 +56,21 @@ impl From<SavedAccount> for Parked {
     }
 }
 
+impl Parked {
+    fn user_id(&self) -> Option<UserId> {
+        let kept = self.kept.as_ref().and_then(|kept| kept.keeping.account);
+        kept.or_else(|| self.saved.account.user_id())
+    }
+}
+
 impl ClientScreen {
-    fn saved(&self) -> SavedAccount {
+    fn user_id(&self) -> Option<UserId> {
+        let kept = self.kept.as_ref().and_then(|kept| kept.keeping.account);
+        let known = self.keeping.account.or(kept);
+        known.or_else(|| self.account().account.user_id())
+    }
+
+    fn account(&self) -> SavedAccount {
         SavedAccount {
             account: Account {
                 kind: self.session.kind(),
@@ -58,43 +82,63 @@ impl ClientScreen {
     }
 
     fn set_aside(mut self) -> Parked {
-        let (place, channel) = (self.place, self.channel);
+        if let Some(kept) = self.kept.take() {
+            return Parked {
+                saved: self.account(),
+                kept: Some(kept),
+            };
+        }
+        let place = self.last_place();
         self.leave_channel();
+        self.manage.close();
         let bot_settings = (self.session.kind() == AccountKind::Bot)
             .then(|| self.session.cache().settings().clone());
+        let messages = self
+            .session
+            .cache()
+            .unsent()
+            .map(|(nonce, unsent)| (nonce, interrupted(unsent.clone())))
+            .collect();
         Parked {
-            saved: self.saved(),
+            saved: self.account(),
             kept: Some(Kept {
                 place,
-                channel,
                 last_channels: self.last_channels,
                 open_folders: self.open_folders,
                 drafts: self.drafts,
+                posts: self.manage.unposted,
+                polls: self.polls,
+                messages,
+                voice_note: self.voice_note,
+                keeping: self.keeping.set_aside(),
                 bot_settings,
             }),
         }
     }
 
-    pub(super) fn pick_up(&mut self) {
+    pub(super) fn pick_up(&mut self, arrival: Option<Arrival>) {
+        let first = !std::mem::replace(&mut self.connected_once, true);
         let Some(kept) = self.kept.take() else {
+            match arrival.filter(|_| first) {
+                Some(Arrival::At(place)) => self.return_to(place),
+                Some(Arrival::LatestConversation) => self.await_conversations(),
+                Some(Arrival::Asking) => self.open_switcher(Errand::Visit, ""),
+                None => {}
+            }
             return;
         };
         self.last_channels = kept.last_channels;
         self.open_folders = kept.open_folders;
         self.drafts = kept.drafts;
-        self.place = kept.place;
+        self.manage.unposted = kept.posts;
+        self.polls = kept.polls;
+        self.session.restore_unsent(kept.messages);
+        self.voice_note = kept.voice_note;
+        self.keeping = kept.keeping;
         if let Some(settings) = kept.bot_settings {
             self.session.keep_settings(settings);
         }
-        let cache = self.session.cache();
-        let channel = kept
-            .channel
-            .filter(|channel| cache.channel(*channel).is_some());
-        drop(cache);
-        match channel {
-            Some(channel) => self.open(channel),
-            None => self.refresh(),
-        }
+        self.return_to(kept.place);
     }
 
     pub(super) fn learn_face(&mut self) -> bool {
@@ -120,7 +164,7 @@ impl State {
     }
 
     pub fn accounts(&self) -> Vec<KnownAccount> {
-        let current = self.client().map(|client| (None, client.saved()));
+        let current = self.client().map(|client| (None, client.account()));
         let parked = self.parked.iter().enumerate();
         current
             .into_iter()
@@ -179,10 +223,21 @@ impl State {
         match parked {
             None => self.logout(),
             Some(index) if index < self.parked.len() => {
-                self.parked.remove(index);
+                let gone = self.parked.remove(index);
+                self.forget_account(gone.user_id());
                 self.save_accounts();
             }
             Some(_) => {}
+        }
+    }
+
+    fn forget_account(&mut self, account: Option<UserId>) {
+        if let Some(account) = account {
+            self.forget_unsent(account);
+            self.last_places.forget(account);
+            self.change_settings(|settings| {
+                settings.chosen_landings.remove(&account);
+            });
         }
     }
 
@@ -197,13 +252,14 @@ impl State {
         let waiting = self.awaiting_properties.iter().flatten();
         let accounts = self
             .everyone()
-            .map(ClientScreen::saved)
+            .map(ClientScreen::account)
             .chain(waiting.map(|pending| pending.account.saved.clone()))
             .chain(self.parked.iter().map(|other| other.saved.clone()));
         keychain::save(accounts.collect());
     }
 
     pub(super) fn set_current_aside(&mut self) -> Option<Parked> {
+        self.save_unsent();
         if self.call().is_some() {
             self.leave_voice();
         }
@@ -220,6 +276,9 @@ impl State {
         event: &ClientEvent,
         notifications: bool,
     ) {
+        let arrival = matches!(event, ClientEvent::Connection(ConnectionState::Connected))
+            .then(|| self.arrival(session))
+            .flatten();
         let Some(client) = self
             .behind
             .as_deref_mut()
@@ -242,12 +301,12 @@ impl State {
         client.connection = connection.clone();
         match connection {
             ConnectionState::Connected => {
-                client.connected_once = true;
-                client.pick_up();
+                client.pick_up(arrival);
                 client.load_open_channel();
                 if client.learn_face() || std::mem::take(&mut client.save_on_connect) {
                     self.save_accounts();
                 }
+                self.load_unsent(session);
                 self.report_presence();
             }
             ConnectionState::Failed { .. } if !client.connected_once => {
@@ -293,6 +352,8 @@ impl State {
         if self.call_here().is_some() {
             self.leave_voice();
         }
+        self.discard_recording();
+        self.forget_account(self.client().and_then(ClientScreen::user_id));
         self.screen = Screen::Starting;
         match self.parked.pop() {
             Some(next) => self.start_session(next, false),

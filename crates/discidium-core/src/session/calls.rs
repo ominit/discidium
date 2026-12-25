@@ -113,17 +113,26 @@ impl Session {
     }
 
     pub fn find_call(&self, channel: ChannelId) {
-        let cache = self.cache();
-        let private = self.capabilities().calls
-            && cache
-                .channel(channel)
-                .is_some_and(|channel| channel.kind.is_private());
-        let known = cache.call(channel).is_some();
-        drop(cache);
+        let private = self.has_calls(channel);
         *lock(&self.shared.calls.open) = private.then_some(channel);
-        if private && !known && lock(&self.shared.calls.asked).insert(channel) {
+        self.look_for_call(channel);
+    }
+
+    pub fn look_for_call(&self, channel: ChannelId) {
+        if self.has_calls(channel)
+            && self.cache().call(channel).is_none()
+            && lock(&self.shared.calls.asked).insert(channel)
+        {
             connect(&self.shared, channel);
         }
+    }
+
+    fn has_calls(&self, channel: ChannelId) -> bool {
+        self.capabilities().calls
+            && self
+                .cache()
+                .channel(channel)
+                .is_some_and(|channel| channel.kind.is_private())
     }
 }
 

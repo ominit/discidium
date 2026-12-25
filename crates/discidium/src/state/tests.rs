@@ -3,6 +3,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
 use super::*;
+use crate::plugins::DND_IDLE;
 
 mod accounts;
 mod bots;
@@ -11,19 +12,23 @@ mod calls;
 mod channels;
 mod guilds;
 mod images;
+mod last_place;
 mod members;
 mod microphone_test;
 mod people;
 mod pickers;
+mod plugins;
 mod polls;
 mod posts;
 mod preferences;
 mod profile;
 mod profile_edit;
 mod rail;
+mod rejoin;
 mod screens;
 mod servers;
 mod sound;
+mod unsent;
 mod updating;
 mod user_card;
 mod video;
@@ -57,17 +62,20 @@ impl Harness {
         web_app: Option<&str>,
         data_dir: Option<std::path::PathBuf>,
     ) -> Self {
-        Self::build_with(recording, web_app, data_dir, Pictures::Off)
+        let settings = crate::settings::Store::default();
+        Self::build_with(recording, web_app, data_dir, settings, Pictures::Off)
     }
 
     fn with_pictures() -> Self {
-        Self::build_with(Recording::demo(), None, None, Pictures::MadeUp)
+        let settings = crate::settings::Store::default();
+        Self::build_with(Recording::demo(), None, None, settings, Pictures::MadeUp)
     }
 
     fn build_with(
         recording: Recording,
         web_app: Option<&str>,
         data_dir: Option<std::path::PathBuf>,
+        settings: crate::settings::Store,
         pictures: Pictures,
     ) -> Self {
         let tokio = tokio::runtime::Builder::new_multi_thread()
@@ -75,7 +83,6 @@ impl Harness {
             .enable_all()
             .build()
             .unwrap();
-        let handle = tokio.handle().clone();
         let replay = tokio.block_on(FakeDiscord::start(&recording)).unwrap();
         replay.respond("GET", "/web-app", 200, json!({"BUILD_NUMBER": "777777"}));
         replay.respond(
@@ -89,6 +96,29 @@ impl Harness {
             api: replay.api_url(),
             remote_auth: replay.gateway_url(),
         });
+        Self::open(tokio, replay, web_app, data_dir, settings, pictures)
+    }
+
+    fn restart(mut self) -> Self {
+        self.change(State::quit);
+        let Self { mut rt, _tokio } = self;
+        let backend = &mut rt.state.backend;
+        let replay = backend.replay.take().unwrap();
+        let data_dir = backend.data_dir.clone();
+        let settings = backend.settings.clone();
+        drop(rt);
+        Self::open(_tokio, replay, None, data_dir, settings, Pictures::Off)
+    }
+
+    fn open(
+        tokio: tokio::runtime::Runtime,
+        replay: FakeDiscord,
+        web_app: Option<WebApp>,
+        data_dir: Option<std::path::PathBuf>,
+        settings: crate::settings::Store,
+        pictures: Pictures,
+    ) -> Self {
+        let handle = tokio.handle().clone();
         let mut rt = crate::window()
             .init(move || {
                 State::new(Backend {
@@ -99,12 +129,13 @@ impl Harness {
                     activity: crate::activity::Activity::default(),
                     audio: false,
                     pictures,
-                    settings: crate::settings::Store::default(),
+                    settings,
                     data_dir,
                     replay: Some(replay),
                     recorder: None,
                     updates: None,
                     web_app,
+                    plugins: PluginProcess::new(discidium_outside::on_a_thread(), None),
                 })
             })
             .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
@@ -317,47 +348,6 @@ fn opens_direct_messages_from_home() {
 }
 
 #[test]
-fn the_plugins_page_turns_plugins_on_and_shows_their_options() {
-    let mut h = Harness::demo();
-    h.frames_until(connected);
-    h.click("open-settings");
-    h.click("settings-plugins");
-    h.click("dnd-idle");
-    assert!(h.state().dnd_idle.settings().enabled);
-    assert!(h.rt.find("idle-timeout").is_none());
-    h.click("dnd-idle-options");
-    h.click("idle-timeout");
-    assert_eq!(
-        h.state().dnd_idle.settings().idle_after,
-        Duration::from_mins(15)
-    );
-    h.click("idle-pushes");
-    assert!(!h.state().dnd_idle.settings().push_while_idle);
-    h.click("close-settings");
-    assert!(h.rt.find("settings").is_none());
-}
-
-#[test]
-fn dnd_idle_sets_do_not_disturb_once_connected() {
-    let mut h = Harness::demo();
-    h.frames_until(|rt| {
-        rt.state
-            .client()
-            .is_some_and(|client| client.connection == ConnectionState::Connected)
-    });
-    h.state()
-        .dnd_idle
-        .update_settings(|settings| settings.enabled = true);
-    h.frames_until(|rt| {
-        rt.state.backend.replay.as_ref().is_some_and(|fake| {
-            fake.sent()
-                .iter()
-                .any(|payload| payload["op"] == 3 && payload["d"]["status"] == "dnd")
-        })
-    });
-}
-
-#[test]
 fn login_needs_a_token() {
     let tokio = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -380,6 +370,7 @@ fn login_needs_a_token() {
                 recorder: None,
                 updates: None,
                 web_app: None,
+                plugins: PluginProcess::new(discidium_outside::on_a_thread(), None),
             })
         })
         .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
@@ -578,21 +569,23 @@ fn plugin_settings_survive_a_restart() {
             recorder: None,
             updates: None,
             web_app: None,
+            plugins: PluginProcess::new(discidium_outside::on_a_thread(), None),
         })
     };
     let mut first = start();
     first.change_settings(|settings| {
         settings.typing_button = true;
-        settings.dnd_idle = true;
         settings.share_games = false;
     });
     first.toggle_silent_typing();
-    first.cycle_idle_timeout();
+    first.toggle_plugin(DND_IDLE);
+    first.set_plugin_value(DND_IDLE, "after", json!("15"));
     let second = start();
     assert!(second.settings.silent_typing);
-    let dnd = second.dnd_idle.settings();
-    assert!(dnd.enabled);
-    assert_eq!(dnd.idle_after, Duration::from_mins(15));
+    let saved = &second.settings.plugins[DND_IDLE];
+    assert!(saved.on);
+    assert_eq!(saved.values["after"], "15");
+    assert!(second.plugins.status_setter().is_some());
     assert!(!second.settings.share_games);
 }
 

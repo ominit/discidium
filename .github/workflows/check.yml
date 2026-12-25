@@ -232,8 +232,13 @@ jobs:
           fi
           cat notes.md
       - name: Describe the update
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          jq --slurp --rawfile notes notes.md --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" '{
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq 'map(select(.draft | not) | {
+            version: (.tag_name | ltrimstr("v")), published: .published_at, notes: .body
+          })' > releases.json
+          jq --slurp --rawfile notes notes.md --slurpfile releases releases.json --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" '{
             schema: 1,
             app: "discidium",
             artifact: "discidium",
@@ -243,6 +248,7 @@ jobs:
               version: env.VERSION,
               rollout_percent: 100,
               notes: $notes,
+              history: ([{version: env.VERSION, published: (now | todate), notes: $notes}] + $releases[0]),
               targets: (map(.artifacts[]) | map(select(.target_key) | {
                 key: (.target_key | sub("darwin-aarch64-dmg"; "macos-arm64-dmg") | sub("darwin-x86_64-dmg"; "macos-x64-dmg")),
                 value: {url: "\($url)/\(.path | sub(".*[/\\\\]"; ""))", size: .bytes, sha256}

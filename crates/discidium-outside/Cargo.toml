@@ -1,0 +1,31 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name = "discidium-outside"
+publish = false
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+camino = { workspace = true }
+discidium-core = { workspace = true }
+discidium-plugin = { workspace = true }
+ecow = { workspace = true }
+gleam-core = { workspace = true }
+hexpm = { workspace = true }
+http-body-util = { workspace = true }
+imbl = { workspace = true }
+rquickjs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }

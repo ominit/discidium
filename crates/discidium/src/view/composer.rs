@@ -1,8 +1,10 @@
+use discidium_plugin::Slot;
 use rune::{
     Align, Color, Cursor, El, Icon, Side, Tx, auto_grow, col, el, icon, row, text, text_input,
 };
 
-use super::controls::{Tone, button, icon_button, menu, menu_item, spinner, with_mentions};
+use super::controls::{Tone, button, icon_button, menu, menu_item, note, spinner, with_mentions};
+use super::pieces::{self, Brush, Buttons};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
@@ -383,7 +385,22 @@ fn input(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -
 fn tools(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let editing = matches!(client.draft, Draft::Edit { .. });
     let ready = !client.composer.text.trim().is_empty() || !client.files.is_empty();
-    let mut tools = row().py(10.0).gap(2.0).center_y();
+    let extras = pieces::draw(&s.plugins, &Slot::ComposerTools);
+    let mut tools = row()
+        .py(10.0)
+        .gap(2.0)
+        .center_y()
+        .children(extras.paint(&Brush {
+            place: "composer".to_owned(),
+            buttons: Buttons::Composer,
+            words: &|text| note(text, p),
+            images: &s.images,
+            ring: p.input,
+            p,
+        }));
+    if extras.replaces() {
+        return tools;
+    }
     if s.settings.typing_button && !editing {
         tools = tools.child(typing_switch(s.settings.silent_typing, p));
     }
@@ -413,7 +430,10 @@ fn tools(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -
                 .label("Send message")
                 .help("Send message")
                 .focusable(true)
-                .on_press(|s: &mut State| s.send())
+                .on_press(|s: &mut State| {
+                    s.send();
+                    s.focus_composer();
+                })
                 .child(icon(&icons::SEND, 20.0).color(if ready { p.link } else { p.faint })),
         )
 }
@@ -465,7 +485,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         ));
     }
     let editing = matches!(client.draft, Draft::Edit { .. });
-    if let Some(note) = s
+    if let Some(note) = client
         .voice_note
         .as_ref()
         .filter(|note| note.channel == channel.id)

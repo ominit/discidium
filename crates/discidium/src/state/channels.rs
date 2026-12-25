@@ -383,9 +383,14 @@ impl ClientScreen {
             self.manage.page = None;
             self.manage.editor = None;
         }
-        if self.channel == Some(channel) {
+        let open = self.channel == Some(channel);
+        if open {
             self.leave_channel();
-            self.drafts.remove(&channel);
+        }
+        self.drafts.remove(&channel);
+        self.polls.remove(&channel);
+        self.manage.unposted.remove(&channel);
+        if open {
             self.refresh();
         }
     }

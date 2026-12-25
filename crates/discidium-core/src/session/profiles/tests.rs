@@ -77,7 +77,7 @@ async fn a_message_that_cannot_be_sent_says_why() {
     );
     let (channel, nonce) = failure.pending.unwrap();
     assert_eq!(channel, ChannelId::new(5000));
-    session.discard_failed(channel, nonce);
+    session.discard_unsent(nonce);
     let left = session
         .cache()
         .messages(channel)

@@ -239,6 +239,13 @@ impl Transport {
     }
 }
 
+pub fn plain_client() -> wreq::Result<Client> {
+    trusted()
+        .user_agent("Discidium")
+        .redirect(Policy::none())
+        .build()
+}
+
 fn trusted() -> ClientBuilder {
     static ROOTS: OnceLock<Option<CertStore>> = OnceLock::new();
     let roots = ROOTS.get_or_init(|| {

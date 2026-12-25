@@ -1,0 +1,19 @@
+{
+  "api": 1,
+  "name": "Quote",
+  "description": "Adds a button to messages that puts a quote of the message in your message box.",
+  "author": "Discidium",
+  "version": "1.0.0",
+  "reach": [
+    "messages",
+    "composer"
+  ],
+  "settings": [
+    {
+      "key": "credit",
+      "label": "Add who wrote it",
+      "type": "toggle",
+      "default": true
+    }
+  ]
+}

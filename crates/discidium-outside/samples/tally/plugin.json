@@ -1,0 +1,32 @@
+{
+  "api": 1,
+  "name": "Tally",
+  "description": "Counts how many messages each person has sent since Discidium opened, and shows it below their messages.",
+  "author": "Discidium",
+  "version": "1.0.0",
+  "reach": [
+    "messages"
+  ],
+  "settings": [
+    {
+      "key": "from",
+      "label": "Show from",
+      "type": "choice",
+      "default": "2",
+      "options": [
+        {
+          "value": "1",
+          "label": "1 message"
+        },
+        {
+          "value": "2",
+          "label": "2 messages"
+        },
+        {
+          "value": "10",
+          "label": "10 messages"
+        }
+      ]
+    }
+  ]
+}

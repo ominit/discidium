@@ -2,16 +2,20 @@
 members = [
   "crates/discidium",
   "crates/discidium-audio",
+  "crates/discidium-clean-links",
   "crates/discidium-core",
   "crates/discidium-dnd-idle",
   "crates/discidium-gateway",
   "crates/discidium-http",
   "crates/discidium-model",
   "crates/discidium-net",
+  "crates/discidium-outside",
+  "crates/discidium-plugin",
   "crates/discidium-replay",
   "crates/discidium-update",
   "crates/discidium-video",
   "crates/discidium-voice",
+  "crates/discidium-who-reacted",
 ]
 resolver = "3"
 
@@ -83,6 +87,9 @@ codegen-units = 1
 opt-level = 3
 strip = true
 
+[profile.release.package.gleam-core]
+opt-level = "z"
+
 [profile.dev.package.rune-layout]
 opt-level = 3
 
@@ -100,16 +107,22 @@ opt-level = 3
 
 [workspace.dependencies]
 discidium-audio = { path = "crates/discidium-audio" }
+discidium-clean-links = { path = "crates/discidium-clean-links" }
 discidium-core = { path = "crates/discidium-core" }
 discidium-dnd-idle = { path = "crates/discidium-dnd-idle" }
 discidium-gateway = { path = "crates/discidium-gateway" }
 discidium-http = { path = "crates/discidium-http" }
 discidium-model = { path = "crates/discidium-model" }
 discidium-net = { path = "crates/discidium-net" }
+discidium-outside = { path = "crates/discidium-outside" }
+discidium-plugin = { path = "crates/discidium-plugin" }
 discidium-replay = { path = "crates/discidium-replay" }
 discidium-update = { path = "crates/discidium-update" }
 discidium-video = { path = "crates/discidium-video" }
 discidium-voice = { path = "crates/discidium-voice" }
+discidium-who-reacted = { path = "crates/discidium-who-reacted" }
+gleam-core = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89054eb2d744c33925261d1eff32e" }
+hexpm = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89054eb2d744c33925261d1eff32e" }
 rune = { features = [
   "native-file-dialog",
 ], git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
@@ -138,15 +151,19 @@ wreq = { default-features = false, features = [
 wreq-util = { features = ["emulation-chromium-pki"], version = "0.2.1" }
 
 base64 = "0.23.1"
+camino = "1.2.5"
 cpal = "0.18.2"
 davey = "0.2.1"
 directories = "6.0.0"
 earshot = "2.0.0"
+ecow = "0.3.1"
 emojis = "0.9.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
 futures-util = { features = ["sink"], version = "0.3.34" }
 getrandom = { features = ["sys_rng"], version = "0.4.3" }
+http-body-util = "0.1.4"
+imbl = "7.0.2"
 jiff = "1.0.2"
 mime_guess = "2.0.5"
 openmls = "0.8.3"
@@ -160,6 +177,7 @@ prost = { default-features = false, features = [
 
 qrcodegen = "1.8.0"
 regex = "1.13.2"
+rquickjs = { features = ["loader"], version = "0.15.0" }
 rsa = "0.10.0"
 rtrb = "0.4.1"
 rust_h264 = "0.6.1"
@@ -202,6 +220,7 @@ tokio = { features = ["full"], version = "1.54.1" }
 tokio-tungstenite = "0.30.0"
 tracing = "0.1.44"
 tracing-subscriber = { features = ["env-filter", "fmt"], version = "0.3.23" }
+unicode-segmentation = "1.14.0"
 vp8-decoder = "0.1.3"
 vp8-encoder = "0.1.3"
 wayland-client = "0.31.15"

@@ -7,9 +7,7 @@ const RULES: &str = r#"{"providers": {
 }}"#;
 
 fn links() -> Links {
-    let mut links = Links::default();
-    links.loaded(parse_rules(RULES).unwrap());
-    links
+    Links::parse(RULES).unwrap()
 }
 
 #[test]
@@ -40,16 +38,31 @@ fn removes_tracking_and_leaves_the_rest_alone() {
         ("no links, utm_source=1", "no links, utm_source=1"),
         ("https://", "https://"),
     ] {
-        assert_eq!(links.clean(given), wanted);
+        assert_eq!(links.clean(given, &[]), wanted);
     }
 }
 
 #[test]
 fn changes_nothing_without_rules() {
     let text = "https://a.example/?utm_source=1 ünïcode https://b.example/?é=1";
-    assert_eq!(Links::default().clean(text), text);
+    assert_eq!(Links::default().clean(text, &[]), text);
     assert_eq!(
-        links().clean(text),
+        links().clean(text, &[]),
         "https://a.example/ ünïcode https://b.example/?é=1"
     );
+}
+
+#[test]
+fn leaves_the_chosen_sites_alone() {
+    let keep = [host("https://a.example/")];
+    for (given, wanted) in [
+        ("https://a.example/?fbclid=1", "https://a.example/?fbclid=1"),
+        (
+            "https://www.A.example:80?fbclid=1",
+            "https://www.A.example:80?fbclid=1",
+        ),
+        ("https://nota.example/?fbclid=1", "https://nota.example/"),
+    ] {
+        assert_eq!(links().clean(given, &keep), wanted);
+    }
 }

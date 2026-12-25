@@ -282,7 +282,7 @@ fn group(
             .child(words(label, hint, p))
             .children((status == Status::Dnd).then(|| icon(&icons::BELL_OFF, 16.0).color(p.muted)))
     };
-    let chooser = if s.dnd_idle.settings().enabled {
+    let chooser = if let Some(plugin) = s.plugins.status_setter() {
         col()
             .w_full()
             .child(
@@ -293,7 +293,7 @@ fn group(
                     .focusable(false),
             )
             .child(
-                text("The \"Do not disturb, idle when away\" plugin is choosing your status.")
+                text(format!("The \"{plugin}\" plugin is choosing your status."))
                     .key("status-chosen")
                     .font(TIME)
                     .color(p.muted)

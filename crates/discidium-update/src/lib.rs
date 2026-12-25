@@ -32,16 +32,23 @@ const CHANNEL: &str = "stable";
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub published_ms: Option<u64>,
+    pub changes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     #[default]
     Current,
     Ready {
         version: String,
-        changes: Vec<String>,
+        news: Vec<Release>,
     },
     Elsewhere {
         version: String,
-        changes: Vec<String>,
+        news: Vec<Release>,
     },
     Restarting,
     Failed(String),

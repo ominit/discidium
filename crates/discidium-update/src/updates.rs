@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 use rune_update::config::UpdaterConfig;
@@ -16,6 +17,8 @@ use crate::{APP_ID, CHANNEL, Exit, NAME, RELEASE, Status, VERSION, Wake, install
 pub struct Updates {
     service: UpdaterService,
     news: Arc<News>,
+    folder: Option<PathBuf>,
+    store: Arc<dyn UpdateStore>,
     asked: Option<Ticket>,
     failure: Option<Failure>,
     problem: Option<String>,
@@ -82,7 +85,7 @@ impl Updates {
         let service = UpdaterService::start(
             config,
             make,
-            Some(store),
+            Some(Arc::clone(&store)),
             Some(Arc::new(Log)),
             Some(Arc::new(|_attempt, answer| answer(QuitDecision::Approved))),
             Some(wake),
@@ -90,6 +93,8 @@ impl Updates {
         Self {
             service,
             news,
+            folder: config.updates_dir.clone(),
+            store,
             asked: None,
             failure: None,
             problem: None,
@@ -109,16 +114,16 @@ impl Updates {
         match &snapshot.state {
             View::DownloadRequired(version) => Status::Elsewhere {
                 version: version.clone(),
-                changes: self.news.about(version),
+                news: self.news.up_to(version),
             },
             View::Installing(version) if self.elsewhere => Status::Elsewhere {
                 version: version.clone(),
-                changes: self.news.about(version),
+                news: self.news.up_to(version),
             },
             View::Installing(_) => Status::Restarting,
             View::Ready(version) | View::Installed(version) => Status::Ready {
                 version: version.clone(),
-                changes: self.news.about(version),
+                news: self.news.up_to(version),
             },
             View::Starting
             | View::Disabled
@@ -128,6 +133,14 @@ impl Updates {
             | View::Downloading(_)
             | View::Error(_) => Status::Current,
         }
+    }
+
+    pub fn next_version(&self) -> Option<Command> {
+        let snapshot = self.service.snapshot();
+        let View::Ready(version) = &snapshot.state else {
+            return None;
+        };
+        install::next_version(self.folder.as_deref()?, self.store.as_ref(), version)
     }
 
     pub fn poll(&mut self) -> Option<Exit> {

@@ -123,8 +123,8 @@ impl Shared {
 
     pub(super) fn send_raw(&self, op: u8, d: Value) {
         let mut outbound = Outbound::Gateway(Command::Raw { op, d });
-        if let Err(by) = middleware::run(&self.middleware, &mut outbound) {
-            debug!(by, op, "gateway command blocked");
+        if let Err(error) = self.middleware.run(&mut outbound) {
+            debug!(%error, op, "gateway command not sent");
             return;
         }
         if let (Outbound::Gateway(command), Some(gateway)) = (outbound, self.line.gateway.get())

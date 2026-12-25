@@ -332,6 +332,12 @@ impl ClientScreen {
 }
 
 pub fn with_pills(raw: &str, names: &Names<'_>) -> TextEdit {
+    let mut edit = TextEdit::new("");
+    insert_with_pills(&mut edit, raw, names);
+    edit
+}
+
+pub fn insert_with_pills(edit: &mut TextEdit, raw: &str, names: &Names<'_>) {
     let mut tags = Vec::new();
     let mut offset = 0;
     while let Some(open) = raw.get(offset..).and_then(|rest| rest.find('<')) {
@@ -351,12 +357,14 @@ pub fn with_pills(raw: &str, names: &Names<'_>) -> TextEdit {
             offset = start + 1;
         }
     }
-    let mut edit = TextEdit::new(raw);
+    edit.insert(raw);
+    let end = edit.range().1;
+    let start = end.saturating_sub(raw.len());
+    let after = edit.text.len() - end;
     for (range, tag, label) in tags.into_iter().rev() {
-        edit.replace_with_pill(range, tag, &label);
+        edit.replace_with_pill(start + range.start..start + range.end, tag, &label);
     }
-    edit.set_caret(edit.text.len());
-    edit
+    edit.set_caret(edit.text.len() - after);
 }
 
 pub fn expand_pills(edit: &TextEdit) -> String {

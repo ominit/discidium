@@ -160,6 +160,11 @@ pub struct Tag {
     pub counts_from: Option<i64>,
 }
 
+pub fn age(at_ms: u64, now_ms: u64) -> String {
+    let seconds = now_ms.saturating_sub(at_ms) / 1000;
+    relative(i64::try_from(seconds).map_or(i64::MIN, |seconds| -seconds))
+}
+
 fn relative(seconds: i64) -> String {
     const UNITS: [(u64, u64, &str); 5] = [
         (1, 60, "a second"),

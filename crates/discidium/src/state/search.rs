@@ -145,6 +145,7 @@ impl ClientScreen {
             | ClientEvent::CallEnded(_)
             | ClientEvent::CallAnswer { .. }
             | ClientEvent::ConversationRestored { .. }
+            | ClientEvent::ConversationsRestored
             | ClientEvent::ReactorsLoaded { .. }
             | ClientEvent::LatestReplyLoaded { .. }
             | ClientEvent::UploadFinished { .. }

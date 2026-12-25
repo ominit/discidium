@@ -24,6 +24,7 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_LIMIT: usize = 110;
 const SEND_WINDOW: Duration = Duration::from_mins(1);
 const RESUMABLE_CLOSE: u16 = 4000;
+const HANG_UP_WITHIN: Duration = Duration::from_secs(5);
 
 struct Session {
     id: String,
@@ -198,6 +199,10 @@ async fn connect_once(
             reason: "".into(),
         }))
         .await;
+    if matches!(outcome, Outcome::Shutdown) {
+        let hung_up = async { while let Some(Ok(_)) = socket.next().await {} };
+        let _ = timeout(HANG_UP_WITHIN, hung_up).await;
+    }
     outcome
 }
 

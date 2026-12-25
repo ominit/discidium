@@ -255,8 +255,8 @@ impl ClientScreen {
             return;
         }
         open.message.insert(content);
-        if let Some((channel, nonce)) = failure.pending {
-            self.session.discard_failed(channel, nonce);
+        if let Some((_, nonce)) = failure.pending {
+            self.session.discard_unsent(nonce);
         }
     }
 

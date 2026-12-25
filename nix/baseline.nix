@@ -37,6 +37,7 @@
           "Apache-2.0 WITH LLVM-exception"
           "BSD-2-Clause"
           "BSD-3-Clause"
+          "BSL-1.0"
           "CC0-1.0"
           "ISC"
           "MIT"
@@ -54,6 +55,7 @@
           "https://github.com/0x676e67/wreq"
           "https://github.com/0x676e67/wreq-util"
           "https://github.com/anomalyco/rune"
+          "https://github.com/gleam-lang/gleam"
         ];
       };
     };

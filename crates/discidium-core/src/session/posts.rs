@@ -1,9 +1,10 @@
 use discidium_http::{NewPost, Upload};
 use discidium_model::{Channel, ForumTag, Id, ThreadMember};
 
-use super::outgoing::{read_files, store};
+use super::sending::{read_files, store};
 use super::servers::next_action;
 use super::*;
+use crate::OutgoingFile;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct PostDraft {
@@ -20,9 +21,7 @@ impl Shared {
         channel: ChannelId,
         draft: PostDraft,
     ) -> Result<Channel, Error> {
-        let mut files: Vec<Upload> = read_files(draft.files)
-            .await
-            .map_err(|(name, error)| Error::UnreadableFile { name, error })?;
+        let mut files: Vec<Upload> = read_files(draft.files).await?;
         let attachments = match self.kind {
             AccountKind::User => store(self, channel, std::mem::take(&mut files)).await?,
             AccountKind::Bot => Vec::new(),
