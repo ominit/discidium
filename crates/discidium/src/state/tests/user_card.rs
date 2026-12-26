@@ -1,0 +1,395 @@
+use discidium_core::model::{Status, UserId, UserSettings};
+
+use super::*;
+use crate::state::profile::ProfileTab;
+
+const SETTINGS: &str = "/users/@me/settings-proto/1";
+const HOUR_MS: u64 = 60 * 60 * 1000;
+
+fn has(h: &mut Harness, key: &str) -> bool {
+    h.rt.find(key).is_some()
+}
+
+fn rect(h: &Harness, key: &str) -> [f32; 4] {
+    h.rt.elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .target
+}
+
+fn card() -> Harness {
+    let mut h = Harness::demo();
+    h.frames_until(|rt| {
+        let client = rt.state.client();
+        client.is_some_and(|client| client.connection == ConnectionState::Connected)
+    });
+    h.click("status-picker");
+    h.frames_until(|rt| rt.find("edit-profile").is_some());
+    h
+}
+
+fn press(h: &mut Harness, key: Key) {
+    h.rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.3);
+}
+
+fn focus(h: &mut Harness, key: &'static str) {
+    h.rt.update(move |_, tx| tx.focus(key, true));
+    h.rt.frame(0.3);
+}
+
+fn hover(h: &mut Harness, x: f32, y: f32) {
+    h.rt.pointer_move(x, y);
+    h.rt.frame(0.02);
+}
+
+fn rest(h: &mut Harness, key: &str) {
+    h.rt.frame(0.3);
+    let (x, y) = h.rt.find(key).unwrap();
+    hover(h, x, y);
+    for _ in 0..30 {
+        h.rt.frame(0.02);
+    }
+}
+
+fn saved(rt: &Runtime<State>) -> Vec<UserSettings> {
+    posted(rt, "PATCH", SETTINGS)
+        .iter()
+        .filter_map(|body| UserSettings::from_proto(body["settings"].as_str()?))
+        .collect()
+}
+
+fn told(rt: &Runtime<State>, status: &str) -> bool {
+    let fake = rt.state.backend.replay.as_ref().unwrap();
+    fake.sent()
+        .iter()
+        .rfind(|payload| payload["op"] == 3)
+        .is_some_and(|payload| payload["d"]["status"] == status)
+}
+
+#[test]
+fn the_card_shows_who_you_are() {
+    let mut h = card();
+    for key in [
+        "edit-custom-status",
+        "user-status",
+        "user-accounts",
+        "user-copy-id",
+    ] {
+        assert!(has(&mut h, key), "{key}");
+    }
+    assert!(h.texts().iter().any(|text| text == "You"));
+    assert!(!has(&mut h, "user-status-menu"));
+    h.click("edit-profile");
+    assert!(!has(&mut h, "user-card"));
+    let page = h.state().client().unwrap().settings;
+    assert_eq!(page, Some(SettingsPage::Profile));
+}
+
+#[test]
+fn the_card_stays_inside_a_small_window() {
+    let mut h = card();
+    for window in [(720.0, 480.0), (1200.0, 760.0), (1900.0, 1000.0)] {
+        h.rt.core_mut().set_viewport(window, 1.0);
+        h.change(|state| {
+            state
+                .user_submenus()
+                .unwrap()
+                .open(super::super::user_card::MENU, "user-status");
+        });
+        h.rt.frame(0.5);
+        for key in ["user-card", "user-status-menu"] {
+            let [x, y, w, height] = rect(&h, key);
+            assert!(x >= 0.0 && x + w <= window.0, "{key} {x} + {w}");
+            assert!(y >= 0.0 && y + height <= window.1, "{key} {y} + {height}");
+        }
+    }
+}
+
+#[test]
+fn clicking_a_status_sets_it_for_good() {
+    let mut h = card();
+    h.click("user-status");
+    h.click("status-idle");
+    assert!(!has(&mut h, "user-card"));
+    h.frames_until(|rt| told(rt, "idle") && !saved(rt).is_empty());
+    let settings = saved(&h.rt);
+    assert_eq!(settings[0].status, Some(Status::Idle));
+    assert_eq!(settings[0].status_expires_ms, None);
+}
+
+#[test]
+fn the_keyboard_sets_a_status_for_an_hour() {
+    let mut h = card();
+    focus(&mut h, "user-status");
+    press(&mut h, Key::Right);
+    assert!(has(&mut h, "user-status-menu"));
+    press(&mut h, Key::Down);
+    press(&mut h, Key::Down);
+    press(&mut h, Key::Right);
+    assert!(has(&mut h, "status-dnd-menu"));
+    press(&mut h, Key::Down);
+    press(&mut h, Key::Enter);
+    assert!(!has(&mut h, "user-card"));
+    h.frames_until(|rt| told(rt, "dnd") && !saved(rt).is_empty());
+    let settings = saved(&h.rt);
+    assert_eq!(settings[0].status, Some(Status::Dnd));
+    let left = settings[0].status_expires_ms.unwrap() - unix_ms();
+    assert!(left > HOUR_MS - 60_000 && left <= HOUR_MS, "{left}");
+    assert!(h.state().client().unwrap().is_undisturbed());
+}
+
+#[test]
+fn escape_and_left_close_one_submenu_at_a_time() {
+    for key in [Key::Escape, Key::Left] {
+        let mut h = card();
+        focus(&mut h, "user-status");
+        press(&mut h, Key::Right);
+        press(&mut h, Key::Down);
+        press(&mut h, Key::Right);
+        assert!(has(&mut h, "status-idle-menu"));
+        press(&mut h, key.clone());
+        assert!(!has(&mut h, "status-idle-menu"), "{key:?}");
+        assert!(has(&mut h, "user-status-menu"));
+        press(&mut h, key.clone());
+        assert!(!has(&mut h, "user-status-menu"));
+        assert!(has(&mut h, "user-card"));
+        press(&mut h, key.clone());
+        assert_eq!(has(&mut h, "user-card"), key == Key::Left);
+    }
+}
+
+#[test]
+fn resting_on_a_row_opens_its_submenu_and_a_neighbour_closes_it() {
+    let mut h = card();
+    rest(&mut h, "user-status");
+    assert!(has(&mut h, "user-status-menu"));
+    rest(&mut h, "status-invisible");
+    assert!(has(&mut h, "status-invisible-menu"));
+    rest(&mut h, "status-online");
+    assert!(!has(&mut h, "status-invisible-menu"));
+    rest(&mut h, "user-accounts");
+    assert!(!has(&mut h, "user-status-menu"));
+    assert!(has(&mut h, "user-accounts-menu"));
+    rest(&mut h, "user-copy-id");
+    assert!(!has(&mut h, "user-accounts-menu"));
+}
+
+#[test]
+fn a_submenu_survives_a_diagonal_move_towards_it() {
+    let mut h = card();
+    rest(&mut h, "user-status");
+    let [left, top, _, height] = rect(&h, "user-status-menu");
+    let [x, y, _, row] = rect(&h, "user-status");
+    let (from, to) = (
+        (x + 40.0, y + row / 2.0),
+        (left + 20.0, top + height - 20.0),
+    );
+    let mut crossed = false;
+    for step in 0..=20_u8 {
+        let part = f32::from(step) / 20.0;
+        let at = (
+            from.0 + (to.0 - from.0) * part,
+            from.1 + (to.1 - from.1) * part,
+        );
+        hover(&mut h, at.0, at.1);
+        let [nx, ny, nw, nh] = rect(&h, "user-accounts");
+        crossed |= at.0 > nx && at.0 < nx + nw && at.1 > ny && at.1 < ny + nh;
+        assert!(has(&mut h, "user-status-menu"), "step {step}");
+    }
+    assert!(crossed, "the pointer never crossed the next row");
+    h.rt.frame(0.5);
+    assert!(has(&mut h, "user-status-menu"));
+}
+
+#[test]
+fn a_submenu_without_room_opens_on_the_other_side() {
+    let mut h = card();
+    h.rt.core_mut().set_viewport((720.0, 600.0), 1.0);
+    rest(&mut h, "user-status");
+    rest(&mut h, "status-idle");
+    let outer = rect(&h, "user-status-menu");
+    let inner = rect(&h, "status-idle-menu");
+    assert!(outer[0] > rect(&h, "user-status")[0]);
+    assert!(
+        inner[0] + inner[2] <= outer[0] + 20.0,
+        "{inner:?} {outer:?}"
+    );
+}
+
+#[test]
+fn the_speech_bubble_edits_the_custom_status() {
+    let words = "Writing a Discord client";
+    let current = |h: &Harness| {
+        let client = h.state().client().unwrap();
+        client.snapshot.custom_status.clone()
+    };
+    let mut h = card();
+    h.click("edit-custom-status");
+    assert!(h.change(|state| state.custom_status_field().focused));
+    assert_eq!(
+        h.change(|state| state.custom_status_field().text.clone()),
+        "Reading about lifetimes"
+    );
+    h.change(|state| state.custom_status_field().replace_text(words));
+    press(&mut h, Key::Enter);
+    assert!(has(&mut h, "user-card"));
+    assert_eq!(current(&h).as_deref(), Some(words));
+    h.frames_until(|rt| {
+        let fake = rt.state.backend.replay.as_ref().unwrap();
+        let shared = fake
+            .sent()
+            .iter()
+            .any(|payload| payload["d"]["activities"][0]["state"] == words);
+        shared && saved(rt)[0].custom_status.as_deref() == Some(words)
+    });
+
+    h.click("edit-custom-status");
+    press(&mut h, Key::Text(" and more".into()));
+    press(&mut h, Key::Escape);
+    assert!(has(&mut h, "edit-custom-status"));
+    assert_eq!(current(&h).as_deref(), Some(words));
+
+    h.click("edit-custom-status");
+    h.click("clear-custom-status");
+    assert_eq!(current(&h), None);
+    h.frames_until(|rt| saved(rt).last().unwrap().custom_status.is_none());
+    assert_eq!(saved(&h.rt).len(), 2);
+}
+
+#[test]
+fn a_status_ends_on_time_even_if_another_client_set_it() {
+    let mut h = card();
+    let settings = UserSettings {
+        has_status: true,
+        status: Some(Status::Dnd),
+        status_expires_ms: Some(unix_ms() + 700),
+        ..UserSettings::default()
+    };
+    let fake = h.state().backend.replay.as_ref().unwrap();
+    fake.dispatch(
+        "USER_SETTINGS_PROTO_UPDATE",
+        json!({"partial": true, "settings": {"type": 1, "proto": settings.to_proto()}}),
+    );
+    h.frames_until(|rt| told(rt, "dnd"));
+    assert!(saved(&h.rt).is_empty());
+    h.frames_until(|rt| told(rt, "online") && !saved(rt).is_empty());
+    let sent = saved(&h.rt);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].status, Some(Status::Online));
+    assert_eq!(sent[0].status_expires_ms, None);
+}
+
+#[test]
+fn a_bot_keeps_its_timed_status_here() {
+    let mut recording = Recording::demo();
+    for entry in &mut recording.entries {
+        if let discidium_replay::Entry::GatewayReceived { payload } = entry
+            && let Some(me) = payload.pointer_mut("/d/user")
+        {
+            me["bot"] = json!(true);
+        }
+    }
+    let mut h = Harness::with(recording);
+    h.frames_until(connected);
+    h.change(|state| state.screen = Screen::Starting);
+    let fake = h.state().backend.replay.as_ref().unwrap();
+    fake.respond("GET", "/applications/@me", 200, json!({"flags": 0}));
+    h.change(|state| state.sign_in(AccountKind::Bot, "bot".to_owned()));
+    let ready = |rt: &mut Runtime<State>| {
+        let client = rt.state.client();
+        client.is_some_and(|client| client.connection == ConnectionState::Connected)
+    };
+    h.frames_until(ready);
+    let hour = Duration::from_millis(HOUR_MS);
+    h.change(|state| state.set_status(Status::Dnd, Some(hour)));
+    h.frames_until(|rt| told(rt, "dnd"));
+    assert!(saved(&h.rt).is_empty(), "bots have no settings to save");
+
+    h.change(|state| state.sign_in(AccountKind::User, "person".to_owned()));
+    h.frames_until(ready);
+    let bot = h.state().accounts().iter().position(|known| known.bot);
+    h.change(|state| state.switch_account(bot.unwrap() - 1));
+    h.frames_until(ready);
+    h.frames_until(|rt| told(rt, "dnd"));
+    let client = h.state().client().unwrap();
+    let ends = client.session.cache().status_ends_ms().unwrap();
+    assert!(ends > unix_ms() + HOUR_MS / 2);
+}
+
+#[test]
+fn the_plugin_says_it_chooses_the_status() {
+    let mut h = card();
+    h.change(|state| state.change_settings(|settings| settings.dnd_idle = true));
+    h.rt.frame(0.3);
+    assert!(has(&mut h, "status-chosen"));
+    rest(&mut h, "status-chosen");
+    assert!(!has(&mut h, "user-status-menu"));
+}
+
+fn grace(tab: Option<ProfileTab>) -> Harness {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let grace = UserId::new(1002);
+    h.change(|state| match tab {
+        Some(tab) => state.show_full_profile(grace, tab),
+        None => state.open_profile(grace, Spot::default().into()),
+    });
+    h.rt.frame(0.5);
+    h.rt.frame(0.5);
+    h
+}
+
+fn redraws(h: &mut Harness) -> usize {
+    let second = unix_ms() / 1000 * 1000 + 5000;
+    h.change_with_tx(|state, tx| state.client_mut().unwrap().tick_profile(false, second, tx));
+    (1..=30)
+        .filter(|tenth| {
+            h.change_with_tx(|state, tx| {
+                let client = state.client_mut().unwrap();
+                client.tick_profile(false, second + tenth * 100, tx)
+            })
+        })
+        .count()
+}
+
+#[test]
+fn a_song_shows_how_far_it_is_and_links_to_spotify() {
+    let h = grace(None);
+    let texts = h.texts();
+    for text in [
+        "Listening to Spotify",
+        "Night Drive",
+        "The Compilers",
+        "03:28",
+    ] {
+        assert!(texts.iter().any(|shown| shown == text), "{text} {texts:?}");
+    }
+    assert!(
+        texts.iter().any(|text| text.starts_with("01:1")),
+        "{texts:?}"
+    );
+    let link =
+        h.rt.elements()
+            .into_iter()
+            .find(|element| element.role == "link");
+    assert_eq!(
+        link.unwrap().label.as_deref(),
+        Some("Open Night Drive on Spotify")
+    );
+}
+
+#[test]
+fn a_song_moves_once_a_second_and_only_while_it_shows() {
+    let mut h = grace(None);
+    assert_eq!(redraws(&mut h), 3);
+    let mut h = grace(Some(ProfileTab::Activity));
+    assert_eq!(redraws(&mut h), 3);
+    h.click("profile-tab-about");
+    h.rt.frame(0.5);
+    assert_eq!(redraws(&mut h), 0);
+}

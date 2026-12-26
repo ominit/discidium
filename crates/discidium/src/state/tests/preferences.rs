@@ -169,6 +169,8 @@ fn the_channel_list_can_be_dragged_wider_and_put_back() {
         h.rt.frame(0.5);
     }
     let mut h = in_general();
+    h.rt.set_viewport((1200.0, 300.0), 1.0);
+    h.rt.frame(0.5);
     let (usual, _) = h.rt.find("sidebar-grip").unwrap();
     drag(&mut h, usual + 60.0);
     assert_eq!(h.state().settings.sidebar_width, SIDEBAR_WIDTH + 60);
@@ -178,4 +180,41 @@ fn the_channel_list_can_be_dragged_wider_and_put_back() {
     h.click("sidebar-grip");
     h.rt.frame(0.5);
     assert_eq!(h.state().settings.sidebar_width, SIDEBAR_WIDTH);
+}
+
+#[test]
+fn times_follow_the_system_until_you_choose() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("composer-box").is_some());
+    let times = |h: &Harness| -> Vec<String> {
+        let channel = h.state().client().unwrap().snapshot.channel.clone();
+        let messages = channel.unwrap().messages;
+        messages
+            .into_iter()
+            .map(|message| message.time.clock)
+            .collect()
+    };
+    let halved = |h: &Harness| times(h).iter().all(|time| time.ends_with('M'));
+    assert!(!times(&h).is_empty());
+    assert!(!halved(&h));
+
+    h.rt.set_system_hour_cycle(rune::HourCycle::H12);
+    h.rt.frame(0.0);
+    h.frames_until(|rt| {
+        let state = &rt.state;
+        state.system_hours.get().is_12_hour()
+    });
+    h.rt.frame(0.0);
+    assert!(halved(&h), "{:?}", times(&h));
+
+    h.change(|state| state.show_settings(Some(SettingsPage::Appearance)));
+    h.rt.frame(0.0);
+    h.click("time-24");
+    h.rt.frame(0.0);
+    assert!(!halved(&h));
+    h.click("time-system");
+    h.rt.frame(0.0);
+    assert!(halved(&h));
 }

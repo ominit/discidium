@@ -6,7 +6,7 @@ use super::sidebar::channel_icon;
 use crate::icons;
 use crate::palette::{Palette, SMALL, TITLE};
 use crate::snapshot::{ChannelLook, ChannelView};
-use crate::state::{ClientScreen, Spot, State};
+use crate::state::{ClientScreen, Pressed, State};
 
 fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
     let name = text(channel.title.as_str())
@@ -29,7 +29,7 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
             .role("button")
             .label(channel.title.clone())
             .focusable(true)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
             .child(face(
                 &Face {
                     initials: &person.initials,

@@ -1,5 +1,3 @@
-use jiff::ToSpan;
-
 use super::*;
 
 #[test]
@@ -19,25 +17,12 @@ fn renders_mentions_channels_and_emoji() {
             role: &|id| (id.get() == 6).then(|| "mods".to_owned()),
             color: &|_| None,
             avatar: &|_| None,
+            today: None,
         },
     );
     assert_eq!(
         rendered,
         "hi @ada and @unknown-user, see #general :wave: :dance: @mods @unknown-role <not a tag> 1 < 2"
-    );
-}
-
-#[test]
-fn labels_times_relative_to_today() {
-    let now = ZonedDateTime::now();
-    let ms = |at: &ZonedDateTime| u64::try_from(at.timestamp().as_millisecond()).unwrap();
-    let yesterday = now.checked_sub(1.day()).unwrap();
-    let month_ago = now.checked_sub(30.days()).unwrap();
-    assert!(time_label(ms(&now), &now).starts_with("Today at "));
-    assert!(time_label(ms(&yesterday), &now).starts_with("Yesterday at "));
-    assert_eq!(
-        time_label(ms(&month_ago), &now),
-        month_ago.strftime("%Y-%m-%d %H:%M").to_string()
     );
 }
 
@@ -141,4 +126,11 @@ fn stopwatches_count_seconds() {
     assert_eq!(stopwatch(1000, 66_000), "1:05");
     assert_eq!(stopwatch(0, 3_723_000), "1:02:03");
     assert_eq!(stopwatch(5000, 1000), "0:00");
+}
+
+#[test]
+fn call_times_keep_two_digits() {
+    assert_eq!(call_time(0), "00:00");
+    assert_eq!(call_time(208), "03:28");
+    assert_eq!(call_time(3_723), "1:02:03");
 }

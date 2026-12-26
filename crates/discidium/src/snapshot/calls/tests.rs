@@ -1,5 +1,6 @@
 use discidium_core::model::gateway::Event;
 use discidium_replay::Recording;
+use rune::HourCycle;
 use serde_json::{Value, json};
 
 use super::*;
@@ -30,7 +31,7 @@ fn shown(cache: &Cache) -> (String, Option<CallAction>, Option<SystemKind>) {
         cache,
         &Focus::at(Place::Home, Some(DM)),
         Instant::now(),
-        &ZonedDateTime::now(),
+        &Today::now(HourCycle::H24),
     );
     let message = view.channel.unwrap().messages.pop().unwrap();
     (message.content, message.call, message.system)

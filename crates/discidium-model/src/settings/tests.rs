@@ -89,6 +89,34 @@ fn reads_legacy_json_folders() {
 }
 
 #[test]
+fn a_status_keeps_when_it_ends() {
+    let settings = UserSettings {
+        has_status: true,
+        status: Some(Status::Dnd),
+        status_expires_ms: Some(1_800_000_000_000),
+        ..UserSettings::default()
+    };
+    let read = UserSettings::from_proto(&settings.to_proto()).unwrap();
+    assert_eq!(read.status_expires_ms, Some(1_800_000_000_000));
+
+    let forever = UserSettings {
+        status_expires_ms: None,
+        ..read
+    };
+    let read = UserSettings::from_proto(&forever.to_proto()).unwrap();
+    assert_eq!(read.status_expires_ms, None);
+}
+
+#[test]
+fn a_custom_status_keeps_its_label() {
+    let mut custom = field(1, b"tea");
+    custom.extend(field(6, &field(1, b"thinking")));
+    let saved = STANDARD.encode(field(11, &field(2, &custom)));
+    let settings = UserSettings::from_proto(&saved).unwrap();
+    assert_eq!(settings.status_only().to_proto(), saved);
+}
+
+#[test]
 fn changing_one_status_field_keeps_the_others() {
     let mut status = field(1, &field(1, b"dnd"));
     status.extend(field(2, &field(1, b"busy")));

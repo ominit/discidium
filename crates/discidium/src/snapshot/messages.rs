@@ -81,7 +81,7 @@ pub(super) fn channel_view(
     cache: &Cache,
     channel: &Channel,
     now: Instant,
-    today: &ZonedDateTime,
+    today: &Today,
     unread_from: Option<MessageId>,
     show_blocked: bool,
 ) -> ChannelView {
@@ -99,7 +99,7 @@ pub(super) fn channel_view(
         format!("Message #{label}")
     };
     let guild = channel.guild_id;
-    let lookup = CacheNames::new(cache, guild);
+    let lookup = CacheNames::new(cache, guild).with_times(today);
     let names = lookup.names();
     let me = cache.me().map(|me| me.id);
     let entries = cache
@@ -110,7 +110,7 @@ pub(super) fn channel_view(
     let mut previous: Option<(UserId, u64)> = None;
     let mut previous_day: Option<String> = None;
     let mut divider_placed = false;
-    let now_ms = u64::try_from(today.timestamp().as_millisecond()).unwrap_or_default();
+    let now_ms = today.now_ms();
     for entry in entries {
         let original = system::thread_start(cache, &entry.message);
         let starter = original.is_some();
@@ -129,7 +129,7 @@ pub(super) fn channel_view(
         let shown = Shown::new(message, forwarded);
         let sent_at =
             parse_timestamp_ms(&message.timestamp).unwrap_or_else(|| message.id.timestamp_ms());
-        let day_label = day_label(sent_at, today);
+        let day_label = today.day(sent_at);
         let day = (previous_day.as_ref() != Some(&day_label)).then(|| day_label.clone());
         previous_day = Some(day_label);
         let thread = cache
@@ -169,7 +169,11 @@ pub(super) fn channel_view(
         let mentioned = !own && cache.mentions_me(message);
         let system = system::line(cache, guild, message);
         let system_kind = system.as_ref().map(|(kind, _)| *kind);
-        let mut embeds: Vec<EmbedItem> = shown.embeds.iter().filter_map(embed_item).collect();
+        let mut embeds: Vec<EmbedItem> = shown
+            .embeds
+            .iter()
+            .filter_map(|embed| embed_item(embed, &names))
+            .collect();
         let only_media = embeds
             .iter()
             .any(|embed| embed.media_only && embed.url.as_deref() == Some(shown.content.trim()));
@@ -273,7 +277,10 @@ pub(super) fn channel_view(
             deactivate(&mut components);
         }
         let poll = message.poll.as_ref().map(|poll| poll_item(poll, now_ms));
-        let edited = message.edited_timestamp.is_some();
+        let edited = message
+            .edited_timestamp
+            .as_deref()
+            .map(|at| parse_timestamp_ms(at).map_or_else(String::new, |at| today.moment(at).full));
         let author_platforms = if header {
             platforms(cache, message.author.id)
         } else {
@@ -296,7 +303,7 @@ pub(super) fn channel_view(
             &reactions,
             &delivery,
             header,
-            edited,
+            &edited,
             &attachments,
             &reply,
             &author,
@@ -304,6 +311,8 @@ pub(super) fn channel_view(
         )
             .hash(&mut hasher);
         let call = calls::action(cache, channel, message);
+        let time = today.moment(sent_at);
+        time.hash(&mut hasher);
         author_tag.hash(&mut hasher);
         media_link.hash(&mut hasher);
         call.hash(&mut hasher);
@@ -340,9 +349,7 @@ pub(super) fn channel_view(
             author_id: message.author.id,
             initials: initials(&author),
             author,
-            time: time_label(sent_at, today),
-            clock: crate::format::clock(sent_at, today),
-
+            time,
             content,
             formatted,
             media_link,
@@ -472,23 +479,16 @@ fn reactors(
         .collect()
 }
 
-fn silenced(cache: &Cache, channel: &Channel, today: &ZonedDateTime) -> Option<String> {
+fn silenced(cache: &Cache, channel: &Channel, today: &Today) -> Option<String> {
     let me = cache.me()?.id;
     let until = cache.timed_out_until(channel.guild_id?, me)?;
     let muted = cache.allowed_in(channel) != Permissions::ALL;
     muted.then(|| {
         format!(
             "You're timed out in this server until {}. You can read, but not send messages, react or talk.",
-            until_label(until, today)
+            today.label(until)
         )
     })
-}
-
-fn until_label(until: u64, today: &ZonedDateTime) -> String {
-    let label = time_label(until, today);
-    label
-        .strip_prefix("Today at ")
-        .map_or_else(|| label.clone(), str::to_owned)
 }
 
 fn slowmode(cache: &Cache, channel: &Channel) -> Option<String> {
@@ -539,7 +539,15 @@ fn latest_reply(
 ) -> LatestReply {
     let author = person_name(cache, guild, &reply.author);
     let media = !reply.attachments.is_empty();
-    let content = render_content(&reply.content, names).replace('\n', " ");
+    let content = system::line(cache, guild, reply)
+        .map_or_else(
+            || render_content(&reply.content, names),
+            |(_, line)| {
+                let text = line.text.strip_prefix(&author).unwrap_or(&line.text);
+                text.trim_start().to_owned()
+            },
+        )
+        .replace('\n', " ");
     let text = if !content.is_empty() {
         content
     } else if media {

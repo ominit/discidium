@@ -2,15 +2,19 @@ use discidium_core::ConnectionState;
 use discidium_core::model::{ChannelId, Permissions};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
-use super::controls::{Face, face, icon_button, server_tag, tag, talking_ring};
+use super::controls::{
+    Face, UNDER_DOCK, face, icon_button, server_tag, side_list, tag, talking_ring,
+};
 use super::title_bar::HEIGHT;
 use super::{avatar, badge, rail};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::{CallMark, ChannelItem, ChannelLook, Place, Platform, VoiceUser};
-use crate::state::{ClientScreen, ContextTarget, SettingsPage, Spot, State};
+use crate::state::stage::Spotted;
+use crate::state::{ClientScreen, ContextTarget, Pressed, SettingsPage, Spot, State};
 
+pub(super) const PANEL: f32 = 56.0;
 const TOOL: f32 = 32.0;
 
 const NARROWEST: f32 = 180.0;
@@ -62,15 +66,23 @@ pub(super) fn view(s: &State, client: &ClientScreen, window: f32, p: &Palette) -
                 .child(channels(s, client, width, p)),
         )
         .child(
-            col().key("dock").w_full().fill(p.rail).padding(8.0).child(
-                col()
-                    .key("user-panel")
-                    .w_full()
-                    .radius(10.0)
-                    .fill(p.card)
-                    .children(super::call::strip(s, p))
-                    .child(user_panel(s, client, p)),
-            ),
+            col()
+                .key("dock")
+                .w_full()
+                .mt(-UNDER_DOCK)
+                .px(8.0)
+                .pb(8.0)
+                .child(
+                    col()
+                        .key("user-panel")
+                        .w_full()
+                        .radius(10.0)
+                        .clip_rounded(10.0)
+                        .fill(p.dock)
+                        .border(1.0, p.separator)
+                        .children(super::voice_panel::view(s, p))
+                        .child(user_panel(s, client, p)),
+                ),
         )
 }
 
@@ -78,15 +90,20 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
     let images = &s.images;
     let snapshot = &client.snapshot;
     let mut channels = col()
-        .key("channels")
+        .key(crate::state::video::CHANNELS)
         .w_full()
         .grow(1.0)
         .shrink()
         .min_h(0.0)
         .px(8.0)
-        .py(8.0)
+        .pt(8.0)
+        .pb(8.0 + UNDER_DOCK)
         .gap(1.0)
-        .scroll(ScrollSpec::default());
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset_state(|s: &mut State, at, tx| {
+            s.keep_channels_place(at.offset[1]);
+            tx.live_only();
+        });
     if client.place == Place::Home {
         let has_friends = client.session.capabilities().relationships;
         channels = channels
@@ -153,9 +170,9 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .w(width)
         .h_full()
         .min_h(0.0)
-        .fill(p.sidebar)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.separator)
         .child(header(client, p))
-        .child(channels)
+        .child(side_list(channels, p))
 }
 
 fn header(client: &ClientScreen, p: &Palette) -> El {
@@ -377,7 +394,7 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
                 status: item.status,
             },
             32.0,
-            p.sidebar,
+            p.rail,
             p,
         )
     } else {
@@ -389,7 +406,7 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
                 el().size(11.0, 11.0)
                     .radius(3.0)
                     .center()
-                    .fill(p.sidebar)
+                    .fill(p.rail)
                     .absolute(11.0, 0.0)
                     .child(icon(&icons::LOCK, 9.0).color(p.muted)),
             );
@@ -465,19 +482,36 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
     entry = entry.on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
         s.open_context(ContextTarget::Channel(id), Spot::from(press));
     });
+    let mut facts = Vec::new();
+    if s.call_here().is_some_and(|call| call.channel == id) {
+        facts.push(super::voice_panel::clock(s, p.online_text));
+    }
     if let Some(most) = item.capacity {
-        entry = entry.child(
+        facts.push(
             text(format!("{}/{most}", item.voice.len()))
                 .font(TIME)
                 .color(p.faint),
         );
     }
-    if item.joinable {
+    let chat = item.joinable.then(|| {
+        icon_button(format!("chat-{id}"), "Open chat", &icons::CHAT, 22.0, p)
+            .group_opacity(0.0, 1.0)
+            .focusable(false)
+            .on_press(move |s: &mut State| s.open_chat(id))
+    });
+    if facts.is_empty() {
+        entry = entry.children(chat);
+    } else {
+        let facts = row().gap(6.0).center_y().children(facts);
+        let facts = if chat.is_some() {
+            facts.min_w(22.0).justify_end().group_opacity(1.0, 0.0)
+        } else {
+            facts
+        };
         entry = entry.child(
-            icon_button(format!("chat-{id}"), "Open chat", &icons::CHAT, 22.0, p)
-                .group_opacity(0.0, 1.0)
-                .focusable(false)
-                .on_press(move |s: &mut State| s.select_channel(id)),
+            row()
+                .child(facts)
+                .children(chat.map(|chat| chat.pin(None, Some(-3.0), Some(0.0), None))),
         );
     }
     if item.openable {
@@ -485,9 +519,9 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
             .hover(p.hover)
             .cursor(Cursor::Pointer)
             .focusable(true)
-            .on_press(move |s: &mut State| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 if joinable {
-                    s.join_voice(id);
+                    s.press_voice_channel(id, tx.press_clicks());
                 } else {
                     s.select_channel(id);
                 }
@@ -544,7 +578,7 @@ fn voice_row(
         .cursor(Cursor::Pointer)
         .role("button")
         .label(user.name.clone())
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
         .on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
             s.open_member_menu(id, Spot::from(press));
         })
@@ -627,9 +661,9 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .hover(p.hover)
         .cursor(Cursor::Pointer)
         .role("button")
-        .label("Set status")
+        .label("Your account")
         .focusable(true)
-        .on_press(|s: &mut State| s.toggle_status_menu())
+        .on_press(|s: &mut State| s.toggle_user_card())
         .child(face(
             &Face {
                 initials: &initials,
@@ -638,7 +672,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                 status: Some(status),
             },
             32.0,
-            p.card,
+            p.dock,
             p,
         ))
         .child(
@@ -678,14 +712,14 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     });
     row()
         .w_full()
-        .h(52.0)
+        .h(PANEL)
         .px(6.0)
         .gap(2.0)
         .center_y()
         .child(me)
         .children(s.settings.game_button.then_some(game))
-        .child(super::call::microphone(s, TOOL, p))
-        .child(super::call::headphones(s, TOOL, p))
+        .child(super::call::microphone(s, Spotted::Panel, TOOL, p))
+        .child(super::call::headphones(s, Spotted::Panel, TOOL, p))
         .child(
             icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
                 .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),

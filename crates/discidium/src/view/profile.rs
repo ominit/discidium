@@ -1,5 +1,7 @@
+mod activity;
 mod full;
 mod menu;
+pub(super) mod own;
 mod parts;
 
 use rune::{Align, Cursor, El, ScrollSpec, Side, auto_grow, col, el, icon, row, text, text_input};
@@ -7,20 +9,25 @@ use rune::{Align, Cursor, El, ScrollSpec, Side, auto_grow, col, el, icon, row, t
 use discidium_core::model::{ChannelId, RelationshipKind, UserId};
 
 use self::parts::{Skin, Stage};
-use super::controls::{Tone, at_spot, button, note, popover, slider, text_button};
+use super::controls::{Tone, button, note, popover, slider, text_button, with_mentions};
 use crate::icons;
-use crate::images::Images;
 use crate::palette::{DETAIL, Palette, SMALL};
 use crate::snapshot::{Playing, ProfileView};
-use crate::state::profile::{Delivery, OpenProfile};
-use crate::state::{ClientScreen, State};
+use crate::state::profile::{Delivery, OpenProfile, Origin};
+use crate::state::{ClientScreen, Pressed, State};
 
 const WIDTH: f32 = 300.0;
 const TALLEST: f32 = 700.0;
 const GAP: f32 = 8.0;
 const ROLES: usize = 12;
 
-pub fn view(s: &State, client: &ClientScreen, members_left: Option<f32>, p: &Palette) -> Vec<El> {
+#[derive(Clone, Copy)]
+pub struct Around {
+    pub members_left: Option<f32>,
+    pub caret: Option<[f32; 4]>,
+}
+
+pub fn view(s: &State, client: &ClientScreen, around: Around, p: &Palette) -> Vec<El> {
     let (Some(open), Some(shown)) = (&client.profile, &client.snapshot.profile) else {
         return Vec::new();
     };
@@ -29,13 +36,18 @@ pub fn view(s: &State, client: &ClientScreen, members_left: Option<f32>, p: &Pal
         describe_self(&mut profile, s, client);
     }
     let platforms = s.settings.platform_indicators;
-    let mut layers = vec![match open.full {
-        Some(tab) => full::view(&profile, tab, client.note.as_ref(), platforms, &s.images, p),
-        None => place(
+    let mut layers = Vec::new();
+    match open.full {
+        Some(tab) => {
+            let note = client.note.as_ref();
+            layers.push(full::view(&profile, tab, note, platforms, &s.images, p));
+        }
+        None => layers.extend(place(
             card(s, client, &profile, open, p),
-            open.member_row.zip(members_left),
-        ),
-    }];
+            &open.from,
+            around,
+        )),
+    }
     if open.menu {
         layers.push(menu::view(&profile, open.full.is_some(), p));
     }
@@ -73,14 +85,22 @@ fn volume(s: &State, client: &ClientScreen, profile: &ProfileView) -> Option<u16
     heard.then(|| s.volume_of(profile.id))
 }
 
-fn place(card: El, beside_members: Option<(f32, f32)>) -> El {
-    match beside_members {
-        Some((row, left)) => card
-            .anchored_rect_fit([left, row, 0.0, 0.0], Side::Left, Align::Start, GAP)
+fn place(card: El, from: &Origin, around: Around) -> Option<El> {
+    let placed = match (from, around.members_left) {
+        (Origin::MemberList(Pressed([_, top, ..])), Some(left)) => card
+            .anchored_rect_fit([left, *top, 0.0, 0.0], Side::Left, Align::Start, GAP)
             .anchored_flip(false),
-        None => at_spot(card, Side::Right),
-    }
-    .anchored_flip_align(false)
+        (Origin::Pressed(Pressed(rect)) | Origin::MemberList(Pressed(rect)), _) => {
+            card.anchored_rect_fit(*rect, Side::Right, Align::Start, GAP)
+        }
+        (Origin::MessageBox(mention), _) => {
+            if around.caret.is_some() {
+                mention.set(around.caret);
+            }
+            card.anchored_rect_fit(mention.get()?, Side::Top, Align::Start, GAP)
+        }
+    };
+    Some(placed.anchored_flip_align(false))
 }
 
 fn card(
@@ -114,7 +134,7 @@ fn card(
                 .map(|channel| watch(profile.id, channel, p)),
         );
     if let Some(playing) = profile.playing.first() {
-        body = body.child(parts::activity(playing, images, p).key("profile-activity"));
+        body = body.child(activity::view(0, playing, images, p));
     }
     if let Some(volume) = volume(s, client, profile) {
         body = body.child(call_volume(profile, volume, p));
@@ -150,12 +170,19 @@ fn card(
                 .shrink()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(parts::header(profile, Stage::Card, skin, images, p))
+                .child(parts::header(
+                    profile,
+                    Stage::Card,
+                    skin,
+                    parts::status_bubble(profile, p),
+                    images,
+                    p,
+                ))
                 .child(body),
         )
         .child(parts::more_button(p).pin(None, Some(10.0), Some(12.0), None));
     skin.paint(if profile.can_message {
-        card.child(message_box(profile, open, images, p))
+        card.child(message_box(s, profile, open, p))
     } else {
         card
     })
@@ -186,7 +213,7 @@ fn call_volume(profile: &ProfileView, volume: u16, p: &Palette) -> El {
     )
 }
 
-fn message_box(profile: &ProfileView, open: &OpenProfile, images: &Images, p: &Palette) -> El {
+fn message_box(s: &State, profile: &ProfileView, open: &OpenProfile, p: &Palette) -> El {
     let id = profile.id;
     let hint = format!("Message @{}", profile.name);
     let field = text_input(&open.message, DETAIL)
@@ -196,8 +223,8 @@ fn message_box(profile: &ProfileView, open: &OpenProfile, images: &Images, p: &P
         .color(p.text)
         .w_full()
         .on_edit(|s: &mut State| s.profile_message())
-        .on_submit(|s: &mut State, _tx| s.send_from_profile())
-        .pill_inline_image(super::composer::pill_images(&open.message, images));
+        .on_submit(|s: &mut State, _tx| s.send_from_profile());
+    let field = with_mentions(field, &open.message, s, p);
     let status = match &open.delivery {
         Delivery::Idle => None,
         Delivery::Sending => Some(note("Sending", p)),

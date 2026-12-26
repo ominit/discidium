@@ -757,6 +757,16 @@ fn tracks_who_is_in_voice_channels() {
         &json!({"guild_id": "100", "channel_id": "112", "user_id": "2"}),
     ));
     assert_eq!(voice(&cache), [2, 3]);
+    let streaming = |on: bool| {
+        event(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id": "100", "channel_id": "112", "user_id": "3", "self_stream": on}),
+        )
+    };
+    cache.apply(&streaming(true));
+    assert_eq!(voice(&cache), [3, 2], "streams come first");
+    cache.apply(&streaming(false));
+    assert_eq!(voice(&cache), [2, 3]);
     cache.apply(&event(
         "VOICE_STATE_UPDATE",
         &json!({"guild_id": "100", "channel_id": null, "user_id": "3"}),
@@ -822,6 +832,18 @@ fn reads_voice_states_from_ready_supplemental() {
     ));
     let voice = cache.voice_members(cache.channel(ChannelId::new(112)).unwrap());
     assert_eq!(voice.len(), 1);
+}
+
+#[test]
+fn a_status_that_ran_out_counts_as_online() {
+    let mut cache = Cache::default();
+    let later = crate::session::now_ms() + 60_000;
+    cache.set_saved_status(Status::Dnd, Some(later));
+    assert_eq!(cache.saved_status(), Some(Status::Dnd));
+    cache.set_saved_status(Status::Dnd, Some(1));
+    assert_eq!(cache.saved_status(), Some(Status::Online));
+    cache.set_saved_status(Status::Dnd, None);
+    assert_eq!(cache.saved_status(), Some(Status::Dnd));
 }
 
 #[test]
@@ -1139,4 +1161,31 @@ fn super_reactions_are_counted_and_never_taken_for_normal_ones() {
     assert_eq!(counts(&cache), (4, 2, false, true));
     cache.apply(&event("MESSAGE_REACTION_REMOVE", &mine));
     assert_eq!(counts(&cache), (3, 1, false, false));
+}
+
+#[test]
+fn only_threads_you_joined_and_that_are_active_are_listed() {
+    let mut cache = ready_cache();
+    let day = 86_400_000_u64;
+    let started = 1_800_000_000_000_u64;
+    let at = |ms: u64, last: u64| (((ms - 1_420_070_400_000) << 22) + last).to_string();
+    let mut mine = thread(&at(started, 1), "mine");
+    mine["member"] = json!({"user_id": "1"});
+    mine["thread_metadata"] = json!({"archived": false, "auto_archive_duration": 1440});
+    mine["last_message_id"] = json!(at(started + day, 2));
+    let theirs = thread(&at(started, 3), "theirs");
+    cache.apply(&event(
+        "THREAD_LIST_SYNC",
+        &json!({"guild_id": "100", "threads": [mine, theirs]}),
+    ));
+    let listed = |now: u64| -> Vec<&str> {
+        cache
+            .channels
+            .values()
+            .filter(|channel| channel.kind.is_thread() && cache.is_listed(channel, now))
+            .filter_map(|channel| channel.name.as_deref())
+            .collect()
+    };
+    assert_eq!(listed(started + day + day / 2), ["mine"]);
+    assert!(listed(started + 2 * day + 1).is_empty());
 }

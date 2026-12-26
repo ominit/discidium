@@ -1,14 +1,15 @@
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, El, Icon, InlineImage, Link, PillStyle, PointerPress, Span, Tx, col, el, icon,
-    rich, row, text,
+    Color, Cursor, El, Icon, InlineImage, Link, PointerPress, Side, Span, TextHelp, Tx, col, el,
+    icon, rich, row, text,
 };
 
 use discidium_core::model::MessageId;
 
 use super::avatar;
 use super::components::Voting;
-use super::controls::{icon_button, open_url, text_button};
+use super::controls::{icon_button, mention, moment, open_url, text_button};
+use crate::clock::Moment;
 use crate::icons;
 use crate::images::Images;
 use crate::markdown::{Block, Rendered, Style, Syntax};
@@ -20,7 +21,7 @@ use crate::snapshot::{
     ReactionItem, Reactor, ReplyItem, SystemKind, ThreadItem,
 };
 use crate::state::listening::{Listening, Playable};
-use crate::state::{Spot, State};
+use crate::state::{Pressed, Spot, State};
 
 const AVATAR: f32 = 40.0;
 const GUTTER: f32 = 16.0;
@@ -34,6 +35,7 @@ const STICKER: f32 = 160.0;
 pub(super) struct RowView<'a> {
     pub(super) channel: &'a ChannelView,
     pub(super) every_tool: bool,
+    pub(super) pointed_tool: Option<&'static str>,
     pub(super) show_platforms: bool,
     pub(super) role_colors: bool,
     pub(super) show_reactors: bool,
@@ -90,7 +92,7 @@ fn author_name(message: &MessageItem, p: &Palette) -> El {
         .cursor(Cursor::Pointer)
         .role("button")
         .label(message.author.clone())
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Pressed::of(tx)))
         .child(
             text(message.author.as_str()).font(NAME).color(
                 message
@@ -169,12 +171,12 @@ fn content(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     if let Some(link) = message.media_link.as_ref().filter(|_| view.media_links) {
         formatted = link.clone();
     }
-    if message.edited {
+    if let Some(at) = &message.edited {
         let start = formatted.text.len();
         formatted.text.push_str(" (edited)");
-        formatted
-            .styles
-            .push((start, formatted.text.len(), Style::Subtext));
+        let end = formatted.text.len();
+        formatted.styles.push((start, end, Style::Subtext));
+        formatted.times.push((start + 1, end, at.clone()));
     }
     let hide = (!view.revealed).then_some(message.id);
     let look = Look {
@@ -299,7 +301,7 @@ fn reactor(
         .role("button")
         .label(person.name.clone())
         .help(person.name.clone())
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
         .child(avatar(&person.initials, id.get(), 21.0, image))
 }
 
@@ -564,12 +566,7 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
                 .gap(8.0)
                 .items_start()
                 .child(content(message, view, p).shrink().min_w(0.0))
-                .child(
-                    text(message.time.as_str())
-                        .font(TIME)
-                        .color(p.faint)
-                        .mt(3.0),
-                )
+                .child(moment(&message.time, p).mt(3.0))
                 .children(message.call.map(|call| {
                     super::private_call::message_action(message.id, view.channel.id, call, p)
                 })),
@@ -586,9 +583,7 @@ fn body(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         if view.show_platforms && !message.platforms.is_empty() {
             heading = heading.child(super::sidebar::platform_badges(&message.platforms, p));
         }
-        body = body
-            .gap(2.0)
-            .child(heading.child(text(message.time.as_str()).font(TIME).color(p.faint)));
+        body = body.gap(2.0).child(heading.child(moment(&message.time, p)));
     }
     if message.forwarded {
         body = body.child(
@@ -677,6 +672,13 @@ fn sticker(id: MessageId, name: &str, url: &str, images: &Images, p: &Palette) -
         .child(text(name.to_owned()).font(SMALL).color(p.muted))
 }
 
+fn clock(at: &Moment, p: &Palette) -> El {
+    text(at.clock.as_str())
+        .color(p.faint)
+        .help(at.full.as_str())
+        .help_above()
+}
+
 fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     if let Some(kind) = message.system {
         return el()
@@ -688,7 +690,7 @@ fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         return el()
             .w(AVATAR)
             .pt(3.0)
-            .child(text(message.clock.as_str()).font(TIME).color(p.faint));
+            .child(clock(&message.time, p).font(TIME));
     }
     if message.header {
         let author = message.author_id;
@@ -701,15 +703,14 @@ fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
             .size(AVATAR, AVATAR)
             .mt(2.0)
             .cursor(Cursor::Pointer)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Spot::of(tx)))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Pressed::of(tx)))
             .child(avatar(&message.initials, author.get(), AVATAR, image));
     }
-    row().w(AVATAR).h(21.0).center().child(
-        text(message.clock.as_str())
-            .font(BADGE)
-            .color(p.faint)
-            .group_opacity(0.0, 1.0),
-    )
+    row()
+        .w(AVATAR)
+        .h(21.0)
+        .center()
+        .child(clock(&message.time, p).font(BADGE).group_opacity(0.0, 1.0))
 }
 
 fn quick_tools(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
@@ -763,53 +764,62 @@ fn quick_tools(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) 
 
 fn every_tool(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let id = message.id;
+    let named = |button: El, key: &'static str| {
+        button
+            .on_hover_change(move |s: &mut State, inside, _tx: &mut Tx| {
+                s.point_at_tool(id, key, inside);
+            })
+            .help_open(view.pointed_tool == Some(key))
+    };
+    let tool = |key, label, glyph| named(tool(key, id, label, glyph, p), key);
     let (link, pinned) = (message.link.clone(), message.pinned);
     let pin_label = if pinned { "Unpin" } else { "Pin" };
     bar.child(
-        tool("quick-id", id, "Copy message ID", &icons::ID, p)
+        tool("quick-id", "Copy message ID", &icons::ID)
             .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(id.to_string())),
     )
     .child(
-        tool("quick-link", id, "Copy message link", &icons::LINK, p)
+        tool("quick-link", "Copy message link", &icons::LINK)
             .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(link.clone())),
     )
     .child(
-        tool("quick-unread", id, "Mark unread", &icons::MARK_UNREAD, p)
+        tool("quick-unread", "Mark unread", &icons::MARK_UNREAD)
             .on_press(move |s: &mut State| s.mark_unread(id)),
     )
     .children(view.channel.can_pin.then(|| {
-        tool("quick-pin", id, pin_label, &icons::PIN, p)
+        tool("quick-pin", pin_label, &icons::PIN)
             .on_press(move |s: &mut State| s.set_pinned(id, !pinned))
     }))
     .child(
-        tool("quick-reply", id, "Reply", &icons::REPLY, p)
-            .on_press(move |s: &mut State| s.reply_to(id)),
+        tool("quick-reply", "Reply", &icons::REPLY).on_press(move |s: &mut State| s.reply_to(id)),
     )
     .child(
-        tool("quick-react", id, "Add reaction", &icons::EMOJI, p)
+        tool("quick-react", "Add reaction", &icons::EMOJI)
             .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
     )
     .children(message.editable().then(|| {
-        tool("quick-edit", id, "Edit", &icons::PENCIL, p)
-            .on_press(move |s: &mut State| s.start_edit(id))
+        tool("quick-edit", "Edit", &icons::PENCIL).on_press(move |s: &mut State| s.start_edit(id))
     }))
     .child(
-        tool("quick-forward", id, "Forward", &icons::FORWARD, p)
+        tool("quick-forward", "Forward", &icons::FORWARD)
             .on_press(move |s: &mut State| s.start_forward(id)),
     )
     .children(message.can_delete(view.channel).then(|| {
-        el().key(format!("quick-delete-{id}"))
-            .size(TOOL, TOOL)
-            .radius(6.0)
-            .center()
-            .hover(p.danger.alpha(0.2))
-            .cursor(Cursor::Pointer)
-            .role("button")
-            .label("Delete right away")
-            .help("Delete right away")
-            .help_side(rune::Side::Top)
-            .child(icon(&icons::TRASH, 19.0).color(p.danger_text))
-            .on_press(move |s: &mut State| s.delete_now(id))
+        named(
+            el().key(format!("quick-delete-{id}"))
+                .size(TOOL, TOOL)
+                .radius(6.0)
+                .center()
+                .hover(p.danger.alpha(0.2))
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Delete right away")
+                .help("Delete right away")
+                .help_side(rune::Side::Top)
+                .child(icon(&icons::TRASH, 19.0).color(p.danger_text))
+                .on_press(move |s: &mut State| s.delete_now(id)),
+            "quick-delete",
+        )
     }))
 }
 
@@ -1025,49 +1035,6 @@ fn styled(
         }))
 }
 
-fn mention(span: Span, role: Option<u32>, p: &Palette) -> Span {
-    let color = role.and_then(super::discord_color);
-    Span {
-        bg: Some(
-            color
-                .unwrap_or(p.accent)
-                .alpha(if color.is_some() { 0.16 } else { 0.3 }),
-        ),
-        bg_pad: 1.0,
-        color,
-        weight: Some(500.0),
-        ..span
-    }
-}
-
-fn person_chip(
-    element: El,
-    range: std::ops::Range<usize>,
-    rendered: &Rendered,
-    role: Option<u32>,
-    look: Look<'_>,
-    p: &Palette,
-) -> El {
-    let color = role
-        .filter(|_| look.role_colors)
-        .and_then(super::discord_color);
-    let style = PillStyle::new()
-        .bg(color.map_or_else(|| p.accent.alpha(0.3), |color| color.alpha(0.16)))
-        .fg(color.unwrap_or(p.mention))
-        .radius(4.0)
-        .margin_x(0.0)
-        .pad_x(3.0);
-    let face = rendered
-        .people
-        .iter()
-        .find(|person| person.start == range.start)
-        .and_then(|person| look.images?.face(person.avatar.as_deref()?));
-    match face {
-        Some(face) => element.pill_with_image(range, style, face.clone()),
-        None => element.pill(range, style),
-    }
-}
-
 fn inline(
     rendered: &Rendered,
     font: TextStyle,
@@ -1109,8 +1076,12 @@ fn inline(
                     underline: Some(p.link),
                     ..span
                 },
-                Style::Mention(role) => mention(span, role, p),
-                Style::PersonMention(_) => Span {
+                Style::Time => Span {
+                    bg: Some(p.selected),
+                    bg_pad: 2.0,
+                    ..span
+                },
+                Style::Mention(_) | Style::PersonMention(_) => Span {
                     weight: Some(500.0),
                     ..span
                 },
@@ -1135,10 +1106,14 @@ fn inline(
             }
         })
         .collect();
-    let mut element = rich(rendered.text.clone(), spans)
-        .font(if look.jumbo { JUMBO } else { font })
-        .color(color)
-        .wrap_anywhere();
+    let mut element =
+        rich(rendered.text.clone(), spans)
+            .font(if look.jumbo { JUMBO } else { font })
+            .color(color)
+            .wrap_anywhere()
+            .text_helps(rendered.times.iter().map(|(start, end, full)| {
+                TextHelp::new(*start..*end, full.as_str()).side(Side::Top)
+            }));
     let size = if look.jumbo { 48.0 } else { 22.0 };
     for (start, end, emoji) in &rendered.emojis {
         if let Some(image) = look.images.and_then(|images| images.get(&emoji.url())) {
@@ -1159,8 +1134,10 @@ fn inline(
         ));
     }
     for &(start, end, style) in &rendered.styles {
-        if let Style::PersonMention(role) = style {
-            element = person_chip(element, start..end, rendered, role, look, p);
+        if matches!(style, Style::Mention(_) | Style::PersonMention(_)) {
+            let person = rendered.people.iter().find(|person| person.start == start);
+            let face = person.and_then(|person| look.images?.face(person.avatar.as_deref()?));
+            element = mention(element, start..end, style, face, look.role_colors, p);
         }
         if style == Style::Strike {
             element = element.strike(start, end, None);
@@ -1185,7 +1162,7 @@ fn inline(
                 return;
             }
             if let Some(person) = url.strip_prefix("person:").and_then(|id| id.parse().ok()) {
-                s.open_profile(person, Spot::of(tx));
+                s.open_profile(person, Pressed::of(tx));
                 return;
             }
             let opened = crate::format::message_link(url)

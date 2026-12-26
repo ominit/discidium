@@ -4,19 +4,19 @@ use rune::{Color, Cursor, El, SurfaceFit, col, el, icon, row, text};
 
 use super::super::controls::{server_tag, status_dot, tag};
 use super::super::{avatar, avatar_color, discord_color};
-use crate::format::{status_label, stopwatch};
+use crate::format::status_label;
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{
-    BADGE, DETAIL, DETAIL_STRONG, HEADLINE, LABEL, PERSON, Palette, SMALL, SMALL_STRONG, TIME,
-};
-use crate::snapshot::{Doing, Playing, ProfileView};
+use crate::palette::{BADGE, DETAIL, HEADLINE, LABEL, PERSON, Palette, SMALL, SMALL_STRONG, TIME};
+use crate::snapshot::ProfileView;
+use crate::state::State;
 use crate::state::profile::ProfileTab;
-use crate::state::{State, unix_ms};
 
 const PICTURES: usize = 3;
 const CHIP: f32 = 268.0;
 const DARK_ENOUGH: f32 = 0.035;
+const BUBBLE: f32 = 34.0;
+const BUBBLE_LINES: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
@@ -60,6 +60,13 @@ impl Stage {
         }
     }
 
+    const fn bubble_top(self) -> f32 {
+        match self {
+            Self::Card => 107.0,
+            Self::Full => 186.0,
+        }
+    }
+
     fn picture_top(self) -> f32 {
         self.banner() - self.picture() * 0.55
     }
@@ -72,6 +79,13 @@ pub(super) struct Skin {
 }
 
 impl Skin {
+    pub(super) const fn plain(base: Color) -> Self {
+        Self {
+            top: base,
+            bottom: base,
+        }
+    }
+
     pub(super) fn of(profile: &ProfileView, base: Color) -> Self {
         let themed = profile
             .theme
@@ -81,10 +95,7 @@ impl Skin {
                 top: darkened(top),
                 bottom: darkened(bottom),
             },
-            None => Self {
-                top: base,
-                bottom: base,
-            },
+            None => Self::plain(base),
         }
     }
 
@@ -120,17 +131,74 @@ fn banner_color(profile: &ProfileView, base: Color) -> Color {
         .unwrap_or_else(|| avatar_color(profile.id.get()).mix(base, 0.45))
 }
 
+pub(super) fn speech(words: El, p: &Palette) -> El {
+    let lit = p.card.mix(Color::WHITE, 0.06);
+    let round = |size: f32| {
+        el().size(size, size)
+            .radius(size / 2.0)
+            .fill(p.card)
+            .group_fill(lit)
+            .border(1.0, p.outline)
+    };
+    col()
+        .shrink()
+        .min_w(0.0)
+        .child(round(8.0).absolute(-3.0, -14.0))
+        .child(round(20.0).absolute(9.0, -8.0))
+        .child(
+            row()
+                .shrink()
+                .min_w(0.0)
+                .min_h(BUBBLE)
+                .px(12.0)
+                .py(7.0)
+                .center_y()
+                .radius(BUBBLE / 2.0)
+                .fill(p.card)
+                .group_fill(lit)
+                .border(1.0, p.outline)
+                .child(words),
+        )
+        .child(
+            el().size(18.0, 2.0)
+                .fill(p.card)
+                .group_fill(lit)
+                .absolute(10.0, 0.0),
+        )
+}
+
+pub(super) fn said(status: &str, p: &Palette) -> El {
+    text(status.to_owned())
+        .font(SMALL)
+        .color(p.text)
+        .wrap_anywhere()
+        .max_lines(BUBBLE_LINES)
+        .shrink()
+        .min_w(0.0)
+}
+
+pub(super) fn status_bubble(profile: &ProfileView, p: &Palette) -> Option<El> {
+    let status = profile.custom_status.as_deref()?;
+    Some(
+        speech(said(status, p), p)
+            .key("profile-status")
+            .help(status.to_owned()),
+    )
+}
+
 pub(super) fn header(
     profile: &ProfileView,
     stage: Stage,
     skin: Skin,
+    bubble: Option<El>,
     images: &Images,
     p: &Palette,
 ) -> El {
     let banner = profile.banner.as_deref().and_then(|url| images.get(url));
     let across = stage.margin() + stage.picture() + 12.0;
-    el().w_full()
-        .h(stage.picture_top() + stage.picture())
+    col()
+        .w_full()
+        .min_h(stage.picture_top() + stage.picture())
         .child(
             el().absolute(0.0, 0.0)
                 .w_full()
@@ -148,30 +216,13 @@ pub(super) fn header(
             stage.margin() - stage.ring(),
             stage.picture_top() - stage.ring(),
         ))
-        .children(profile.custom_status.as_ref().map(|status| {
+        .children(bubble.map(|bubble| {
             row()
-                .pin(Some(across), Some(stage.banner() + 7.0), Some(12.0), None)
-                .child(
-                    row()
-                        .key("profile-status")
-                        .shrink()
-                        .min_w(0.0)
-                        .h(28.0)
-                        .px(10.0)
-                        .center_y()
-                        .radius(14.0)
-                        .fill(p.card)
-                        .border(1.0, p.outline)
-                        .help(status.clone())
-                        .child(
-                            text(status.as_str())
-                                .font(SMALL)
-                                .color(p.text)
-                                .truncate()
-                                .shrink()
-                                .min_w(0.0),
-                        ),
-                )
+                .w_full()
+                .pl(across)
+                .pr(12.0)
+                .pt(stage.bubble_top())
+                .child(bubble)
         }))
 }
 
@@ -496,82 +547,4 @@ pub(super) fn roles(profile: &ProfileView, most: Option<usize>, p: &Palette) -> 
                 .on_press(move |s: &mut State| s.show_full_profile(id, ProfileTab::About))
                 .child(text(format!("+{hidden}")).font(SMALL_STRONG).color(p.muted))
         }))
-}
-
-fn heading(playing: &Playing) -> String {
-    match playing.doing {
-        Doing::Playing => "Playing".to_owned(),
-        Doing::Streaming => format!("Streaming on {}", playing.name),
-        Doing::Listening => format!("Listening to {}", playing.name),
-        Doing::Watching => format!("Watching {}", playing.name),
-        Doing::Competing => "Competing in".to_owned(),
-    }
-}
-
-pub(super) fn activity(playing: &Playing, images: &Images, p: &Palette) -> El {
-    let named_above = !matches!(playing.doing, Doing::Playing | Doing::Competing);
-    let mut lines = [playing.detail.as_deref(), playing.state.as_deref()]
-        .into_iter()
-        .flatten();
-    let title = if named_above {
-        lines.next().unwrap_or(&playing.name)
-    } else {
-        &playing.name
-    };
-    let glyph = if playing.doing == Doing::Listening {
-        &icons::MUSIC
-    } else {
-        &icons::CONSOLE
-    };
-    let words = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .child(
-            text(title.to_owned())
-                .font(DETAIL_STRONG)
-                .color(p.heading)
-                .truncate(),
-        )
-        .children(lines.map(|line| text(line.to_owned()).font(SMALL).color(p.text).truncate()))
-        .children(playing.since_ms.map(|since| {
-            row()
-                .gap(4.0)
-                .center_y()
-                .child(icon(glyph, 14.0).color(p.online_text))
-                .child(
-                    text(format!("{} elapsed", stopwatch(since, unix_ms())))
-                        .font(SMALL)
-                        .color(p.online_text),
-                )
-        }));
-    let art = playing
-        .image
-        .as_deref()
-        .and_then(|url| images.get(url))
-        .map(|image| {
-            el().size(60.0, 60.0)
-                .radius(8.0)
-                .pixels_fit(image.pixels(), SurfaceFit::Fill)
-        });
-    col()
-        .w_full()
-        .padding(8.0)
-        .gap(8.0)
-        .radius(8.0)
-        .fill(p.hover)
-        .child(
-            text(heading(playing))
-                .font(LABEL)
-                .color(p.heading)
-                .truncate(),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .children(art)
-                .child(words),
-        )
 }

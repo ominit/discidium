@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -16,14 +17,14 @@ use discidium_core::{
 use discidium_dnd_idle::DndIdle;
 use discidium_replay::{FakeDiscord, Recorder};
 use discidium_update::Updates;
-use jiff::ZonedDateTime;
-use rune::{TextEdit, Tx};
+use rune::{HourCycle, TextEdit, Tx};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tracing::warn;
 
 use self::accounts::{Kept, Parked, SavedAccount};
 use crate::activity::Activity;
+use crate::clock::Today;
 use crate::emoji::Purpose;
 use crate::games::{self, Games};
 use crate::images::{AVATAR_PT, Images};
@@ -174,6 +175,27 @@ impl Spot {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pressed(pub [f32; 4]);
+
+impl Pressed {
+    pub fn of(tx: &Tx) -> Self {
+        let element = tx.press_point().map(|at| {
+            let (left, top) = (at.window_x - at.x, at.window_y - at.y);
+            [left, top, at.w, at.h]
+        });
+        tx.link_rect()
+            .or(element)
+            .map_or_else(|| Spot::default().into(), Self)
+    }
+}
+
+impl From<Spot> for Pressed {
+    fn from(spot: Spot) -> Self {
+        Self([spot.x, spot.y, 0.0, 0.0])
+    }
+}
+
 impl From<rune::PointerPress> for Spot {
     fn from(press: rune::PointerPress) -> Self {
         Self {
@@ -226,14 +248,17 @@ pub struct ClientScreen {
     pub draft: Draft,
     pub menu: Option<MessageId>,
     hovered: Option<MessageId>,
-    pub every_tool: Option<MessageId>,
-    pub status_menu: bool,
-    pub status_field: TextEdit,
+    pub every_tool: bool,
+    pub pointed_tool: Option<(MessageId, &'static str)>,
+    pub pointed_text: Option<usize>,
+    pub user_card: Option<user_card::UserCard>,
+    pub managing_accounts: bool,
     pub switcher: Option<Switcher>,
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub ballots: HashMap<MessageId, votes::Ballot>,
     pub open_folders: std::collections::BTreeSet<i64>,
     pub rail_seen: std::collections::BTreeSet<String>,
+    pub voice_chats: std::collections::BTreeSet<ChannelId>,
     drafts: std::collections::BTreeMap<ChannelId, Unsent>,
     pub join: Option<JoinDialog>,
     hold_ack: Option<ChannelId>,
@@ -249,6 +274,7 @@ pub struct ClientScreen {
     pub form: Option<crate::form::Form>,
     pub forwarding: Option<(ChannelId, MessageId)>,
     pub show_blocked: bool,
+    hours: HourCycle,
     pub friends_tab: crate::snapshot::FriendsTab,
     pub friend_field: TextEdit,
     pub friend_search: TextEdit,
@@ -259,7 +285,7 @@ pub struct ClientScreen {
     pub note: Option<notes::NoteEdit>,
     pub profile_edit: Option<profile_edit::ProfileEdit>,
     pub group_edit: Option<group_edit::GroupEdit>,
-    shown_minute: u64,
+    shown_age: u64,
     pub revealed_account: bool,
     pub open_plugin: Option<&'static str>,
     seen_reactions: std::collections::BTreeSet<MessageId>,
@@ -276,6 +302,7 @@ pub struct ClientScreen {
     connected_once: bool,
     token: String,
     name: Option<String>,
+    picture: Option<String>,
     kept: Option<Kept>,
 }
 
@@ -377,6 +404,8 @@ pub struct State {
     awaiting_properties: Option<Vec<PendingSession>>,
     pub voice: voice::Desk,
     viewer: video::Viewer,
+    pub call_screen: stage::CallScreen,
+    pub system_hours: Cell<HourCycle>,
     pub listening: listening::Desk,
     pub voice_note: Option<recording::VoiceNote>,
     pub updating: updating::Updating,
@@ -454,6 +483,8 @@ impl State {
             awaiting_properties: None,
             voice: voice::Desk::default(),
             viewer: video::Viewer::default(),
+            call_screen: stage::CallScreen::default(),
+            system_hours: Cell::new(HourCycle::H24),
             listening: listening::Desk::default(),
             voice_note: None,
             updating,
@@ -568,6 +599,8 @@ impl State {
         self.close_audio_when_due(tx);
         changed |= self.updating.poll(tx);
         changed |= self.update_video(tx);
+        changed |= self.follow_stage(tx);
+        changed |= self.end_statuses(tx);
         let input = rune::last_input();
         if input > self.last_input {
             self.last_input = input;
@@ -598,6 +631,7 @@ impl State {
         let activity = self.backend.activity.clone();
         let silent = self.settings.silent_typing;
         let who_reacted = self.settings.who_reacted;
+        let hours = self.settings.time_format.hours(self.system_hours.get());
         let attentive = self.is_attentive();
         let own_game = self.settings.share_games && self.games.playing().is_some();
         let Some(client) = self.client_mut() else {
@@ -637,7 +671,9 @@ impl State {
             let left = Duration::from_millis(ends.saturating_sub(unix_ms()) + 1);
             tx.wake_after(left.min(Duration::from_secs(1)));
         }
-        let stale = client.seen_version != Some(client.session.cache().version());
+        let stale =
+            client.seen_version != Some(client.session.cache().version()) || client.hours != hours;
+        client.hours = hours;
         let typing = client
             .snapshot
             .channel
@@ -659,12 +695,12 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         changed |= client.follow_jump(tx);
-        changed |= client.tick_profile(own_game, tx);
-        if client.shows_ages() {
-            tx.wake_after(Duration::from_mins(1));
-            let minute = unix_ms() / 60_000;
-            if client.shown_minute != minute {
-                client.shown_minute = minute;
+        changed |= client.tick_profile(own_game, unix_ms(), tx);
+        if let Some(step) = client.age_step() {
+            let now = unix_ms();
+            tx.wake_after(Duration::from_millis(step - now % step));
+            if client.shown_age != now / step {
+                client.shown_age = now / step;
                 client.refresh();
                 changed = true;
             }
@@ -738,6 +774,8 @@ impl State {
             .iter()
             .filter_map(|profile| profile.bio.as_ref());
         let elsewhere: Vec<&Rendered> = pinned.chain(found).chain(bio).collect();
+        let typed = client.mentioned_faces(&client.composer);
+        let typed: Vec<String> = typed.into_iter().map(|(_, url)| url).collect();
         let faces: Vec<String> = snapshot
             .channel
             .iter()
@@ -746,6 +784,7 @@ impl State {
             .chain(elsewhere.iter().copied())
             .flat_map(Rendered::faces)
             .map(str::to_owned)
+            .chain(typed.iter().cloned())
             .collect();
         let wanted: Vec<(String, f32)> = snapshot
             .me
@@ -779,8 +818,7 @@ impl State {
                     .filter_map(|tag| tag.badge.clone()),
             )
             .chain(client.composer.pills().filter_map(|(_, tag)| {
-                let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
-                crate::markdown::Emoji::parse(inner).map(|emoji| emoji.url())
+                crate::markdown::Emoji::parse(completion::inside(tag)?).map(|emoji| emoji.url())
             }))
             .chain(
                 snapshot
@@ -816,6 +854,7 @@ impl State {
                     .filter_map(|user| user.avatar.clone()),
             )
             .chain(self.call_faces())
+            .chain(typed)
             .chain(
                 client
                     .switcher
@@ -824,6 +863,11 @@ impl State {
                     .filter_map(|hit| hit.avatar.clone()),
             )
             .map(|url| (url, AVATAR_PT))
+            .chain(
+                self.portraits()
+                    .into_iter()
+                    .map(|url| (url, stage::PORTRAIT)),
+            )
             .chain(
                 snapshot
                     .channel
@@ -845,6 +889,14 @@ impl State {
                     .iter()
                     .map(|lightbox| (lightbox.image.url.clone(), lightbox.image.longest())),
             )
+            .chain(
+                client
+                    .user_card
+                    .iter()
+                    .filter_map(|card| card.profile.as_ref())
+                    .flat_map(crate::snapshot::ProfileView::images),
+            )
+            .chain(self.account_pictures())
             .collect();
         for (url, size_pt) in wanted {
             self.images.request(&url, size_pt);
@@ -893,7 +945,10 @@ impl State {
                     self.server_captcha(url);
                 }
             }
-            Inbox::OpenChannel(channel) => self.reveal_channel(channel),
+            Inbox::OpenChannel(channel) => {
+                self.reveal_channel(channel);
+                self.show_chat();
+            }
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
             Inbox::GameList(games) => self.games.list_loaded(games),
             Inbox::RunningGame(game) => {
@@ -934,11 +989,14 @@ impl State {
         let Some(client) = self.client_mut() else {
             return;
         };
+        let mut renamed = false;
         if let ClientEvent::Gateway(gateway) = &event
             && let Event::MessageCreate(message) = gateway.as_ref()
             && notifications
-            && !(attentive && client.channel == Some(message.channel_id))
-            && let Some(alert) = notify::alert_for(&client.session.cache(), message)
+            && !client.is_undisturbed()
+            && !(attentive && client.reads(message.channel_id))
+            && let Some(alert) =
+                notify::alert_for(&client.session.cache(), message, &client.today())
         {
             notify::post(alert);
         }
@@ -987,6 +1045,11 @@ impl State {
             client.load_open_channel();
         }
         if let ClientEvent::Gateway(gateway) = &event
+            && matches!(gateway.as_ref(), Event::UserUpdate(_))
+        {
+            renamed = client.learn_face();
+        }
+        if let ClientEvent::Gateway(gateway) = &event
             && let Event::ChannelDelete(gone) | Event::ThreadDelete(gone) = gateway.as_ref()
         {
             client.channel_gone(gone.id);
@@ -1020,6 +1083,9 @@ impl State {
         }
 
         let ClientEvent::Connection(connection) = event else {
+            if renamed {
+                self.save_accounts();
+            }
             return;
         };
         let mut remember = false;
@@ -1029,7 +1095,7 @@ impl State {
                 client.pick_up();
                 client.load_open_channel();
                 dnd_idle.reset_sent();
-                remember = client.learn_name() || std::mem::take(&mut client.save_on_connect);
+                remember = client.learn_face() || std::mem::take(&mut client.save_on_connect);
             }
             ConnectionState::Failed { reason } if !client.connected_once => {
                 let reason = reason.clone();
@@ -1095,6 +1161,7 @@ impl State {
                 SavedAccount {
                     account,
                     name: None,
+                    picture: None,
                 }
                 .into(),
                 true,
@@ -1118,7 +1185,12 @@ impl State {
             return;
         }
         let Parked {
-            saved: SavedAccount { account, name },
+            saved:
+                SavedAccount {
+                    account,
+                    name,
+                    picture,
+                },
             kept,
         } = account;
         let token = account.token.clone();
@@ -1184,15 +1256,17 @@ impl State {
             draft: Draft::Message,
             menu: None,
             hovered: None,
-            every_tool: None,
-            status_menu: false,
-            status_field: TextEdit::new(""),
-
+            every_tool: false,
+            pointed_tool: None,
+            pointed_text: None,
+            user_card: None,
+            managing_accounts: false,
             switcher: None,
             revealed: std::collections::BTreeSet::new(),
             ballots: HashMap::new(),
             open_folders: std::collections::BTreeSet::new(),
             rail_seen: std::collections::BTreeSet::new(),
+            voice_chats: std::collections::BTreeSet::new(),
             drafts: std::collections::BTreeMap::new(),
 
             join: None,
@@ -1209,6 +1283,7 @@ impl State {
             form: None,
             forwarding: None,
             show_blocked: false,
+            hours: HourCycle::H24,
 
             friends_tab: crate::snapshot::FriendsTab::default(),
             friend_field: TextEdit::new(""),
@@ -1220,7 +1295,7 @@ impl State {
             note: None,
             profile_edit: None,
             group_edit: None,
-            shown_minute: 0,
+            shown_age: 0,
             revealed_account: false,
             open_plugin: None,
             seen_reactions: std::collections::BTreeSet::new(),
@@ -1240,6 +1315,7 @@ impl State {
             connected_once: false,
             token,
             name,
+            picture,
             kept,
         };
         if let Some(previous) = self.set_current_aside() {
@@ -1306,29 +1382,39 @@ impl ClientScreen {
             .find(|message| message.id == id)
     }
 
-    fn shows_ages(&self) -> bool {
-        self.snapshot.channel.as_ref().map_or_else(
-            || {
-                self.snapshot
-                    .friends
-                    .iter()
-                    .any(|item| item.playing.is_some())
-            },
-            |channel| {
-                channel
-                    .messages
-                    .iter()
-                    .filter_map(|message| message.thread.as_ref())
-                    .any(|thread| thread.latest.is_some())
-            },
-        )
+    pub fn today(&self) -> Today {
+        Today::now(self.hours)
+    }
+
+    fn age_step(&self) -> Option<u64> {
+        const SECOND: u64 = 1000;
+        const MINUTE: u64 = 60 * SECOND;
+        let Some(channel) = &self.snapshot.channel else {
+            let mut friends = self.snapshot.friends.iter();
+            return friends.any(|item| item.playing.is_some()).then_some(MINUTE);
+        };
+        let now = i64::try_from(unix_ms() / SECOND).unwrap_or_default();
+        let mut step = None;
+        for message in &channel.messages {
+            let counted = message.counts_from();
+            let closest = counted.map(|at| at.abs_diff(now)).min();
+            if closest.is_some_and(|away| away <= 60) {
+                return Some(SECOND);
+            }
+            let answered = message.thread.as_ref();
+            let answered = answered.is_some_and(|thread| thread.latest.is_some());
+            if closest.is_some() || answered {
+                step = Some(MINUTE);
+            }
+        }
+        step
     }
 
     fn keep_up(&mut self, attentive: bool) {
         let Some(channel) = self.channel else {
             return;
         };
-        if self.hold_ack == Some(channel) || self.is_locked() {
+        if self.hold_ack == Some(channel) || self.is_locked() || self.hides_chat() {
             return;
         }
         if attentive && self.at_bottom {
@@ -1355,6 +1441,7 @@ impl ClientScreen {
         }
         let cache = self.session.cache();
         let version = cache.version();
+        let today = self.today();
         let snapshot = snapshot::build(
             &cache,
             &snapshot::Focus {
@@ -1365,8 +1452,11 @@ impl ClientScreen {
                 ..snapshot::Focus::at(self.place, self.channel)
             },
             Instant::now(),
-            &ZonedDateTime::now(),
+            &today,
         );
+        if let Some(card) = &mut self.user_card {
+            card.profile = snapshot::own_profile(&cache, &today);
+        }
         drop(cache);
         self.seen_version = Some(version);
         self.snapshot = snapshot;
@@ -1394,7 +1484,7 @@ impl ClientScreen {
     fn open(&mut self, channel: ChannelId) {
         if self.channel == Some(channel) {
             self.settings = None;
-            self.composer.focused = true;
+            self.composer.focused = !self.hides_chat();
             self.load_open_channel();
             return;
         }
@@ -1430,10 +1520,12 @@ impl ClientScreen {
         self.draft = unsent.reply.unwrap_or(Draft::Message);
         let end = self.composer.text.len();
         self.composer.set_caret(end);
-        self.composer.focused = true;
         self.last_draft.clone_from(&self.composer.text);
         self.refresh();
-        self.session.ack(channel);
+        self.composer.focused = !self.hides_chat();
+        if self.composer.focused {
+            self.session.ack(channel);
+        }
         self.load_open_channel();
     }
 
@@ -1460,12 +1552,14 @@ impl ClientScreen {
         drop(cache);
         if forum {
             self.session.load_forum(channel);
-        } else if !loaded {
+        } else if !loaded && !self.hides_chat() {
             self.session.load_history(channel);
         }
     }
 
     pub fn jump_to(&mut self, message: MessageId) {
+        self.show_chat();
+        self.uncover_voice_chat();
         self.jump = Some(Jump::Message {
             id: message,
             requested: false,
@@ -1709,10 +1803,11 @@ pub mod profile_edit;
 pub mod recording;
 pub mod search;
 pub mod servers;
-mod status;
+pub mod stage;
 #[cfg(test)]
 mod tests;
 mod updating;
+pub mod user_card;
 pub mod video;
 mod voice;
 pub mod votes;

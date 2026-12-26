@@ -21,7 +21,7 @@ fn friend(list: El, user: UserId, spot: Spot, p: &Palette) -> El {
             false,
             p,
         )
-        .on_press(move |s: &mut State| s.open_profile(user, spot)),
+        .on_press(move |s: &mut State| s.open_profile(user, spot.into())),
     )
     .child(
         menu_item("friend-message", "Message", Some(&icons::CHAT), false, p)

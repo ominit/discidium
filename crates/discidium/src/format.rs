@@ -1,14 +1,15 @@
 use discidium_core::model::{ChannelId, MessageId, RoleId, Status, UserId};
 
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::Timestamp;
 
+use crate::clock::{Tag, Today};
 use crate::markdown::Style;
 
 pub const fn status_label(status: Status) -> &'static str {
     match status {
         Status::Online => "Online",
         Status::Idle => "Idle",
-        Status::Dnd => "Do Not Disturb",
+        Status::Dnd => "Do not disturb",
         Status::Invisible => "Invisible",
         Status::Offline | Status::Unknown => "Offline",
     }
@@ -91,28 +92,6 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-pub fn time_label(unix_ms: u64, now: &ZonedDateTime) -> String {
-    let Some(at) = i64::try_from(unix_ms)
-        .ok()
-        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
-        .map(|at| at.to_zoned_datetime(now.time_zone().clone()))
-    else {
-        return String::new();
-    };
-    let clock = at.strftime("%H:%M");
-    if at.date() == now.date() {
-        format!("Today at {clock}")
-    } else if now
-        .date()
-        .yesterday()
-        .is_ok_and(|yesterday| yesterday == at.date())
-    {
-        format!("Yesterday at {clock}")
-    } else {
-        at.strftime("%Y-%m-%d %H:%M").to_string()
-    }
-}
-
 pub fn elapsed(since_ms: u64, now_ms: u64) -> String {
     let minutes = now_ms.saturating_sub(since_ms) / 60_000;
     match (minutes / 60, minutes) {
@@ -154,6 +133,15 @@ pub fn stopwatch(since_ms: u64, now_ms: u64) -> String {
     }
 }
 
+pub fn call_time(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours == 0 {
+        format!("{minutes:02}:{seconds:02}")
+    } else {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    }
+}
+
 pub fn ago(at_ms: u64, now_ms: u64) -> String {
     if now_ms.saturating_sub(at_ms) < 60_000 {
         return "now".to_owned();
@@ -176,30 +164,6 @@ pub fn masked(value: &str) -> String {
     format!("{}{shown}", "*".repeat(hidden))
 }
 
-pub fn clock(unix_ms: u64, now: &ZonedDateTime) -> String {
-    i64::try_from(unix_ms)
-        .ok()
-        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
-        .map(|at| {
-            at.to_zoned_datetime(now.time_zone().clone())
-                .strftime("%H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
-pub fn day_label(unix_ms: u64, now: &ZonedDateTime) -> String {
-    i64::try_from(unix_ms)
-        .ok()
-        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
-        .map(|at| {
-            at.to_zoned_datetime(now.time_zone().clone())
-                .strftime("%B %-d, %Y")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 pub fn parse_timestamp_ms(text: &str) -> Option<u64> {
     let at: Timestamp = text.parse().ok()?;
     u64::try_from(at.as_millisecond()).ok()
@@ -216,6 +180,7 @@ pub struct Names<'a> {
     pub role: &'a dyn Fn(RoleId) -> Option<String>,
     pub color: &'a dyn Fn(Mentioned) -> Option<u32>,
     pub avatar: &'a dyn Fn(UserId) -> Option<String>,
+    pub today: Option<&'a Today>,
 }
 
 impl Names<'_> {
@@ -226,7 +191,12 @@ impl Names<'_> {
             role: &|_| None,
             color: &|_| None,
             avatar: &|_| None,
+            today: None,
         }
+    }
+
+    pub fn time(&self, inner: &str) -> Option<Tag> {
+        self.today?.tag(inner.strip_prefix("t:")?)
     }
 
     pub fn person(inner: &str) -> Option<UserId> {
@@ -284,9 +254,12 @@ pub fn render_content(content: &str, names: &Names<'_>) -> String {
         };
         let (inner, after) = tag.split_at(end);
         let inner = inner.get(1..).unwrap_or_default();
-        let rendered = names.mention(inner).or_else(|| {
-            crate::markdown::Emoji::parse(inner).map(|emoji| format!(":{}:", emoji.name))
-        });
+        let rendered = names
+            .mention(inner)
+            .or_else(|| names.time(inner).map(|tag| tag.text))
+            .or_else(|| {
+                crate::markdown::Emoji::parse(inner).map(|emoji| format!(":{}:", emoji.name))
+            });
         match rendered {
             Some(rendered) => {
                 out.push_str(&rendered);

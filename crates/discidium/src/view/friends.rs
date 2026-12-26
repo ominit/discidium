@@ -3,13 +3,14 @@ use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text, text_inp
 
 use super::controls::{
     Face, Tone, button, divider, empty, face, icon_button, note, section, server_tag, strong,
+    with_scroll_bar,
 };
 use crate::format::elapsed;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
 use crate::snapshot::{Doing, FriendItem, FriendsTab, Playing};
-use crate::state::{ClientScreen, ContextTarget, Spot, State, unix_ms};
+use crate::state::{ClientScreen, ContextTarget, Pressed, Spot, State, unix_ms};
 
 fn tab(label: &str, count: usize, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
     let key = match tab {
@@ -118,7 +119,7 @@ fn friend_row(
             if befriended {
                 s.open_context(ContextTarget::Friend(id), Spot::from(press));
             } else {
-                s.open_profile(id, Spot::from(press));
+                s.open_profile(id, Spot::from(press).into());
             }
         });
     if befriended {
@@ -313,7 +314,7 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
         .role("button")
         .label(friend.name.clone())
         .focusable(true)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Spot::of(tx)))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
         .child(head);
     if playing.detail.is_some() || playing.state.is_some() || playing.image.is_some() {
         let picture = playing.image.as_deref().and_then(|url| images.get(url));
@@ -378,12 +379,15 @@ fn active_now(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         .scroll(ScrollSpec::default())
         .child(text("Active now").font(TITLE).color(p.heading));
     if playing.is_empty() {
-        return pane.child(note(
-            "When a friend plays a game or listens to music, it shows up here.",
+        return with_scroll_bar(
+            pane.child(note(
+                "When a friend plays a game or listens to music, it shows up here.",
+                p,
+            )),
             p,
-        ));
+        );
     }
-    pane.children(playing)
+    with_scroll_bar(pane.children(playing), p)
 }
 
 fn list(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) -> El {
@@ -424,10 +428,10 @@ fn list(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) ->
     let heading = if shown.is_empty() {
         "No friends by that name".to_owned()
     } else {
-        format!("{heading} ({})", shown.len())
+        format!("{heading} — {}", shown.len())
     };
     pane.child(el().w_full().px(24.0).pt(16.0).child(search_box(client, p)))
-        .child(
+        .child(with_scroll_bar(
             col()
                 .key("friends-list")
                 .w_full()
@@ -443,7 +447,8 @@ fn list(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) ->
                         friend_row(friend, index == 0, platforms, images, p)
                     }),
                 ),
-        )
+            p,
+        ))
 }
 
 pub fn bot_home(p: &Palette) -> El {

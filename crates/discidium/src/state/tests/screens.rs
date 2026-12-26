@@ -337,12 +337,62 @@ fn holding_shift_offers_every_action_for_the_hovered_message() {
 
     hold_shift(&mut h, true);
     assert!(h.rt.find("quick-delete-3005").is_some());
-    assert!(h.rt.find("quick-delete-3002").is_none());
     h.click("quick-id-3005");
     assert_eq!(clipboard.text().unwrap().as_str(), "3005");
 
     hold_shift(&mut h, false);
     assert!(h.rt.find("quick-delete-3005").is_none());
+}
+
+#[test]
+fn moving_between_messages_with_shift_held_never_shows_the_short_toolbar() {
+    let mut h = in_general();
+    let point = |h: &Harness, key: &str| h.rt.find(key).unwrap();
+    let (x, y) = point(&h, "msg-3002");
+    h.rt.pointer_move(x, y);
+    hold_shift(&mut h, true);
+    assert!(h.rt.find("tap-3005-0").is_none());
+    let (x, y) = point(&h, "msg-3005");
+    h.rt.pointer_move(x, y);
+    assert!(h.rt.find("quick-delete-3005").is_some());
+    hold_shift(&mut h, false);
+    assert!(h.rt.find("tap-3005-0").is_some());
+}
+
+#[test]
+fn shift_actions_say_what_they_do() {
+    let mut h = in_general();
+    let (x, y) = h.rt.find("msg-3005").unwrap();
+    h.rt.pointer_move(x, y);
+    hold_shift(&mut h, true);
+    h.rt.frame(0.5);
+    let held = |h: &mut Harness| {
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        h.rt.physical_input(rune::PhysicalInput::Key {
+            key: rune::PhysicalKeyCode::ShiftLeft,
+            mods: shift,
+            pressed: true,
+            repeat: true,
+            text: None,
+            consumed_mods: Mods::default(),
+        });
+        h.rt.frame(0.03);
+    };
+    for (key, says) in [
+        ("quick-id-3005", "Copy message ID"),
+        ("quick-link-3005", "Copy message link"),
+        ("quick-delete-3005", "Delete right away"),
+    ] {
+        let (x, y) = h.rt.find(key).unwrap();
+        h.rt.pointer_move(x, y);
+        for _ in 0..3 {
+            held(&mut h);
+        }
+        assert_eq!(h.rt.help_tooltip().map(|(text, _)| text), Some(says));
+    }
 }
 
 #[test]
@@ -366,7 +416,7 @@ fn your_own_profile_says_what_you_are_playing() {
             .observe(serde_json::from_value(game).unwrap(), 0)
     });
     let me = client(&h).snapshot.me.as_ref().unwrap().id;
-    h.change(|state| state.open_profile(me, Spot::default()));
+    h.change(|state| state.open_profile(me, Spot::default().into()));
     h.frames_until(|rt| rt.find("profile").is_some());
     let shown = h.texts();
     assert!(shown.iter().any(|text| text == "Playing"));
@@ -390,6 +440,29 @@ fn a_thread_started_on_a_message_is_shown_under_it() {
     assert!(h.rt.find("reply-3002").is_some());
     assert!(h.rt.find("thread-3002").is_none());
     h.change(State::close_message_menu);
+    fake(&h).dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "9995", "channel_id": "3002", "type": 4, "content": "Tea", "timestamp": "",
+            "author": {"id": "1002", "username": "grace", "global_name": "Grace"},
+        }),
+    );
+    h.frames_until(|rt| {
+        let channel = rt
+            .state
+            .client()
+            .unwrap()
+            .snapshot
+            .channel
+            .as_ref()
+            .unwrap();
+        let mut threads = channel
+            .messages
+            .iter()
+            .filter_map(|item| item.thread.as_ref());
+        let latest = threads.next().and_then(|thread| thread.latest.as_ref());
+        latest.is_some_and(|reply| reply.text == "changed the channel name: Tea")
+    });
     h.click("open-thread-3002");
     assert_eq!(client(&h).channel, Some(ChannelId::new(3002)));
 }
@@ -588,4 +661,132 @@ fn pressing_the_edge_of_the_message_box_starts_typing() {
     h.rt.pointer_up(x + w / 2.0, y + 4.0);
     h.rt.frame(0.0);
     assert!(client(&h).composer.focused);
+}
+
+#[test]
+fn the_message_box_lines_up_with_the_user_panel_whatever_the_channel_is_called() {
+    let mut h = in_general();
+    let edges = |h: &Harness, key: &str| {
+        let found = h.rt.elements().into_iter();
+        let mut found = found.filter(|element| element.key.as_deref() == Some(key));
+        let [_, top, _, bottom] = found.next().unwrap().target;
+        (top.round(), bottom.round())
+    };
+    let panel = edges(&h, "user-panel");
+    assert_eq!(edges(&h, "composer-box"), panel);
+    h.change(|state| {
+        let client = state.client_mut().unwrap();
+        let channel = client.snapshot.channel.as_mut().unwrap();
+        channel.placeholder = "Message a thread with a very long name ".repeat(6);
+    });
+    h.rt.frame(0.0);
+    assert_eq!(edges(&h, "composer-box"), panel);
+}
+
+#[test]
+fn a_scroll_bar_shows_only_under_the_pointer_and_when_something_is_hidden() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("composer-box").is_some());
+    let shown = |h: &Harness, area: &str| {
+        let inside = format!("{area}-scroll-area/scroll-bar");
+        let mut elements = h.rt.elements().into_iter();
+        let bar = elements.find(|element| element.path.ends_with(&inside));
+        let bar = bar.unwrap();
+        bar.opacity > 0.0 && bar.rect[3] > 0.0
+    };
+    let channels = crate::state::video::CHANNELS;
+    let point_at = |h: &mut Harness, key: &str| {
+        let (x, y) = h.rt.find(key).unwrap();
+        h.rt.pointer_move(x, y);
+        h.rt.frame(0.1);
+        h.rt.frame(0.1);
+    };
+    point_at(&mut h, "channel-2101");
+    assert!(!shown(&h, channels), "every channel fits");
+
+    h.rt.set_viewport((1200.0, 300.0), 1.0);
+    h.rt.frame(0.0);
+    point_at(&mut h, "channel-2101");
+    assert!(shown(&h, channels));
+    assert!(!shown(&h, "rail-scroll"));
+    point_at(&mut h, "composer-box");
+    assert!(!shown(&h, channels), "the pointer left");
+}
+
+#[test]
+fn time_tags_are_written_out() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("composer-box").is_some());
+    let soon = unix_ms() / 1000 + 2 * 86_400 + 60;
+    let replay = h.state().backend.replay.as_ref().unwrap();
+    replay.dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "9990", "channel_id": "2101", "timestamp": "",
+            "content": format!("starts <t:{soon}:R> sharp"),
+            "author": {"id": "1002", "username": "grace"},
+        }),
+    );
+    h.frames_until(|rt| rt.find("msg-9990").is_some());
+    let texts = h.texts();
+    assert!(
+        texts.iter().any(|text| text == "starts in 2 days sharp"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn pointing_at_a_time_says_the_full_date() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("composer-box").is_some());
+    let says = |h: &mut Harness, x: f32, y: f32| {
+        h.rt.pointer_move(x, y);
+        for _ in 0..5 {
+            h.rt.frame(0.2);
+        }
+        let shown = h.rt.help_tooltip().map(|(text, _)| text.to_owned());
+        h.rt.pointer_move(1.0, 1.0);
+        h.rt.frame(1.0);
+        shown
+    };
+    let at = 1_796_164_200;
+    let replay = h.state().backend.replay.as_ref().unwrap();
+    replay.dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "9990", "channel_id": "2101", "timestamp": "",
+            "content": format!("<t:{at}:d> it is"),
+            "author": {"id": "1002", "username": "grace"},
+        }),
+    );
+    h.frames_until(|rt| rt.find("msg-9990").is_some());
+    h.rt.frame(0.5);
+    h.rt.frame(0.0);
+    let find = |h: &Harness, wanted: &str| {
+        let elements = h.rt.elements();
+        let found = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some(wanted));
+        found.unwrap().rect
+    };
+    let message = h.state().client().unwrap();
+    let message = message
+        .message(discidium_core::model::MessageId::new(9990))
+        .unwrap()
+        .clone();
+    let [x, y, w, height] = find(&h, &message.formatted.text);
+    let full = h.state().client().unwrap().today().moment(at * 1000).full;
+    assert_eq!(says(&mut h, x + 10.0, y + height / 2.0), Some(full));
+    assert_eq!(says(&mut h, x + w - 2.0, y + height / 2.0), None);
+    let [x, y, w, height] = find(&h, &message.time.label);
+    assert_eq!(
+        says(&mut h, x + w / 2.0, y + height / 2.0),
+        Some(message.time.full)
+    );
 }

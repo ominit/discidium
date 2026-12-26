@@ -1,10 +1,9 @@
 use discidium_core::model::{GuildId, Invite};
 use discidium_core::{Listing, ServerPowers};
-use jiff::ZonedDateTime;
 use rune::{El, Icon, Tx, col, row, text};
 
 use super::{input, person, problem};
-use crate::format::{parse_timestamp_ms, time_label};
+use crate::format::parse_timestamp_ms;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY_STRONG, NAME, Palette, SMALL};
@@ -112,7 +111,7 @@ fn invite_row(invite: &Invite, client: &ClientScreen, guild: GuildId, p: &Palett
     let ends = invite.expires_at.as_deref().and_then(parse_timestamp_ms);
     let ends = ends.map_or_else(
         || "never expires".to_owned(),
-        |at| format!("expires {}", time_label(at, &ZonedDateTime::now())),
+        |at| format!("expires {}", client.today().label(at)),
     );
     let (code, link) = (invite.code.clone(), invite.link());
     row()

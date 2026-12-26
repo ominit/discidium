@@ -1,9 +1,8 @@
 use rune::{
-    Align, Color, Cursor, El, Icon, InlineImage, Side, TextEdit, Tx, auto_grow, col, el, icon, row,
-    text, text_input,
+    Align, Color, Cursor, El, Icon, Side, Tx, auto_grow, col, el, icon, row, text, text_input,
 };
 
-use super::controls::{Tone, button, icon_button, menu, menu_item, spinner};
+use super::controls::{Tone, button, icon_button, menu, menu_item, spinner, with_mentions};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
@@ -11,6 +10,8 @@ use crate::snapshot::ChannelView;
 use crate::state::completion::{Completion, ItemKind};
 use crate::state::files::StagedFile;
 use crate::state::{ClientScreen, Draft, State};
+
+const STATUS: f32 = 24.0;
 
 fn status_line(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let side = match client.characters_left() {
@@ -21,8 +22,8 @@ fn status_line(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El 
     let mut line = row()
         .key("typing")
         .w_full()
-        .h(24.0)
-        .px(4.0)
+        .h(STATUS)
+        .px(8.0)
         .gap(8.0)
         .center_y();
     if client.uploading > 0 {
@@ -106,7 +107,7 @@ fn notice_bar(key: &str, message: &str, p: &Palette) -> El {
     row()
         .key(key.to_owned())
         .w_full()
-        .min_h(48.0)
+        .min_h(super::sidebar::PANEL)
         .px(16.0)
         .py(8.0)
         .gap(12.0)
@@ -292,7 +293,7 @@ fn tray_switch(
     icon_button(key, label, glyph, 28.0, p)
         .role("switch")
         .checked(on)
-        .fill(if on { p.accent } else { p.popover })
+        .fill(p.popover)
         .pin(None, Some(6.0), Some(right), None)
         .on_press(change)
 }
@@ -308,7 +309,11 @@ fn name_switch(file: &StagedFile, p: &Palette) -> El {
     tray_switch(
         format!("file-name-{id}"),
         label,
-        &icons::ID,
+        if hidden {
+            &icons::INCOGNITO
+        } else {
+            &icons::INCOGNITO_OFF
+        },
         (hidden, 74.0),
         p,
         move |s| s.toggle_file_name(id),
@@ -340,28 +345,11 @@ pub(super) fn staged_files(s: &State, files: &[StagedFile], p: &Palette) -> Opti
     })
 }
 
-pub(super) fn pill_images(
-    field: &TextEdit,
-    images: &Images,
-) -> impl Fn(&str) -> Option<InlineImage> + 'static {
-    let emoji: std::collections::HashMap<String, rune::Pixels> = field
-        .pills()
-        .filter_map(|(_, tag)| {
-            let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
-            let url = crate::markdown::Emoji::parse(inner)?.url();
-            Some((tag.to_owned(), images.get(&url)?.pixels().clone()))
-        })
-        .collect();
-    move |tag| {
-        emoji
-            .get(tag)
-            .map(|pixels| InlineImage::new(pixels.clone(), 20.0, 16.0, 4.0))
-    }
-}
+pub(super) const FIELD: &str = "composer";
 
-fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
+fn input(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let field = text_input(&client.composer, BODY)
-        .key("composer")
+        .key(FIELD)
         .label(channel.placeholder.clone())
         .placeholder(channel.placeholder.as_str(), p.faint)
         .color(p.text)
@@ -378,14 +366,24 @@ fn input(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Pale
                 || s.shortcut(event)
         })
         .on_submit(|s: &mut State, _tx| s.send())
-        .pill_inline_image(pill_images(&client.composer, images));
-    auto_grow(field, 1, 12)
+        .on_hover_offset(|s: &mut State, at, tx: &mut Tx| {
+            s.point_in_message_box(at);
+            tx.live_only();
+        })
+        .on_pill_press(|s: &mut State, tag, _press, _tx: &mut Tx| s.press_mention(tag));
+    let field = with_mentions(field, &client.composer, s, p);
+    let most = if client.composer.text.is_empty() {
+        1
+    } else {
+        12
+    };
+    auto_grow(field, 1, most)
 }
 
 fn tools(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let editing = matches!(client.draft, Draft::Edit { .. });
     let ready = !client.composer.text.trim().is_empty() || !client.files.is_empty();
-    let mut tools = row().py(6.0).gap(2.0).center_y();
+    let mut tools = row().py(10.0).gap(2.0).center_y();
     if s.settings.typing_button && !editing {
         tools = tools.child(typing_switch(s.settings.silent_typing, p));
     }
@@ -444,9 +442,10 @@ pub(super) fn attach_menu(client: &ClientScreen, p: &Palette) -> Option<El> {
 
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let images = &s.images;
-    let area = col().w_full().px(16.0);
+    let area = col().w_full().px(8.0).pb(8.0);
+    let quiet = || el().h(STATUS);
     if channel.joinable {
-        return area.pb(24.0).child(
+        return area.child(quiet()).child(
             notice_bar("thread-join-bar", "Join this thread to send messages.", p).child(
                 button("join-thread", "Join thread", Tone::Primary, p)
                     .on_press(|s: &mut State| s.join_thread()),
@@ -454,10 +453,12 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         );
     }
     if let Some(silenced) = &channel.silenced {
-        return area.pb(24.0).child(notice_bar("timed-out", silenced, p));
+        return area
+            .child(quiet())
+            .child(notice_bar("timed-out", silenced, p));
     }
     if !channel.can_send {
-        return area.pb(24.0).child(notice_bar(
+        return area.child(quiet()).child(notice_bar(
             "read-only",
             "You don't have permission to send messages in this channel.",
             p,
@@ -469,24 +470,21 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         .as_ref()
         .filter(|note| note.channel == channel.id)
     {
-        return area
-            .pb(2.0)
-            .child(
-                col()
-                    .key("composer-box")
-                    .w_full()
-                    .radius(10.0)
-                    .fill(p.input)
-                    .border(1.0, p.separator)
-                    .children(draft_bar(client, p))
-                    .child(super::recorder::view(note, p)),
-            )
-            .child(status_line(client, channel, p));
+        return area.child(status_line(client, channel, p)).child(
+            col()
+                .key("composer-box")
+                .w_full()
+                .radius(10.0)
+                .fill(p.input)
+                .border(1.0, p.separator)
+                .children(draft_bar(client, p))
+                .child(super::recorder::view(note, p)),
+        );
     }
     let mut bar = row().w_full().px(8.0).gap(4.0).items_end();
     bar = if (channel.can_attach || channel.can_poll) && !editing {
         bar.child(
-            el().py(6.0).child(
+            el().py(10.0).child(
                 icon_button("attach", "Add to your message", &icons::PLUS, 36.0, p)
                     .on_press(|s: &mut State, tx: &mut Tx| s.open_attach(tx)),
             ),
@@ -500,11 +498,11 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .py(13.5)
-                .child(input(client, channel, images, p)),
+                .py(17.5)
+                .child(input(s, client, channel, p)),
         )
         .child(tools(s, client, channel, p));
-    area.pb(2.0)
+    area.child(status_line(client, channel, p))
         .children(
             client
                 .completion
@@ -524,5 +522,4 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
                 .children(staged_files(s, &client.files, p))
                 .child(bar),
         )
-        .child(status_line(client, channel, p))
 }

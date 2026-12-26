@@ -18,6 +18,8 @@ struct Saved {
     token: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    picture: Option<String>,
 }
 
 const fn kind(bot: bool) -> AccountKind {
@@ -39,6 +41,7 @@ pub fn decode(label: &str, secret: &[u8]) -> Vec<SavedAccount> {
                     token: saved.token,
                 },
                 name: saved.name,
+                picture: saved.picture,
             })
             .collect();
     }
@@ -50,6 +53,7 @@ pub fn decode(label: &str, secret: &[u8]) -> Vec<SavedAccount> {
                 token,
             },
             name: None,
+            picture: None,
         })
         .into_iter()
         .collect()
@@ -58,10 +62,11 @@ pub fn decode(label: &str, secret: &[u8]) -> Vec<SavedAccount> {
 pub fn encode(accounts: Vec<SavedAccount>) -> Vec<u8> {
     let saved: Vec<Saved> = accounts
         .into_iter()
-        .map(|SavedAccount { account, name }| Saved {
-            bot: account.kind == AccountKind::Bot,
-            token: account.token,
-            name,
+        .map(|saved| Saved {
+            bot: saved.account.kind == AccountKind::Bot,
+            token: saved.account.token,
+            name: saved.name,
+            picture: saved.picture,
         })
         .collect();
     serde_json::to_vec(&saved).unwrap_or_default()

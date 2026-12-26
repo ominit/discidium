@@ -101,6 +101,7 @@ fn mentions_become_pills_except_inside_code() {
         role: &|_| None,
         color: &|mentioned| matches!(mentioned, crate::format::Mentioned::Person(_)).then_some(7),
         avatar: &|_| None,
+        today: None,
     };
     let rendered = render_with(
         "hey <@1> see <#2> but `<@1>` and <https://example.com/x>",

@@ -3,6 +3,8 @@ use discidium_model::{ForumTag, ThreadMember};
 
 use super::*;
 
+const HIDDEN_AFTER_MINUTES: u64 = 4_320;
+
 impl Cache {
     pub fn is_joined(&self, thread: ChannelId) -> bool {
         self.joined_threads.contains(&thread)
@@ -26,6 +28,20 @@ impl Cache {
             .collect();
         threads.sort_by_key(|thread| thread.id);
         threads
+    }
+
+    pub fn is_listed(&self, thread: &Channel, now_ms: u64) -> bool {
+        let quiet_after = thread
+            .thread_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.auto_archive_duration)
+            .unwrap_or(HIDDEN_AFTER_MINUTES)
+            .saturating_mul(60_000);
+        let active = thread
+            .last_message_id
+            .map_or_else(|| thread.id.timestamp_ms(), |id| id.timestamp_ms());
+        self.is_joined(thread.id)
+            && (self.mentions(thread.id) > 0 || now_ms.saturating_sub(active) < quiet_after)
     }
 
     pub fn thread_on(&self, message: &Message) -> Option<&Channel> {

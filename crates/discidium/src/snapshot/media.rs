@@ -251,7 +251,7 @@ fn animated_picture(url: &str) -> String {
     out
 }
 
-pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
+pub(super) fn embed_item(embed: &serde_json::Value, names: &Names<'_>) -> Option<EmbedItem> {
     let text = |pointer: &str| {
         embed
             .pointer(pointer)
@@ -268,7 +268,7 @@ pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
                 .filter_map(|field| {
                     let name = field.get("name")?.as_str()?.to_owned();
                     let value = field.get("value")?.as_str()?;
-                    Some((name, markdown::render(value)))
+                    Some((name, markdown::render_with(value, names)))
                 })
                 .collect()
         })
@@ -294,7 +294,8 @@ pub(super) fn embed_item(embed: &serde_json::Value) -> Option<EmbedItem> {
         provider: text("/provider/name"),
         author: text("/author/name"),
         title: text("/title"),
-        description: text("/description").map(|description| markdown::render(&description)),
+        description: text("/description")
+            .map(|description| markdown::render_with(&description, names)),
         fields,
         footer: text("/footer/text"),
         url: text("/url").filter(|url| url.starts_with("https://") || url.starts_with("http://")),

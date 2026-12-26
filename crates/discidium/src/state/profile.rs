@@ -2,8 +2,12 @@ use discidium_core::SendFailure;
 use discidium_core::model::{GuildId, UserId};
 use rune::{TextEdit, Tx};
 
-use super::{ClientScreen, Place, Screen, Spot, State, unix_ms};
+use std::cell::Cell;
+use std::collections::BTreeSet;
+
+use super::{ClientScreen, Place, Pressed, Screen, Spot, State, completion};
 use crate::emoji::Purpose;
+use crate::format::Names;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileTab {
@@ -22,63 +26,105 @@ pub enum Delivery {
     Failed(String),
 }
 
+pub enum Origin {
+    Pressed(Pressed),
+    MemberList(Pressed),
+    MessageBox(Cell<Option<[f32; 4]>>),
+}
+
 pub struct OpenProfile {
     pub user: UserId,
-    pub member_row: Option<f32>,
+    pub from: Origin,
     pub menu: bool,
     pub full: Option<ProfileTab>,
     pub message: TextEdit,
     pub delivery: Delivery,
     second: u64,
+    on_screen: BTreeSet<usize>,
 }
 
 impl OpenProfile {
-    fn new(user: UserId) -> Self {
+    fn new(user: UserId, from: Origin) -> Self {
         Self {
             user,
-            member_row: None,
+            from,
             menu: false,
             full: None,
             message: TextEdit::new(""),
             delivery: Delivery::Idle,
             second: 0,
+            on_screen: BTreeSet::new(),
         }
     }
 }
 
 impl State {
-    pub fn open_profile(&mut self, user: UserId, spot: Spot) {
+    pub fn open_profile(&mut self, user: UserId, from: Pressed) {
         if let Some(client) = self.client_mut() {
-            client.spot = spot;
-            client.show_profile(OpenProfile::new(user));
+            client.show_profile(OpenProfile::new(user, Origin::Pressed(from)));
         }
     }
 
     pub fn open_member(&mut self, user: UserId, tx: &Tx) {
-        let spot = Spot::of(tx);
-        let into_row = tx.press_point().map_or(0.0, |point| point.y);
         if let Some(client) = self.client_mut() {
-            client.spot = spot;
-            client.show_profile(OpenProfile {
-                member_row: Some(spot.y - into_row),
-                ..OpenProfile::new(user)
-            });
+            let from = Origin::MemberList(Pressed::of(tx));
+            client.show_profile(OpenProfile::new(user, from));
         }
+    }
+
+    pub fn point_in_message_box(&mut self, at: Option<usize>) {
+        if let Some(client) = self.client_mut() {
+            client.pointed_text = at;
+        }
+    }
+
+    pub fn press_mention(&mut self, tag: &str) -> bool {
+        let user = completion::inside(tag).and_then(Names::person);
+        let (Some(user), Some(client)) = (user, self.client_mut()) else {
+            return false;
+        };
+        let pointed = client.pointed_text;
+        let pills = client.composer.pills().filter(|(_, id)| *id == tag);
+        let starts =
+            pills.map(|(range, _)| (!pointed.is_some_and(|at| range.contains(&at)), range.start));
+        let Some((_, start)) = starts.min() else {
+            return false;
+        };
+        client.composer.set_caret(start);
+        client.composer.focused = true;
+        client.show_profile(OpenProfile::new(user, Origin::MessageBox(Cell::default())));
+        true
     }
 
     pub fn show_full_profile(&mut self, user: UserId, tab: ProfileTab) {
         let Some(client) = self.client_mut() else {
             return;
         };
+        client.user_card = None;
         match &mut client.profile {
             Some(open) if open.user == user => {
+                if open.full != Some(tab) {
+                    open.on_screen.clear();
+                }
                 open.full = Some(tab);
                 open.menu = false;
             }
             Some(_) | None => client.show_profile(OpenProfile {
                 full: Some(tab),
-                ..OpenProfile::new(user)
+                ..OpenProfile::new(user, Origin::Pressed(Spot::default().into()))
             }),
+        }
+    }
+
+    pub fn activity_on_screen(&mut self, index: usize, on_screen: bool, tx: &mut Tx) {
+        let Some(open) = self.open_profile_mut() else {
+            return;
+        };
+        if on_screen {
+            open.on_screen.insert(index);
+            tx.wake_after(std::time::Duration::ZERO);
+        } else {
+            open.on_screen.remove(&index);
         }
     }
 
@@ -214,14 +260,21 @@ impl ClientScreen {
         }
     }
 
-    pub(super) fn tick_profile(&mut self, own_game: bool, tx: &mut Tx) -> bool {
-        let timed = self.snapshot.profile.as_ref().is_some_and(|profile| {
-            (profile.own && own_game) || profile.playing.iter().any(|item| item.since_ms.is_some())
-        });
-        let Some(open) = self.profile.as_mut().filter(|_| timed) else {
+    pub(super) fn tick_profile(&mut self, own_game: bool, now: u64, tx: &mut Tx) -> bool {
+        let (Some(open), Some(profile)) = (&mut self.profile, &self.snapshot.profile) else {
             return false;
         };
-        let now = unix_ms();
+        let moves = |index: &usize| {
+            if profile.own {
+                own_game
+            } else {
+                let shown = profile.playing.get(*index);
+                shown.is_some_and(|playing| playing.moves_at(open.second * 1000))
+            }
+        };
+        if !open.on_screen.iter().any(moves) {
+            return false;
+        }
         tx.wake_after(std::time::Duration::from_millis(1000 - now % 1000));
         std::mem::replace(&mut open.second, now / 1000) != now / 1000
     }

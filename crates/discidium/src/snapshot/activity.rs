@@ -8,6 +8,7 @@ const LISTENING: u64 = 2;
 const WATCHING: u64 = 3;
 const CUSTOM: u64 = 4;
 const COMPETING: u64 = 5;
+const SPOTIFY_ID: usize = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doing {
@@ -24,8 +25,11 @@ pub struct Playing {
     pub detail: Option<String>,
     pub state: Option<String>,
     pub since_ms: Option<u64>,
+    pub until_ms: Option<u64>,
     pub doing: Doing,
     pub image: Option<String>,
+    pub on_spotify: bool,
+    pub track: Option<String>,
 }
 
 impl Playing {
@@ -35,9 +39,16 @@ impl Playing {
             detail: None,
             state: None,
             since_ms: Some(since_ms),
+            until_ms: None,
             doing: Doing::Playing,
             image: None,
+            on_spotify: false,
+            track: None,
         }
+    }
+
+    pub fn moves_at(&self, now_ms: u64) -> bool {
+        self.since_ms.is_some() && self.until_ms.is_none_or(|until| now_ms < until)
     }
 }
 
@@ -72,16 +83,37 @@ fn words<'a>(activity: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 fn played(activity: &Value) -> Option<Playing> {
+    let doing = doing(activity)?;
+    let on_spotify = doing == Doing::Listening && is_spotify(activity);
     Some(Playing {
         name: words(activity, "name")?.to_owned(),
         detail: words(activity, "details").map(str::to_owned),
         state: words(activity, "state").map(str::to_owned),
-        since_ms: activity
-            .pointer("/timestamps/start")
-            .and_then(|start| start.as_u64().or_else(|| start.as_str()?.parse().ok())),
-        doing: doing(activity)?,
+        since_ms: timestamp(activity, "/timestamps/start"),
+        until_ms: timestamp(activity, "/timestamps/end"),
+        doing,
         image: picture(activity),
+        on_spotify,
+        track: words(activity, "sync_id")
+            .filter(|id| on_spotify && is_track(id))
+            .map(|id| format!("https://open.spotify.com/track/{id}")),
     })
+}
+
+fn timestamp(activity: &Value, pointer: &str) -> Option<u64> {
+    let at = activity.pointer(pointer)?;
+    at.as_u64().or_else(|| at.as_str()?.parse().ok())
+}
+
+fn is_spotify(activity: &Value) -> bool {
+    ["/party/id", "/assets/large_image"]
+        .into_iter()
+        .filter_map(|pointer| activity.pointer(pointer)?.as_str())
+        .any(|value| value.starts_with("spotify:"))
+}
+
+fn is_track(id: &str) -> bool {
+    id.len() == SPOTIFY_ID && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn picture(activity: &Value) -> Option<String> {

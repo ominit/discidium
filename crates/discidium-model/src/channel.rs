@@ -224,6 +224,8 @@ pub struct ThreadMetadata {
     pub archived: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_archive_duration: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

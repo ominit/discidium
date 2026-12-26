@@ -22,6 +22,7 @@ pub struct UserSettings {
     pub custom_status_expires_ms: Option<u64>,
     pub has_status: bool,
     pub status: Option<Status>,
+    pub status_expires_ms: Option<u64>,
     pub allows_recording: Option<bool>,
     pub saved_status: SavedStatus,
 }
@@ -39,6 +40,8 @@ impl UserSettings {
                 .as_ref()
                 .and_then(|status| status.status.as_ref())
                 .and_then(|status| Status::from_name(&status.value)),
+            status_expires_ms: Some(saved_status.status_expires_at_ms)
+                .filter(|expires| *expires > 0),
             custom_status_expires_ms: custom
                 .map(|custom| custom.expires_at_ms)
                 .filter(|expires| *expires > 0),
@@ -75,6 +78,7 @@ impl UserSettings {
         if newer.has_status {
             self.has_status = true;
             self.status = newer.status;
+            self.status_expires_ms = newer.status_expires_ms;
             self.custom_status = newer.custom_status;
             self.custom_status_expires_ms = newer.custom_status_expires_ms;
             self.saved_status = newer.saved_status;
@@ -96,6 +100,7 @@ impl UserSettings {
                 value: name.to_owned(),
             });
         }
+        status.status_expires_at_ms = self.status_expires_ms.unwrap_or_default();
         let saved = status
             .custom_status
             .as_ref()
@@ -187,6 +192,7 @@ impl From<LegacyUserSettings> for UserSettings {
             custom_status_expires_ms: None,
             has_status: true,
             status: None,
+            status_expires_ms: None,
             saved_status: SavedStatus::default(),
         }
     }
@@ -235,6 +241,8 @@ mod proto {
         pub expires_at_ms: u64,
         #[prost(fixed64, tag = "5")]
         pub created_at_ms: u64,
+        #[prost(message, optional, tag = "6")]
+        pub label: Option<StringValue>,
     }
 
     #[derive(Clone, PartialEq, Eq, prost::Message)]

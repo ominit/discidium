@@ -6,7 +6,7 @@ use super::*;
 
 const LOUNGE: ChannelId = ChannelId::new(2201);
 
-fn in_lounge() -> Harness {
+pub(super) fn in_lounge() -> Harness {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("guild-2000");
@@ -20,7 +20,7 @@ fn in_lounge() -> Harness {
     h
 }
 
-fn voice_states(rt: &Runtime<State>) -> Vec<serde_json::Value> {
+pub(super) fn voice_states(rt: &Runtime<State>) -> Vec<serde_json::Value> {
     let sent = rt.state.backend.replay.as_ref().unwrap().sent();
     sent.into_iter()
         .filter(|payload| payload["op"] == 4)
@@ -30,15 +30,26 @@ fn voice_states(rt: &Runtime<State>) -> Vec<serde_json::Value> {
 
 #[test]
 fn clicking_a_voice_channel_joins_it() {
-    let mut h = in_lounge();
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    let says = |h: &Harness, wanted: &str| h.texts().iter().any(|text| text == wanted);
+    h.click("channel-2201");
+    assert!(says(&h, "Connecting"));
+    h.frames_until(|rt| {
+        let call = rt.state.call_here();
+        call.is_some_and(|call| call.status == Status::Connected)
+    });
+    h.rt.frame(0.0);
+    assert!(!says(&h, "Connecting"));
     assert_eq!(h.state().client().unwrap().channel, Some(LOUNGE));
-    assert!(h.texts().iter().any(|text| text == "Voice connected"));
-    assert!(h.texts().iter().any(|text| text == "Lounge in Rust Corner"));
-    h.frames_until(|rt| rt.find("caller-1000").is_some());
-    assert!(h.rt.find("caller-1002").is_some());
+
+    assert!(h.texts().iter().any(|text| text == "Lounge / Rust Corner"));
+    h.frames_until(|rt| rt.find("tile-camera-1000").is_some());
+    assert!(h.rt.find("tile-camera-1002").is_some());
     h.click("channel-2201");
     h.click("leave-call");
-    h.frames_until(|rt| rt.find("caller-1000").is_none());
+    h.frames_until(|rt| rt.find("tile-camera-1000").is_none());
     assert!(h.rt.find("call-strip").is_none());
     assert!(h.rt.find("join-voice").is_some());
     h.frames_until(|rt| voice_states(rt).len() == 2);
@@ -56,6 +67,7 @@ fn the_chat_button_opens_the_channel_without_joining() {
     h.click("guild-2000");
     h.click("chat-2201");
     h.frames_until(|rt| rt.state.client().unwrap().channel == Some(LOUNGE));
+    assert!(h.rt.find("chat-panel").is_some());
     assert!(h.state().call().is_none());
     assert!(voice_states(&h.rt).is_empty());
 }
@@ -116,7 +128,7 @@ fn shows_who_is_talking() {
 #[test]
 fn each_person_has_their_own_volume() {
     let mut h = in_lounge();
-    h.click("caller-1002");
+    h.click("name-camera-1002");
     h.frames_until(|rt| rt.find("profile-volume").is_some());
     h.click("profile-volume");
     let volume = h.state().volume_of(UserId::new(1002));

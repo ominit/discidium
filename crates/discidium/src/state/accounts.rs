@@ -1,17 +1,28 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use discidium_core::model::gateway::Event;
-use discidium_core::model::{ChannelId, GuildId};
-use discidium_core::{Account, ClientEvent, ConnectionState, SessionId};
+use discidium_core::model::{ChannelId, GuildId, UserSettings};
+use discidium_core::{Account, AccountKind, ClientEvent, ConnectionState, SessionId};
 
 use super::{ClientScreen, Screen, State, Unsent};
-use crate::snapshot::Place;
+use crate::images::AVATAR_PT;
+use crate::snapshot::{AVATAR_SIZE, Place};
 use crate::{keychain, notify};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedAccount {
     pub account: Account,
     pub name: Option<String>,
+    pub picture: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownAccount {
+    pub parked: Option<usize>,
+    pub name: String,
+    pub picture: Option<String>,
+    pub seed: u64,
+    pub bot: bool,
 }
 
 pub(super) struct Kept {
@@ -20,6 +31,7 @@ pub(super) struct Kept {
     last_channels: BTreeMap<GuildId, ChannelId>,
     open_folders: BTreeSet<i64>,
     drafts: BTreeMap<ChannelId, Unsent>,
+    bot_settings: Option<UserSettings>,
 }
 
 pub(super) struct Parked {
@@ -41,12 +53,15 @@ impl ClientScreen {
                 token: self.token.clone(),
             },
             name: self.name.clone(),
+            picture: self.picture.clone(),
         }
     }
 
     fn set_aside(mut self) -> Parked {
         let (place, channel) = (self.place, self.channel);
         self.leave_channel();
+        let bot_settings = (self.session.kind() == AccountKind::Bot)
+            .then(|| self.session.cache().settings().clone());
         Parked {
             saved: self.saved(),
             kept: Some(Kept {
@@ -55,6 +70,7 @@ impl ClientScreen {
                 last_channels: self.last_channels,
                 open_folders: self.open_folders,
                 drafts: self.drafts,
+                bot_settings,
             }),
         }
     }
@@ -67,6 +83,9 @@ impl ClientScreen {
         self.open_folders = kept.open_folders;
         self.drafts = kept.drafts;
         self.place = kept.place;
+        if let Some(settings) = kept.bot_settings {
+            self.session.keep_settings(settings);
+        }
         let cache = self.session.cache();
         let channel = kept
             .channel
@@ -78,16 +97,19 @@ impl ClientScreen {
         }
     }
 
-    pub(super) fn learn_name(&mut self) -> bool {
-        let name = self
-            .session
-            .cache()
-            .me()
-            .map(|me| me.display_name().to_owned());
-        let changed = name.is_some() && name != self.name;
-        if changed {
-            self.name = name;
-        }
+    pub(super) fn learn_face(&mut self) -> bool {
+        let face = self.session.cache().me().map(|me| {
+            (
+                Some(me.display_name().to_owned()),
+                me.avatar_url(AVATAR_SIZE),
+            )
+        });
+        let Some((name, picture)) = face else {
+            return false;
+        };
+        let changed = name != self.name || picture != self.picture;
+        self.name = name;
+        self.picture = picture;
         changed
     }
 }
@@ -97,14 +119,71 @@ impl State {
         self.client().into_iter().chain(self.behind.as_deref())
     }
 
-    pub fn other_accounts(&self) -> impl Iterator<Item = Option<String>> {
-        self.parked.iter().map(|other| {
-            other.saved.name.clone().or_else(|| {
-                let id = other.saved.account.user_id()?;
-                let cache = self.client()?.session.cache();
-                cache.user(id).map(|user| user.display_name().to_owned())
-            })
-        })
+    pub fn accounts(&self) -> Vec<KnownAccount> {
+        let current = self.client().map(|client| (None, client.saved()));
+        let parked = self.parked.iter().enumerate();
+        current
+            .into_iter()
+            .chain(parked.map(|(index, other)| (Some(index), other.saved.clone())))
+            .map(|(parked, saved)| self.recognise(parked, saved))
+            .collect()
+    }
+
+    fn recognise(&self, parked: Option<usize>, saved: SavedAccount) -> KnownAccount {
+        let SavedAccount {
+            account,
+            mut name,
+            mut picture,
+        } = saved;
+        let me = || Some(self.client()?.session.cache().me()?.id);
+        let id = account
+            .user_id()
+            .or_else(|| parked.is_none().then(me).flatten());
+        if name.is_none()
+            && let Some(client) = self.client()
+            && let Some(user) = id.and_then(|id| client.session.cache().user(id).cloned())
+        {
+            name = Some(user.display_name().to_owned());
+            picture = user.avatar_url(AVATAR_SIZE);
+        }
+        KnownAccount {
+            parked,
+            name: name.unwrap_or_else(|| "Another account".to_owned()),
+            picture,
+            seed: id.map_or(0, discidium_core::model::UserId::get),
+            bot: account.kind == AccountKind::Bot,
+        }
+    }
+
+    pub(super) fn account_pictures(&self) -> Vec<(String, f32)> {
+        let shown = self
+            .client()
+            .is_some_and(|client| client.user_card.is_some() || client.managing_accounts);
+        if !shown {
+            return Vec::new();
+        }
+        self.accounts()
+            .into_iter()
+            .filter_map(|account| Some((account.picture?, AVATAR_PT)))
+            .collect()
+    }
+
+    pub fn manage_accounts(&mut self, open: bool) {
+        if let Some(client) = self.client_mut() {
+            client.user_card = None;
+            client.managing_accounts = open;
+        }
+    }
+
+    pub fn log_out_of(&mut self, parked: Option<usize>) {
+        match parked {
+            None => self.logout(),
+            Some(index) if index < self.parked.len() => {
+                self.parked.remove(index);
+                self.save_accounts();
+            }
+            Some(_) => {}
+        }
     }
 
     pub(super) fn has_other_accounts(&self) -> bool {
@@ -151,7 +230,9 @@ impl State {
         if let ClientEvent::Gateway(gateway) = event
             && let Event::MessageCreate(message) = gateway.as_ref()
             && notifications
-            && let Some(alert) = notify::alert_for(&client.session.cache(), message)
+            && !client.is_undisturbed()
+            && let Some(alert) =
+                notify::alert_for(&client.session.cache(), message, &client.today())
         {
             notify::post(alert);
         }
@@ -164,7 +245,7 @@ impl State {
                 client.connected_once = true;
                 client.pick_up();
                 client.load_open_channel();
-                if client.learn_name() || std::mem::take(&mut client.save_on_connect) {
+                if client.learn_face() || std::mem::take(&mut client.save_on_connect) {
                     self.save_accounts();
                 }
                 self.report_presence();
@@ -181,7 +262,8 @@ impl State {
 
     pub fn add_account(&mut self) {
         if let Screen::Client(mut current) = std::mem::replace(&mut self.screen, Screen::Starting) {
-            current.status_menu = false;
+            current.user_card = None;
+            current.managing_accounts = false;
             self.behind = Some(current);
         }
         self.show_login(None);

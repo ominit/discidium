@@ -1,4 +1,5 @@
 use discidium_replay::Recording;
+use rune::HourCycle;
 
 use super::*;
 use crate::demo;
@@ -9,7 +10,7 @@ fn snapshot(place: Place, channel: Option<u64>) -> Snapshot {
         &cache,
         &Focus::at(place, channel.map(ChannelId::new)),
         Instant::now(),
-        &ZonedDateTime::now(),
+        &Today::now(HourCycle::H24),
     )
 }
 
@@ -90,7 +91,7 @@ fn consecutive_messages_from_one_author_share_a_header() {
         &cache,
         &Focus::at(Place::Guild(GuildId::new(2000)), Some(channel)),
         Instant::now(),
-        &ZonedDateTime::now(),
+        &Today::now(HourCycle::H24),
     )
     .channel
     .unwrap();
@@ -226,7 +227,7 @@ fn read_only_channels_block_the_composer() {
             &cache,
             &Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(id))),
             Instant::now(),
-            &ZonedDateTime::now(),
+            &Today::now(HourCycle::H24),
         )
         .channel
         .unwrap()
@@ -255,7 +256,7 @@ fn describes_system_messages_and_stickers() {
         &cache,
         &Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(2101))),
         Instant::now(),
-        &ZonedDateTime::now(),
+        &Today::now(HourCycle::H24),
     )
     .channel
     .unwrap();
@@ -309,7 +310,7 @@ fn marks_new_messages_mentions_and_role_colors() {
             ..Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(2101)))
         },
         Instant::now(),
-        &ZonedDateTime::now(),
+        &Today::now(HourCycle::H24),
     )
     .channel
     .unwrap();
@@ -381,7 +382,7 @@ fn voice_channels_list_who_is_connected() {
         .iter()
         .map(|user| (user.name.as_str(), user.muted, user.streaming))
         .collect();
-    assert_eq!(voice, [("Ada", true, false), ("Grace", false, true)]);
+    assert_eq!(voice, [("Grace", false, true), ("Ada", true, false)]);
 }
 
 #[test]
@@ -391,7 +392,7 @@ fn embeds_keep_their_images_and_links() {
         "title": "Release notes",
         "url": "https://example.com/notes",
         "thumbnail": {"url": "https://example.com/t.png", "proxy_url": "https://media.example.com/t.png", "width": 400, "height": 400},
-    }))
+    }), &Names::none())
     .unwrap();
     assert_eq!(rich.url.as_deref(), Some("https://example.com/notes"));
     let thumbnail = rich.thumbnail.unwrap();
@@ -402,11 +403,14 @@ fn embeds_keep_their_images_and_links() {
     );
     assert!(!rich.media_only);
 
-    let picture = embed_item(&serde_json::json!({
-        "type": "image",
-        "url": "https://example.com/cat.png",
-        "thumbnail": {"url": "https://example.com/cat.png", "width": 2000, "height": 1000},
-    }))
+    let picture = embed_item(
+        &serde_json::json!({
+            "type": "image",
+            "url": "https://example.com/cat.png",
+            "thumbnail": {"url": "https://example.com/cat.png", "width": 2000, "height": 1000},
+        }),
+        &Names::none(),
+    )
     .unwrap();
     assert!(picture.media_only);
     assert!(
@@ -415,7 +419,7 @@ fn embeds_keep_their_images_and_links() {
             .is_some_and(|preview| preview.width <= 400)
     );
 
-    assert!(embed_item(&serde_json::json!({"type": "image", "thumbnail": {"url": "http://insecure.example.com/x.png", "width": 1, "height": 1}})).is_none());
+    assert!(embed_item(&serde_json::json!({"type": "image", "thumbnail": {"url": "http://insecure.example.com/x.png", "width": 1, "height": 1}}), &Names::none()).is_none());
 }
 
 #[test]
@@ -427,7 +431,7 @@ fn a_thread_opens_with_the_message_it_started_from() {
             cache,
             &Focus::at(Place::Guild(GuildId::new(2000)), Some(ChannelId::new(2110))),
             Instant::now(),
-            &ZonedDateTime::now(),
+            &Today::now(HourCycle::H24),
         )
         .channel
         .unwrap()
@@ -503,7 +507,7 @@ fn an_ended_poll_names_its_winner() {
         cache.apply(&event.unwrap());
         let place = Place::Guild(GuildId::new(2000));
         let focus = Focus::at(place, Some(ChannelId::new(2101)));
-        let view = build(&cache, &focus, Instant::now(), &ZonedDateTime::now());
+        let view = build(&cache, &focus, Instant::now(), &Today::now(HourCycle::H24));
         view.channel.unwrap().messages.pop().unwrap().content
     };
     assert_eq!(

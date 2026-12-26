@@ -81,15 +81,60 @@ fn the_card_stays_put_while_it_fills_in() {
 }
 
 #[test]
-fn from_a_message_the_card_opens_to_the_right_of_the_click() {
+fn from_a_message_the_card_opens_beside_the_name_wherever_it_is_clicked() {
     let mut h = members();
     h.rt.core_mut().set_viewport((1200.0, 760.0), 1.0);
-    h.rt.frame(0.5);
-    let (x, _) = h.rt.find("author-3005").unwrap();
-    h.click("author-3005");
-    h.rt.frame(0.5);
-    let left = rect(&h, "profile")[0];
-    assert!(left > x && left < x + 20.0, "{left} beside {x}");
+    for key in ["author-3005", "avatar-3005"] {
+        for across in [0.05, 0.5, 0.95] {
+            click_at(&mut h, key, across);
+            let [x, y, w, _] = rect(&h, key);
+            let [left, top, _, height] = rect(&h, "profile");
+            assert!(
+                (left - (x + w + GAP)).abs() < 0.6,
+                "{left} beside {x} + {w}"
+            );
+            let lowest = 760.0 - GAP - height;
+            assert!((top - y.min(lowest)).abs() < 0.6, "{top} level with {y}");
+            h.change(State::close_profile);
+        }
+    }
+}
+
+#[test]
+fn a_mention_in_the_message_box_opens_the_card_above_itself() {
+    let mut h = members();
+    h.click("composer");
+    for typed in ["@gr", "or @gr"] {
+        h.rt.key(KeyEvent {
+            key: Key::Text(typed.into()),
+            mods: Mods::default(),
+        });
+        h.frames_until(|rt| rt.find("completion-0").is_some());
+        h.rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        });
+        h.rt.frame(0.5);
+    }
+    let [left, top, ..] = rect(&h, "composer");
+    let mut lefts = std::collections::BTreeSet::new();
+    for step in 0_u8..40 {
+        let (x, y) = (left + f32::from(step) * 5.0, top + 10.0);
+        h.rt.pointer_move(x, y);
+        h.rt.pointer_down(x, y);
+        h.rt.pointer_up(x, y);
+        h.rt.frame(0.5);
+        if h.rt.find("profile").is_none() {
+            continue;
+        }
+        let [card, y, _, height] = rect(&h, "profile");
+        assert!(card <= x + 0.6, "{card} starts at the mention under {x}");
+        assert!(y + height <= top, "above the message box");
+        lefts.insert(format!("{card:.0}"));
+        h.change(State::close_profile);
+        h.rt.frame(0.5);
+    }
+    assert_eq!(lefts.len(), 2, "one place for each mention: {lefts:?}");
 }
 
 #[test]
@@ -99,11 +144,11 @@ fn a_click_near_the_right_edge_flips_the_card() {
         x: 1100.0,
         y: 740.0,
     };
-    h.change(|state| state.open_profile(ADA, spot));
+    h.change(|state| state.open_profile(ADA, spot.into()));
     h.rt.frame(0.5);
     let [x, y, w, height] = rect(&h, "profile");
     assert!(x + w < spot.x && x + w > spot.x - 20.0);
-    assert!(y >= 0.0 && y + height <= 760.0);
+    assert!(y >= 0.0 && y + height <= 760.0 - GAP + 0.6);
 }
 
 #[test]
@@ -304,7 +349,7 @@ fn the_picture_and_the_mutual_line_open_the_full_profile() {
 fn the_demo_draws_its_own_pictures() {
     let mut h = Harness::with_pictures();
     h.frames_until(connected);
-    h.change(|state| state.open_profile(ADA, Spot::default()));
+    h.change(|state| state.open_profile(ADA, Spot::default().into()));
     h.frames_until(|rt| {
         let profile = rt.state.client().unwrap().snapshot.profile.as_ref();
         profile.is_some_and(|profile| {
@@ -334,7 +379,7 @@ fn a_bot_gets_the_card_without_friends_or_blocking() {
     h.change(|state| state.sign_in(AccountKind::Bot, "bot".to_owned()));
     h.frames_until(connected);
     h.click("guild-2000");
-    h.change(|state| state.open_profile(ADA, Spot::default()));
+    h.change(|state| state.open_profile(ADA, Spot::default().into()));
     loaded(&mut h);
     h.rt.frame(0.5);
     assert!(h.rt.find("profile-message").is_some());

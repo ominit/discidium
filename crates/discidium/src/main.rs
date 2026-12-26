@@ -2,6 +2,7 @@
 
 mod activity;
 mod captcha;
+mod clock;
 mod cookies;
 #[cfg(test)]
 mod demo;
@@ -27,6 +28,7 @@ mod setup;
 mod shortcodes;
 mod snapshot;
 mod state;
+mod submenus;
 mod switcher;
 mod view;
 mod web_app;

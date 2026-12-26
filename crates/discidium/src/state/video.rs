@@ -2,35 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use discidium_audio::Engine;
 use discidium_core::model::UserId;
-use discidium_core::voice::{Camera, Frame, Heard};
-use discidium_core::{CallAudio, Feed, StreamStage, StreamState};
+use discidium_core::voice::{Frame, Heard};
+use discidium_core::{CallAudio, Feed, StreamState};
 use rune::NativeSurface;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::stage::Tile;
 use super::*;
 use crate::screens::Wall;
 use crate::snapshot::{ChannelItem, VoiceUser};
 
-pub const STAGE_SHARE: f32 = 0.75;
-pub const GAP: f32 = 8.0;
-const WIDE: f32 = 16.0 / 9.0;
-const STRIP: (f32, f32) = (144.0, 81.0);
-const SMALLEST: (f32, f32) = (160.0, 90.0);
-const LOWEST: f32 = 140.0;
-const CONTROLS: f32 = 44.0;
-const AROUND: f32 = 104.0;
-const CHIPS: f32 = 40.0;
-const MANY_CHIPS: f32 = 80.0;
-const FEW: usize = 4;
-const USUAL_ROOM: (f32, f32) = (600.0, 600.0);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Showing {
-    Loading,
-    Playing,
-    Paused,
-    Over(StreamStage),
-}
+pub const CHANNELS: &str = "channels";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Room {
@@ -47,39 +29,15 @@ impl From<&ChannelItem> for Room {
     }
 }
 
-struct Gathering<'a> {
-    client: &'a ClientScreen,
-    channel: ChannelId,
-    people: &'a [VoiceUser],
-    missing: usize,
-}
-
-#[derive(Clone, Debug)]
-pub struct Tile {
-    pub feed: Feed,
-    pub name: String,
-    pub muted: bool,
-    pub deafened: bool,
-    pub showing: Showing,
-    pub size: (f32, f32),
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Scene {
-    pub focused: Option<Tile>,
-    pub tiles: Vec<Tile>,
-    pub chips: f32,
-}
-
 #[derive(Default)]
 pub struct Viewer {
     wall: Arc<Wall>,
-    focused: Option<Feed>,
+    pub(super) focused: Option<Feed>,
     full_screen: bool,
     window_full: bool,
+    channels_at: f32,
     scrolled_away: BTreeSet<Feed>,
     measured: BTreeMap<Feed, (f32, f32)>,
-    room: Option<(f32, f32)>,
     news: u64,
 }
 
@@ -105,45 +63,8 @@ fn pixels((width, height): (f32, f32), scale: f32) -> f64 {
     f64::from(width * scale) * f64::from(height * scale)
 }
 
-fn largest_tile(count: usize, (width, height): (f32, f32)) -> (f32, f32) {
-    let count = u16::try_from(count).unwrap_or(u16::MAX);
-    let best = (1..=count.min(8))
-        .map(|columns| {
-            let rows = count.div_ceil(columns);
-            let share =
-                |room: f32, parts: u16| (room - GAP * f32::from(parts - 1)) / f32::from(parts);
-            share(width, columns).min(share(height, rows) * WIDE)
-        })
-        .fold(SMALLEST.0, f32::max)
-        .floor();
-    (best, (best / WIDE).floor())
-}
-
 impl State {
-    fn call_room(&self) -> Option<Gathering<'_>> {
-        let call = self.call_here()?;
-        let client = self.client()?;
-        if call.guild.is_some() {
-            let mut channels = client.snapshot.channels.iter();
-            let item = channels.find(|channel| channel.id == call.channel)?;
-            return Some(Gathering {
-                client,
-                channel: item.id,
-                people: &item.voice,
-                missing: 0,
-            });
-        }
-        let shown = client.snapshot.channel.as_ref()?;
-        let private = shown.call.as_ref().filter(|_| shown.id == call.channel)?;
-        Some(Gathering {
-            client,
-            channel: shown.id,
-            people: &private.people,
-            missing: private.ringing.len() + private.away.len(),
-        })
-    }
-
-    fn is_me(client: &ClientScreen, user: UserId) -> bool {
+    pub(super) fn is_me(client: &ClientScreen, user: UserId) -> bool {
         client.snapshot.me.as_ref().is_some_and(|me| me.id == user)
     }
 
@@ -190,115 +111,8 @@ impl State {
             .is_some_and(|stream| stream.owner == user && !stream.stage.is_over())
     }
 
-    fn showing(&self, client: &ClientScreen, feed: Feed) -> Showing {
-        let lit = self.viewer.wall.picture(feed).is_some();
-        let playing = if lit {
-            Showing::Playing
-        } else {
-            Showing::Loading
-        };
-        match feed {
-            Feed::Camera(user) => match client.session.camera(user) {
-                Some(Camera::Paused) => Showing::Paused,
-                Some(Camera::On | Camera::Off) | None => playing,
-            },
-            Feed::Stream(_) => match client.session.stream().map(|stream| stream.stage) {
-                Some(StreamStage::Live) => playing,
-                Some(StreamStage::Paused) => Showing::Paused,
-                Some(StreamStage::Asking | StreamStage::Connecting) | None => Showing::Loading,
-                Some(stage) => Showing::Over(stage),
-            },
-        }
-    }
-
-    pub fn scene(&self) -> Option<Scene> {
-        let Gathering {
-            client,
-            channel,
-            people,
-            missing,
-        } = self.call_room()?;
-        if client.channel != Some(channel) || !client.session.capabilities().video {
-            return None;
-        }
-        let stream = client.session.stream().map(|stream| {
-            let user = people.iter().find(|user| user.id == stream.owner);
-            let name = user.map_or_else(|| "The stream".to_owned(), |user| user.name.clone());
-            (Feed::Stream(stream.owner), name, None)
-        });
-        let cameras = people
-            .iter()
-            .filter(|user| user.camera && !Self::is_me(client, user.id))
-            .map(|user| (Feed::Camera(user.id), user.name.clone(), Some(user)));
-        let mut tiles: Vec<Tile> = stream
-            .into_iter()
-            .chain(cameras)
-            .map(|(feed, name, user)| Tile {
-                feed,
-                name,
-                muted: user.is_some_and(|user| user.muted),
-                deafened: user.is_some_and(|user| user.deafened),
-                showing: self.showing(client, feed),
-                size: STRIP,
-            })
-            .collect();
-        if tiles.is_empty() {
-            return None;
-        }
-        let hidden = people.iter().filter(|user| {
-            let camera = Feed::Camera(user.id);
-            tiles.iter().all(|tile| tile.feed != camera)
-        });
-        let chips = match hidden.count() + missing {
-            0 => 0.0,
-            count if count <= FEW => CHIPS,
-            _ => MANY_CHIPS,
-        };
-        let (width, height) = self.viewer.room.unwrap_or(USUAL_ROOM);
-        let (width, height) = (width - 2.0 * 16.0, height * STAGE_SHARE - AROUND - chips);
-        let focused = self
-            .viewer
-            .focused
-            .and_then(|focused| tiles.iter().position(|tile| tile.feed == focused))
-            .map(|index| tiles.remove(index));
-        let Some(mut focused) = focused else {
-            let size = largest_tile(tiles.len(), (width, height));
-            for tile in &mut tiles {
-                tile.size = size;
-            }
-            return Some(Scene {
-                focused: None,
-                tiles,
-                chips,
-            });
-        };
-        let mut tall = match focused.feed {
-            Feed::Stream(_) => height - CONTROLS,
-            Feed::Camera(_) => height,
-        };
-        let strip = STRIP.1 + GAP;
-        if tall - strip < LOWEST {
-            tiles.clear();
-        }
-        if !tiles.is_empty() {
-            tall -= strip;
-        }
-        for tile in &mut tiles {
-            tile.size = STRIP;
-        }
-        focused.size = (width, tall.max(SMALLEST.1));
-        Some(Scene {
-            focused: Some(focused),
-            tiles,
-            chips,
-        })
-    }
-
-    pub fn full_screen(&self) -> Option<Tile> {
-        self.viewer
-            .full_screen
-            .then(|| self.scene()?.focused)
-            .flatten()
+    pub const fn is_full_screen(&self) -> bool {
+        self.viewer.full_screen
     }
 
     pub fn picture(&self, feed: Feed) -> Option<NativeSurface> {
@@ -309,17 +123,18 @@ impl State {
         let covered = self
             .client()
             .is_none_or(|client| client.settings.is_some() || client.is_locked());
-        let Some(scene) = self.scene().filter(|_| !covered) else {
+        let Some(scene) = self
+            .scene()
+            .filter(|_| !covered && !self.chat_covers_stage())
+        else {
             return BTreeMap::new();
         };
         let wanted = |tile: &Tile| {
             let size = self.viewer.measured.get(&tile.feed).unwrap_or(&tile.size);
-            let watchable = !matches!(tile.showing, Showing::Over(_));
-            watchable.then(|| (tile.feed, pixels(*size, scale)))
+            tile.showing
+                .is_video()
+                .then(|| (tile.feed, pixels(*size, scale)))
         };
-        if self.viewer.full_screen {
-            return scene.focused.iter().filter_map(wanted).collect();
-        }
         scene
             .focused
             .iter()
@@ -348,19 +163,18 @@ impl State {
         } else if let Some((client, _)) = self.call() {
             client.session.show_feeds(&BTreeMap::new());
         }
-        if self.viewer.full_screen && self.full_screen().is_none() {
+        if self.viewer.full_screen && self.scene().is_none() {
             self.viewer.full_screen = false;
         }
         if self.viewer.window_full != self.viewer.full_screen {
             self.viewer.window_full = self.viewer.full_screen;
             tx.set_full_screen(self.viewer.full_screen);
+            if !self.viewer.full_screen {
+                tx.scroll_to_instant(CHANNELS, 0.0, self.viewer.channels_at);
+            }
         }
         let news = self.viewer.wall.news();
         std::mem::replace(&mut self.viewer.news, news) != news
-    }
-
-    pub fn measure_room(&mut self, width: f32, height: f32) {
-        self.viewer.room = Some((width, height));
     }
 
     pub fn measure_tile(&mut self, feed: Feed, width: f32, height: f32) {
@@ -379,13 +193,27 @@ impl State {
         self.viewer.scrolled_away.clear();
         self.viewer.measured.clear();
         self.viewer.focused = (self.viewer.focused != Some(feed)).then_some(feed);
-        self.viewer.full_screen = false;
     }
 
-    pub fn toggle_full_screen(&mut self, feed: Feed) {
+    pub const fn keep_channels_place(&mut self, at: f32) {
+        if !self.viewer.full_screen {
+            self.viewer.channels_at = at;
+        }
+    }
+
+    pub fn toggle_full_screen(&mut self) {
         self.viewer.measured.clear();
-        self.viewer.focused = Some(feed);
+        self.viewer.scrolled_away.clear();
         self.viewer.full_screen = !self.viewer.full_screen;
+    }
+
+    pub fn fill_screen_with(&mut self, feed: Feed) {
+        if self.viewer.full_screen {
+            self.leave_full_screen();
+        } else {
+            self.viewer.focused = Some(feed);
+            self.toggle_full_screen();
+        }
     }
 
     pub(super) fn leave_full_screen(&mut self) -> bool {
@@ -444,6 +272,3 @@ impl State {
         session.show_video_on(Arc::clone(&self.viewer.wall) as _);
     }
 }
-
-#[cfg(test)]
-mod tests;

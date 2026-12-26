@@ -3,13 +3,16 @@ use rune::{Cursor, El, Icon, col, el, icon, row, text};
 mod profile;
 mod voice;
 
-use super::controls::{Face, Tone, button, divider, face, icon_button, strong, switch};
+use super::controls::{
+    Face, Tone, button, divider, face, icon_button, radio, section, strong, switch,
+};
 use super::window::{self, Window, tab};
+use crate::clock::{TimeFormat, Today};
 use crate::format::masked;
 use crate::icons;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::settings::Settings;
-use crate::state::{ClientScreen, SettingsPage, State};
+use crate::state::{ClientScreen, SettingsPage, State, unix_ms};
 
 const PAGES: [(SettingsPage, &str, &str, &Icon); 8] = [
     (
@@ -271,6 +274,37 @@ fn toggles(s: &State, items: &[Toggle], p: &Palette) -> El {
     page
 }
 
+fn time_format(s: &State, p: &Palette) -> El {
+    let now = unix_ms();
+    let choices = [
+        ("time-system", "Same as the system", TimeFormat::System),
+        ("time-12", "12-hour", TimeFormat::TwelveHours),
+        ("time-24", "24-hour", TimeFormat::TwentyFourHours),
+    ];
+    col()
+        .w_full()
+        .pt(8.0)
+        .pb(8.0)
+        .role("radiogroup")
+        .label("Time format")
+        .child(section("Time format", p))
+        .children(choices.map(|(key, name, format)| {
+            let clock = Today::now(format.hours(s.system_hours.get())).clock(now);
+            let chosen = s.settings.time_format == format;
+            radio(key, &format!("{name} ({clock})"), chosen, p).on_press(move |s: &mut State| {
+                s.change_settings(|settings| settings.time_format = format);
+            })
+        }))
+}
+
+fn appearance(s: &State, p: &Palette) -> El {
+    col()
+        .w_full()
+        .child(time_format(s, p))
+        .child(divider(p))
+        .child(toggles(s, &APPEARANCE, p))
+}
+
 fn option(
     key: &str,
     label: &str,
@@ -368,7 +402,7 @@ fn account(client: &ClientScreen, p: &Palette) -> El {
 const DND_IDLE: Toggle = Toggle {
     key: "dnd-idle",
     title: "Do not disturb, idle when away",
-    detail: "Shows Do Not Disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.",
+    detail: "Shows do not disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.",
     field: |s| &mut s.dnd_idle,
 };
 
@@ -452,7 +486,7 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
     let content = match page {
         SettingsPage::Account => account(client, p),
         SettingsPage::Profile => profile::view(s, client, p),
-        SettingsPage::Appearance => toggles(s, &APPEARANCE, p),
+        SettingsPage::Appearance => appearance(s, p),
         SettingsPage::Messages => toggles(s, &MESSAGES, p),
         SettingsPage::Voice => voice::view(s, p),
         SettingsPage::Activity => toggles(s, &ACTIVITY, p),

@@ -1,82 +1,35 @@
-use discidium_core::model::{ChannelId, MessageId, UserId};
+use discidium_core::model::{ChannelId, MessageId};
 use rune::{El, ScrollSpec, col, row, text};
 
 use super::avatar;
-use super::call::{FACE, chips, headphones, microphone, person, platform};
 use super::controls::{Face, Tone, button, face, icon_button, note, popover, text_button};
+use super::voice_channel::{FACE, person};
 use crate::icons;
 use crate::palette::{NAME, Palette, SMALL, SMALL_STRONG};
-use crate::snapshot::{CallAction, CallView, ChannelView, VoiceUser};
+use crate::snapshot::{CallAction, ChannelView, VoiceUser};
 use crate::state::calls::Incoming;
 use crate::state::video::Room;
 use crate::state::{ClientScreen, State};
 
-fn absent(
-    s: &State,
-    user: &VoiceUser,
-    ringing: bool,
-    inside: Option<ChannelId>,
-    p: &Palette,
-) -> El {
+fn ringing(s: &State, user: &VoiceUser, p: &Palette) -> El {
     let id = user.id;
     let image = user.avatar.as_deref().and_then(|url| s.images.get(url));
-    let action = inside.map(|channel| ring_button(channel, id, &user.name, ringing, p));
     col()
         .key(format!("absent-{id}"))
         .w(112.0)
-        .pt(12.0)
-        .pb(6.0)
+        .pt(10.0)
+        .pb(8.0)
         .px(6.0)
-        .gap(6.0)
-        .center()
-        .child(
-            avatar(&user.initials, id.get(), FACE, image).opacity(if ringing { 0.7 } else { 0.35 }),
-        )
+        .gap(8.0)
+        .items_center()
+        .child(avatar(&user.initials, id.get(), FACE, image).opacity(0.6))
         .child(
             text(user.name.as_str())
                 .font(SMALL_STRONG)
                 .color(p.muted)
-                .truncate()
-                .mt(6.0),
+                .truncate(),
         )
-        .children(ringing.then(|| text("Ringing").font(SMALL).color(p.faint)))
-        .children(action)
-}
-
-fn absent_chip(s: &State, user: &VoiceUser, ringing: bool, channel: ChannelId, p: &Palette) -> El {
-    let id = user.id;
-    let image = user.avatar.as_deref().and_then(|url| s.images.get(url));
-    row()
-        .key(format!("absent-{id}"))
-        .h(36.0)
-        .max_w(280.0)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .child(
-            avatar(&user.initials, id.get(), 24.0, image).opacity(if ringing { 0.7 } else { 0.35 }),
-        )
-        .child(
-            text(user.name.as_str())
-                .font(SMALL_STRONG)
-                .color(p.faint)
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        )
-        .child(ring_button(channel, id, &user.name, ringing, p))
-}
-
-fn ring_button(channel: ChannelId, user: UserId, name: &str, ringing: bool, p: &Palette) -> El {
-    if ringing {
-        text_button(format!("stop-ringing-{user}"), "Stop ringing", p)
-            .label(format!("Stop ringing {name}"))
-            .on_press(move |s: &mut State| s.stop_ringing_person(channel, user))
-    } else {
-        text_button(format!("ring-{user}"), "Ring", p)
-            .label(format!("Ring {name}"))
-            .on_press(move |s: &mut State| s.ring_person(channel, user))
-    }
+        .child(text("Ringing").font(SMALL).color(p.faint))
 }
 
 pub(super) fn stage(
@@ -86,56 +39,29 @@ pub(super) fn stage(
     p: &Palette,
 ) -> Option<El> {
     let id = channel.id;
-    let inside = s.call_here().is_some_and(|call| call.channel == id);
-    let joining = CallView::default();
-    let call = match (&channel.call, inside) {
-        (Some(call), _) => call,
-        (None, true) => &joining,
-        (None, false) => return None,
-    };
+    if s.call_here().is_some_and(|call| call.channel == id) {
+        return s
+            .scene()
+            .map(|scene| super::stage::view(s, client, channel, &scene, p));
+    }
+    let call = channel.call.as_ref()?;
     let session = client.session.id();
-    let ringer = inside.then_some(id);
     let room = Room {
         channel: id,
         open: true,
     };
-    let scene = s.scene().filter(|_| inside);
-    let ringing = call.ringing.iter().map(|user| (user, true));
-    let away = call.away.iter().map(|user| (user, false));
-    let people = if let Some(scene) = &scene {
-        chips(s, scene, room, &call.people, p).children(
-            ringing
-                .chain(away)
-                .map(|(user, ringing)| absent_chip(s, user, ringing, id, p)),
-        )
-    } else {
-        row()
-            .key("callers")
-            .w_full()
-            .max_h(280.0)
-            .gap(4.0)
-            .justify_center()
-            .items_start()
-            .flex_wrap()
-            .scroll(ScrollSpec::default())
-            .children(call.people.iter().map(|user| person(s, room, user, p)))
-            .children(
-                ringing
-                    .chain(away.filter(|_| inside))
-                    .map(|(user, ringing)| absent(s, user, ringing, ringer, p)),
-            )
-    };
-    let controls = if inside {
-        row()
-            .gap(8.0)
-            .center_y()
-            .child(microphone(s, 40.0, p).key("stage-microphone"))
-            .child(headphones(s, 40.0, p).key("stage-headphones"))
-            .child(
-                button("stage-leave", "Leave", Tone::Danger, p)
-                    .on_press(|s: &mut State| s.leave_voice()),
-            )
-    } else if call.unavailable {
+    let people = row()
+        .key("callers")
+        .w_full()
+        .max_h(280.0)
+        .gap(4.0)
+        .justify_center()
+        .items_start()
+        .flex_wrap()
+        .scroll(ScrollSpec::default())
+        .children(call.people.iter().map(|user| person(s, room, user, p)))
+        .children(call.ringing.iter().map(|user| ringing(s, user, p)));
+    let controls = if call.unavailable {
         row().child(note(
             "Discord is having trouble with this call. It should come back on its own.",
             p,
@@ -158,7 +84,19 @@ pub(super) fn stage(
                 .on_press(move |s: &mut State| s.start_call(id)),
         )
     };
-    Some(platform(s, scene.as_ref(), people, controls, p))
+    Some(
+        col()
+            .key("call-lobby")
+            .w_full()
+            .shrink_by(0.0)
+            .padding(16.0)
+            .gap(14.0)
+            .center()
+            .fill(p.rail)
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+            .child(people)
+            .child(controls),
+    )
 }
 
 pub(super) fn header_button(

@@ -22,6 +22,7 @@ use crate::{Ask, Config, Encoded, Frame, Heard, Purpose, SILENCE, Status, VoiceE
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 const LONGEST_HEARTBEAT: Duration = Duration::from_secs(5);
+const MEDIA_WITHIN: Duration = Duration::from_secs(10);
 const RESUME_WITHIN: Duration = Duration::from_mins(1);
 const LINK_TRIES: u32 = 3;
 const CALL_TRIES: u32 = 5;
@@ -44,6 +45,8 @@ enum End {
     Socket(#[from] std::io::Error),
     #[error("the media connection was lost")]
     MediaLost,
+    #[error("the media connection took too long")]
+    MediaLate,
     #[error("nobody is listening")]
     Unwanted,
 }
@@ -73,6 +76,7 @@ struct Call<'a> {
     dave: Dave,
     peer: Peer,
     media: Option<Media>,
+    media_due: Option<Instant>,
     connected: bool,
     announced: bool,
     privacy_code: Option<String>,
@@ -100,9 +104,12 @@ pub async fn run(config: Config, mut inputs: Inputs, events: UnboundedSender<Voi
         if failures > CALL_TRIES {
             let code = match &end {
                 End::Closed { code, .. } => *code,
-                End::Peer(_) | End::Dave(_) | End::Socket(_) | End::MediaLost | End::Unwanted => {
-                    None
-                }
+                End::Peer(_)
+                | End::Dave(_)
+                | End::Socket(_)
+                | End::MediaLost
+                | End::MediaLate
+                | End::Unwanted => None,
             };
             let _ = events.send(VoiceEvent::Lost {
                 code,
@@ -220,6 +227,7 @@ impl<'a> Call<'a> {
             dave: Dave::new(config.user, config.group()),
             peer: Peer::new(now),
             media: None,
+            media_due: None,
             connected: false,
             announced: false,
             privacy_code: None,
@@ -250,6 +258,7 @@ impl<'a> Call<'a> {
                 packet = next_packet(self.media.as_ref(), &mut buffer) => {
                     self.packet(packet, &buffer)?;
                 }
+                () = at(self.media_due) => return Err(End::MediaLate),
                 () = at(wake) => self.peer.advance(Instant::now())?,
                 frame = inputs.frames.recv() => match frame {
                     Some(frame) => self.speak(&frame).await?,
@@ -286,6 +295,7 @@ impl<'a> Call<'a> {
                 }
                 Step::Connected => {
                     self.connected = true;
+                    self.media_due = None;
                     self.failures = 0;
                     self.introduce().await;
                     self.tell(VoiceEvent::Status(Status::Connected))?;
@@ -520,6 +530,7 @@ impl<'a> Call<'a> {
                 let media = open_media(answer.address()).await?;
                 self.peer.accept(answer, media.local)?;
                 self.media = Some(media);
+                self.media_due = Some(Instant::now() + MEDIA_WITHIN);
                 let package = self.dave.start(session.dave_protocol_version)?;
                 self.answer([package]).await;
             }

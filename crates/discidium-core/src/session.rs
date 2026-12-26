@@ -592,12 +592,24 @@ impl Session {
         self.save_status("change the custom status");
     }
 
-    pub fn set_status(&self, status: discidium_model::Status) -> Result<(), Error> {
+    pub fn save_chosen_status(&self, status: discidium_model::Status, ends_ms: Option<u64>) {
+        self.shared.cache_mut().set_saved_status(status, ends_ms);
         if self.capabilities().search {
-            self.shared.cache_mut().set_saved_status(status);
             self.save_status("change your status");
         }
+    }
+
+    pub fn set_status(
+        &self,
+        status: discidium_model::Status,
+        ends_ms: Option<u64>,
+    ) -> Result<(), Error> {
+        self.save_chosen_status(status, ends_ms);
         self.update_presence(|presence| presence.status = status)
+    }
+
+    pub fn keep_settings(&self, settings: discidium_model::UserSettings) {
+        self.shared.cache_mut().set_settings(settings);
     }
 
     fn save_status(&self, action: &'static str) {

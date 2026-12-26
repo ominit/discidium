@@ -5,7 +5,7 @@ use discidium_core::ConnectionState;
 use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, memo, row, text};
 
 use super::components::Voting;
-use super::controls::{Tone, button, empty, spinner};
+use super::controls::{Tone, button, empty, spinner, with_scroll_bar};
 use super::message::{RowView, message_row};
 use super::sidebar::channel_icon;
 use super::{avatar, palette};
@@ -18,7 +18,20 @@ use crate::state::{ClientScreen, State};
 const TOP_ROW: &str = "history-top";
 
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
-    let pane = col()
+    let pane = pane().h_full();
+    if let Some(forum) = &channel.forum {
+        return pane.child(super::forum::view(channel.id, forum, p));
+    }
+    let pane = pane.on_layout(|s: &mut State, [_, _, width, height]| {
+        s.measure_room(width, height);
+    });
+    pane.children(super::private_call::stage(s, client, channel, p))
+        .child(messages(client, channel, p))
+        .child(super::composer::view(s, client, channel, p))
+}
+
+fn pane() -> El {
+    col()
         .key("chat")
         .on_drop_files(
             |s: &mut State, files: &[std::path::PathBuf], _tx: &mut Tx| {
@@ -28,15 +41,17 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .h_full()
-        .min_h(0.0);
-    if let Some(forum) = &channel.forum {
-        return pane.child(super::forum::view(channel.id, forum, p));
-    }
-    let pane = pane.on_layout(|s: &mut State, [_, _, width, height]| {
-        s.measure_room(width, height);
-    });
-    pane.children(super::call::stage(s, client, channel, p))
+        .w_full()
+        .min_h(0.0)
+}
+
+pub(super) fn beside_call(
+    s: &State,
+    client: &ClientScreen,
+    channel: &ChannelView,
+    p: &Palette,
+) -> El {
+    pane()
         .child(messages(client, channel, p))
         .child(super::composer::view(s, client, channel, p))
 }
@@ -134,7 +149,11 @@ fn row_at(s: &State, index: usize) -> El {
     };
     let view = RowView {
         channel,
-        every_tool: client.every_tool == Some(message.id),
+        every_tool: client.every_tool,
+        pointed_tool: client
+            .pointed_tool
+            .filter(|(id, _)| *id == message.id)
+            .map(|(_, tool)| tool),
         show_platforms: s.settings.platform_indicators,
         role_colors: s.settings.role_colors,
         show_reactors: s.settings.who_reacted,
@@ -200,6 +219,7 @@ fn row_at(s: &State, index: usize) -> El {
             (
                 view.menu_open,
                 view.every_tool,
+                view.pointed_tool,
                 view.highlighted,
                 view.compact,
             ),
@@ -254,7 +274,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let rows = col()
         .key("message-rows")
         .w_full()
-        .pb(18.0)
+        .pb(4.0)
         .growth(GrowthSpec::default())
         .virtual_rows(
             channel.messages.len() + 1,
@@ -282,7 +302,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
         .scroll(ScrollSpec::stick_bottom())
         .on_at_bottom(|s: &mut State, at_bottom| s.scrolled_to_bottom(at_bottom))
         .child(rows);
-    let mut area = area.child(list);
+    let mut area = area.child(with_scroll_bar(list, p));
     if channel.detached {
         area = area.child(
             jump_button("jump-present", "Jump to present", p)

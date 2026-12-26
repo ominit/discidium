@@ -1,10 +1,10 @@
 use discidium_core::model::{ChannelKind, UserId};
 use rune::{El, col, row, text};
 
-use super::controls::{Tone, button, dialog};
+use super::controls::{Tone, button, byline, dialog};
 use super::message::small_rendered;
 use crate::images::Images;
-use crate::palette::{BODY, NAME, Palette, TIME, TITLE};
+use crate::palette::{BODY, Palette, TITLE};
 use crate::state::{ClientScreen, Confirm, State};
 
 struct Question {
@@ -37,13 +37,7 @@ fn question(client: &ClientScreen, asked: Confirm, images: &Images, p: &Palette)
                     .fill(p.chat)
                     .border(1.0, p.separator)
                     .clip_rounded(8.0)
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .center_y()
-                            .child(text(message.author.as_str()).font(NAME).color(p.heading))
-                            .child(text(message.time.as_str()).font(TIME).color(p.faint)),
-                    )
+                    .child(byline(&message.author, message.author_color, &message.time, p))
                     .child(small_rendered(&message.formatted, images, p))
             }),
         },

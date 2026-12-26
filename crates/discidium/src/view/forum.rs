@@ -1,7 +1,7 @@
 use discidium_core::model::ChannelId;
 use rune::{Cursor, El, ScrollSpec, col, el, icon, row, text};
 
-use super::controls::{Tone, button, empty, spinner, tag};
+use super::controls::{Tone, button, empty, spinner, tag, with_scroll_bar};
 use crate::icons;
 use crate::palette::{Palette, SMALL, TITLE};
 use crate::snapshot::{Forum, PostItem};
@@ -96,7 +96,7 @@ fn posts(forum: &Forum, p: &Palette) -> El {
             p,
         );
     }
-    col()
+    let posts = col()
         .key("forum-posts")
         .w_full()
         .grow(1.0)
@@ -105,5 +105,6 @@ fn posts(forum: &Forum, p: &Palette) -> El {
         .padding(16.0)
         .gap(8.0)
         .scroll(ScrollSpec::default())
-        .children(forum.posts.iter().map(|item| post(item, p)))
+        .children(forum.posts.iter().map(|item| post(item, p)));
+    with_scroll_bar(posts, p)
 }

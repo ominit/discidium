@@ -61,7 +61,14 @@ pub(super) fn view(
         .clip_rounded(12.0)
         .child(
             skin.paint(col().w_full().h_full().min_h(0.0))
-                .child(parts::header(profile, Stage::Full, skin, images, p))
+                .child(parts::header(
+                    profile,
+                    Stage::Full,
+                    skin,
+                    parts::status_bubble(profile, p),
+                    images,
+                    p,
+                ))
                 .child(about)
                 .child(tabs(profile, tab, p))
                 .child(
@@ -200,7 +207,8 @@ fn activity(profile: &ProfileView, images: &Images, p: &Palette) -> El {
         profile
             .playing
             .iter()
-            .map(|playing| parts::activity(playing, images, p)),
+            .enumerate()
+            .map(|(index, playing)| super::activity::view(index, playing, images, p)),
     )
 }
 

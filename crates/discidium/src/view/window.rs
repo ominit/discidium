@@ -1,6 +1,6 @@
 use rune::{Color, Cursor, El, Icon, ScrollSpec, col, icon, row, text};
 
-use super::controls::{dialog, icon_button};
+use super::controls::{dialog, icon_button, with_scroll_bar};
 use crate::icons;
 use crate::palette::{Palette, SMALL_STRONG, TITLE};
 use crate::state::State;
@@ -94,7 +94,7 @@ pub(super) fn view(
                 .min_h(0.0)
                 .fill(p.chat)
                 .child(heading)
-                .child(
+                .child(with_scroll_bar(
                     col()
                         .key(format!("{key}-page"))
                         .w_full()
@@ -106,7 +106,8 @@ pub(super) fn view(
                         .py(20.0)
                         .scroll(ScrollSpec::default())
                         .child(col().w_full().max_w(720.0).child(content)),
-                )
+                    p,
+                ))
                 .children(footer),
         );
     dialog(key, label, p, close, body)

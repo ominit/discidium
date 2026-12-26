@@ -23,6 +23,7 @@ pub struct Desk {
     pub talking: BTreeSet<UserId>,
     pub devices: Devices,
     pub level: Option<f32>,
+    pub would_send: bool,
     pub problem: Option<String>,
     pub testing: bool,
     pub calls: calls::Ringing,
@@ -132,8 +133,8 @@ impl State {
         let settings_open = self
             .client()
             .is_some_and(|client| client.settings == Some(SettingsPage::Voice));
-        if self.voice.testing && !settings_open {
-            self.test_microphone();
+        if !settings_open {
+            self.stop_test();
         }
         let Some(due) = self.voice.closing else {
             return;
@@ -182,19 +183,31 @@ impl State {
         }) else {
             return;
         };
+        self.forget_test();
         self.voice.bitrate = bitrate;
         self.voice.session = Some(session.id());
         self.start_engine();
-        self.refresh_audio();
         self.voice.status = None;
         self.voice.talking.clear();
         self.voice.present.clear();
         self.close_video();
         let audio = Arc::new(Speakers(self.voice.engine.clone()));
-        let VoiceSettings {
-            muted, deafened, ..
-        } = self.settings.voice;
+        let (muted, deafened) = self.silence();
         session.join_call(guild, channel, muted, deafened, audio);
+        self.refresh_audio();
+    }
+
+    fn silence(&self) -> (bool, bool) {
+        let voice = &self.settings.voice;
+        let deafened = voice.deafened || self.voice.testing;
+        (voice.muted || deafened, deafened)
+    }
+
+    fn tell_silence(&self) {
+        if let Some((client, _)) = self.call() {
+            let (muted, deafened) = self.silence();
+            client.session.silence_call(muted, deafened);
+        }
     }
 
     pub fn leave_voice(&mut self) {
@@ -206,6 +219,7 @@ impl State {
     }
 
     fn end_call(&mut self) {
+        self.forget_test();
         self.voice.session = None;
         self.voice.status = None;
         self.voice.talking.clear();
@@ -249,10 +263,7 @@ impl State {
             return;
         };
         self.sound(chime);
-        if let Some((client, _)) = self.call() {
-            let voice = &self.settings.voice;
-            client.session.silence_call(voice.muted, voice.deafened);
-        }
+        self.tell_silence();
     }
 
     pub fn volume_of(&self, user: UserId) -> u16 {
@@ -282,14 +293,27 @@ impl State {
     }
 
     pub fn test_microphone(&mut self) {
-        self.voice.testing = !self.voice.testing;
-        self.voice.level = None;
         if self.voice.testing {
-            self.start_engine();
-        } else {
-            self.stop_engine_if_unused();
+            self.stop_test();
+            return;
         }
+        self.voice.testing = true;
+        self.start_engine();
         self.refresh_audio();
+        self.tell_silence();
+    }
+
+    fn stop_test(&mut self) {
+        if self.forget_test() {
+            self.stop_engine_if_unused();
+            self.tell_silence();
+        }
+    }
+
+    fn forget_test(&mut self) -> bool {
+        self.voice.level = None;
+        self.voice.would_send = false;
+        std::mem::take(&mut self.voice.testing)
     }
 
     pub(super) fn audio_event(&mut self, event: AudioEvent) {
@@ -307,7 +331,15 @@ impl State {
                     self.voice.talking.remove(&user);
                 }
             }
-            AudioEvent::Level(level) => self.voice.level = Some(level),
+            AudioEvent::Level {
+                decibels,
+                would_send,
+            } => {
+                if self.voice.testing {
+                    self.voice.level = Some(decibels);
+                    self.voice.would_send = would_send;
+                }
+            }
             AudioEvent::InputFailed(error) => {
                 self.voice.problem = Some(format!("Your microphone isn't working: {error}"));
                 self.recording_failed();
@@ -358,7 +390,7 @@ impl State {
         let is_in = status == Status::Connected;
         if is_in && self.voice.status.is_none() {
             self.sound(Chime::Joined);
-        } else if was_in && is_in {
+        } else if was_in && is_in && !self.voice.testing {
             if now.difference(&self.voice.present).next().is_some() {
                 self.sound(Chime::Joined);
             } else if self.voice.present.difference(&now).next().is_some() {

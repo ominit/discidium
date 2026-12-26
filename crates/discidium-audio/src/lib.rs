@@ -5,6 +5,7 @@ mod microphone;
 mod ogg;
 mod player;
 mod recorder;
+mod rehearsal;
 mod resample;
 mod ring;
 mod speaker;

@@ -1,11 +1,11 @@
 use discidium_core::SearchScope;
-use rune::{Cursor, El, ScrollSpec, col, row, text};
+use rune::{Cursor, El, ScrollSpec, col};
 
-use super::controls::{empty, panel_header, section, spinner};
+use super::controls::{byline, empty, panel_header, section, spinner, with_scroll_bar};
 use super::message::small_rendered;
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{NAME, Palette, TIME};
+use crate::palette::Palette;
 use crate::state::State;
 use crate::state::search::{Search, SearchHit, SearchResults};
 
@@ -25,19 +25,7 @@ fn hit(item: &SearchHit, images: &Images, p: &Palette) -> El {
         .label(format!("Jump to {}'s message", item.author))
         .on_press(move |s: &mut State| s.open_search_hit(channel, id))
         .child(section(&item.place, p))
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text(item.author.as_str()).font(NAME).color(
-                        item.author_color
-                            .and_then(super::discord_color)
-                            .unwrap_or(p.heading),
-                    ),
-                )
-                .child(text(item.time.as_str()).font(TIME).color(p.faint)),
-        )
+        .child(byline(&item.author, item.author_color, &item.time, p))
         .child(small_rendered(&item.content, images, p))
 }
 
@@ -84,15 +72,18 @@ pub fn view(search: &Search, images: &Images, p: &Palette) -> El {
                 )
             }
         }
-        SearchResults::Found { hits, .. } => col()
-            .key("search-results")
-            .w_full()
-            .grow(1.0)
-            .shrink()
-            .min_h(0.0)
-            .padding(12.0)
-            .gap(8.0)
-            .scroll(ScrollSpec::default())
-            .children(hits.iter().map(|item| hit(item, images, p))),
+        SearchResults::Found { hits, .. } => with_scroll_bar(
+            col()
+                .key("search-results")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .padding(12.0)
+                .gap(8.0)
+                .scroll(ScrollSpec::default())
+                .children(hits.iter().map(|item| hit(item, images, p))),
+            p,
+        ),
     })
 }

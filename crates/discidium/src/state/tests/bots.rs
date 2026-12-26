@@ -139,12 +139,13 @@ fn bots_are_not_offered_video() {
     let mut h = bot(data.path());
     h.click("guild-2000");
     h.click("channel-2201");
-    h.frames_until(|rt| rt.find("caller-1002").is_some() && rt.state.call_here().is_some());
+    h.frames_until(|rt| rt.find("tile-camera-1002").is_some() && rt.state.call_here().is_some());
     h.rt.frame(0.0);
     assert!(h.texts().iter().any(|text| text == "LIVE"));
     assert!(h.rt.find("live-1002").is_none());
     assert!(h.rt.find("watch-1002").is_none());
-    assert!(h.state().scene().is_none());
+    let scene = h.state().scene().unwrap();
+    assert!(scene.tiles.iter().all(|tile| !tile.showing.is_video()));
 }
 
 #[test]

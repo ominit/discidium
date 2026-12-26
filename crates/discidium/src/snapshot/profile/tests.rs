@@ -1,4 +1,5 @@
 use discidium_replay::{Entry, Recording};
+use rune::HourCycle;
 use serde_json::json;
 
 use super::*;
@@ -16,7 +17,7 @@ fn load(cache: &mut Cache, user: UserId, profile: serde_json::Value) {
 }
 
 fn shown(cache: &Cache, user: UserId) -> ProfileView {
-    profile_view(cache, Some(GUILD), user, &ZonedDateTime::now()).unwrap()
+    profile_view(cache, Some(GUILD), user, &Today::now(HourCycle::H24)).unwrap()
 }
 
 fn as_bot() -> Cache {

@@ -19,15 +19,19 @@ const EXPECTED_LOSS: i32 = 10;
 
 pub struct Microphone {
     encoder: Encoder,
-    detector: Box<Detector>,
-    listening: VecDeque<f32>,
+    ear: Ear,
     frame: Vec<f32>,
     lead: VecDeque<(u32, f32, Vec<f32>)>,
     time: u32,
-    heard: bool,
-    hold: u32,
     trailing: u32,
     open: bool,
+}
+
+pub struct Ear {
+    detector: Box<Detector>,
+    listening: VecDeque<f32>,
+    heard: bool,
+    hold: u32,
 }
 
 pub struct Gate {
@@ -48,6 +52,45 @@ fn whole(level: f32) -> i8 {
         .unwrap_or(-127)
 }
 
+impl Ear {
+    pub fn new() -> Self {
+        Self {
+            detector: Detector::default_boxed(),
+            listening: VecDeque::new(),
+            heard: false,
+            hold: 0,
+        }
+    }
+
+    pub fn listen(&mut self, block: &[f32], threshold: Option<f32>) {
+        if let Some(threshold) = threshold {
+            self.heard |= decibels(block) >= threshold;
+            return;
+        }
+        self.listening.extend(
+            block
+                .chunks(3)
+                .map(|chunk| chunk.iter().sum::<f32>() / chunk.len() as f32),
+        );
+        while self.listening.len() >= DETECT {
+            let frame: Vec<f32> = self.listening.drain(..DETECT).collect();
+            self.heard |= self.detector.predict(frame.as_slice()).is_voice();
+        }
+    }
+
+    pub fn end_frame(&mut self, muted: bool) -> bool {
+        let talking = std::mem::take(&mut self.heard) && !muted;
+        self.hold = if muted {
+            0
+        } else if talking {
+            HOLD
+        } else {
+            self.hold.saturating_sub(1)
+        };
+        self.hold > 0
+    }
+}
+
 impl Microphone {
     pub fn new(bitrate: i32) -> opus::Result<Self> {
         let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip)?;
@@ -57,13 +100,10 @@ impl Microphone {
         encoder.set_packet_loss_perc(EXPECTED_LOSS)?;
         Ok(Self {
             encoder,
-            detector: Detector::default_boxed(),
-            listening: VecDeque::new(),
+            ear: Ear::new(),
             frame: Vec::with_capacity(FRAME),
             lead: VecDeque::new(),
             time: 0,
-            heard: false,
-            hold: 0,
             trailing: 0,
             open: false,
         })
@@ -80,7 +120,7 @@ impl Microphone {
     }
 
     pub fn process(&mut self, block: &[f32], gate: &Gate, mut send: impl FnMut(Frame)) {
-        self.detect(block, gate);
+        self.ear.listen(block, gate.threshold);
         self.frame.extend_from_slice(block);
         if self.frame.len() < FRAME {
             return;
@@ -90,15 +130,8 @@ impl Microphone {
         self.time = self.time.wrapping_add(FRAME_TIME);
         let level = decibels(&samples);
 
-        let talking = std::mem::take(&mut self.heard) && !gate.muted;
-        self.hold = if gate.muted {
-            0
-        } else if talking {
-            HOLD
-        } else {
-            self.hold.saturating_sub(1)
-        };
-        let was_open = std::mem::replace(&mut self.open, self.hold > 0);
+        let now_open = self.ear.end_frame(gate.muted);
+        let was_open = std::mem::replace(&mut self.open, now_open);
         if !self.open {
             if was_open {
                 self.trailing = TRAILING_SILENCE;
@@ -134,22 +167,6 @@ impl Microphone {
                 }),
                 Err(error) => warn!(%error, "microphone audio not encoded"),
             }
-        }
-    }
-
-    fn detect(&mut self, block: &[f32], gate: &Gate) {
-        if let Some(threshold) = gate.threshold {
-            self.heard |= decibels(block) >= threshold;
-            return;
-        }
-        self.listening.extend(
-            block
-                .chunks(3)
-                .map(|chunk| chunk.iter().sum::<f32>() / chunk.len() as f32),
-        );
-        while self.listening.len() >= DETECT {
-            let frame: Vec<f32> = self.listening.drain(..DETECT).collect();
-            self.heard |= self.detector.predict(frame.as_slice()).is_voice();
         }
     }
 }

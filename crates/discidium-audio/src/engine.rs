@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 use discidium_model::UserId;
 use discidium_voice::{Frame, Heard};
 use opus::SoftClip;
-use sonora::config::{EchoCanceller, GainController2, HighPassFilter, NoiseSuppression};
+use sonora::config::{
+    AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, NoiseSuppression,
+    NoiseSuppressionLevel,
+};
 use sonora::{AudioProcessing, Config, StreamConfig};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
@@ -16,6 +19,7 @@ use crate::device::{Error, Input, Output};
 use crate::microphone::{Gate, Microphone, decibels};
 use crate::player::{Playback, Player, Progress};
 use crate::recorder::{Recorder, Recording};
+use crate::rehearsal::Rehearsal;
 use crate::ring::{Ring, Ringing};
 use crate::speaker::Speaker;
 use crate::{BLOCK, RATE};
@@ -23,6 +27,7 @@ use crate::{BLOCK, RATE};
 const TICK: Duration = Duration::from_millis(4);
 const RETRY: Duration = Duration::from_secs(5);
 const METER: Duration = Duration::from_millis(50);
+const SUPPRESSED_DECIBELS: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Source {
@@ -46,7 +51,7 @@ pub struct Settings {
     pub stream_volumes: BTreeMap<UserId, f32>,
     pub file_volume: f32,
     pub bitrate: i32,
-    pub meter: bool,
+    pub testing: bool,
     pub listen: bool,
 }
 
@@ -67,7 +72,7 @@ impl Default for Settings {
             stream_volumes: BTreeMap::new(),
             file_volume: 1.0,
             bitrate: 64_000,
-            meter: false,
+            testing: false,
             listen: true,
         }
     }
@@ -86,7 +91,7 @@ impl Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioEvent {
     Talking { user: Option<UserId>, on: bool },
-    Level(f32),
+    Level { decibels: f32, would_send: bool },
     InputFailed(String),
     OutputFailed(String),
     Playing(Progress),
@@ -240,6 +245,7 @@ struct Worker {
     ringing: Option<Ringing>,
     player: Option<Player>,
     recorder: Option<Recorder>,
+    rehearsal: Option<Rehearsal>,
     clip: SoftClip,
     input: Port<Input>,
     output: Port<Output>,
@@ -250,13 +256,31 @@ struct Worker {
     told: Instant,
 }
 
-fn processing(settings: &Settings) -> Config {
+fn processing(settings: &Settings) -> AudioProcessing {
+    AudioProcessing::builder()
+        .config(steps(settings))
+        .capture_config(StreamConfig::new(RATE, 1))
+        .render_config(StreamConfig::new(RATE, 1))
+        .build()
+}
+
+fn steps(settings: &Settings) -> Config {
+    let mut gain = AdaptiveDigital::default();
+    if settings.testing {
+        gain.initial_gain_db = 0.0;
+    }
+    if !settings.noise_suppression {
+        gain.max_output_noise_level_dbfs += SUPPRESSED_DECIBELS;
+    }
     Config {
         high_pass_filter: Some(HighPassFilter::default()),
         echo_canceller: settings.echo_cancellation.then(EchoCanceller::default),
-        noise_suppression: settings.noise_suppression.then(NoiseSuppression::default),
+        noise_suppression: settings.noise_suppression.then(|| NoiseSuppression {
+            level: NoiseSuppressionLevel::High,
+            ..NoiseSuppression::default()
+        }),
         gain_controller2: settings.automatic_gain.then(|| GainController2 {
-            adaptive_digital: Some(Default::default()),
+            adaptive_digital: Some(gain),
             ..GainController2::default()
         }),
         ..Config::default()
@@ -266,11 +290,10 @@ fn processing(settings: &Settings) -> Config {
 impl Worker {
     fn new(settings: Settings, notify: Notify) -> opus::Result<Self> {
         Ok(Self {
-            processing: AudioProcessing::builder()
-                .config(processing(&settings))
-                .capture_config(StreamConfig::new(RATE, 1))
-                .render_config(StreamConfig::new(RATE, 1))
-                .build(),
+            processing: processing(&settings),
+            rehearsal: settings
+                .testing
+                .then(|| Rehearsal::new(processing(&settings))),
             microphone: Microphone::new(settings.bitrate)?,
             settings,
             notify,
@@ -370,8 +393,20 @@ impl Worker {
         if settings.bitrate != self.settings.bitrate {
             self.microphone.set_bitrate(settings.bitrate);
         }
-        self.processing.apply_config(processing(&settings));
+        self.rehearse(&settings);
+        self.processing.apply_config(steps(&settings));
         self.settings = settings;
+    }
+
+    fn rehearse(&mut self, settings: &Settings) {
+        if !settings.testing {
+            if let Some(rehearsal) = self.rehearsal.take() {
+                self.processing = rehearsal.finish();
+            }
+        } else if self.rehearsal.is_none() {
+            let call = std::mem::replace(&mut self.processing, processing(settings));
+            self.rehearsal = Some(Rehearsal::new(call));
+        }
     }
 
     fn hear(&mut self, source: Source, heard: Heard) {
@@ -417,24 +452,32 @@ impl Worker {
 
     fn play(&mut self) {
         while self.output.device.as_ref().is_some_and(Output::wants_more) {
-            let block = self.mix();
-            let mono: Vec<f32> = block
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| pair.iter().sum::<f32>() / 2.0)
-                .collect();
-            let mut unused = [0.0; BLOCK];
-            if let Err(error) = self
-                .processing
-                .process_render_f32(&[&mono], &mut [&mut unused])
-            {
-                warn!(?error, "echo reference not processed");
-            }
+            let block = self.speak();
             if let Some(output) = &mut self.output.device {
                 output.put(&block);
             }
         }
+    }
+
+    fn speak(&mut self) -> [f32; BLOCK * 2] {
+        let mut block = self.mix();
+        let mono: Vec<f32> = block
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| pair.iter().sum::<f32>() / 2.0)
+            .collect();
+        let mut unused = [0.0; BLOCK];
+        if let Err(error) = self
+            .processing
+            .process_render_f32(&[&mono], &mut [&mut unused])
+        {
+            warn!(?error, "echo reference not processed");
+        }
+        if let Some(rehearsal) = &mut self.rehearsal {
+            rehearsal.mix(&mut block, self.settings.output_volume);
+        }
+        block
     }
 
     fn mix(&mut self) -> [f32; BLOCK * 2] {
@@ -454,6 +497,7 @@ impl Worker {
             let volume = self.settings.volume(*source);
             if let Some(heard) = heard
                 && !self.settings.deafened
+                && self.rehearsal.is_none()
             {
                 for (total, sample) in mixed.iter_mut().zip(heard) {
                     *total = sample.mul_add(volume, *total);
@@ -483,48 +527,63 @@ impl Worker {
     }
 
     fn record(&mut self) {
+        while let Some(block) = self.input.device.as_mut().and_then(Input::take) {
+            self.capture(&block);
+        }
+    }
+
+    fn clean(&mut self, block: &[f32; BLOCK]) -> [f32; BLOCK] {
+        let mut clean = [0.0; BLOCK];
+        if let Err(error) = self
+            .processing
+            .process_capture_f32(&[block], &mut [&mut clean])
+        {
+            warn!(?error, "microphone audio not processed");
+            clean = *block;
+        }
+        for sample in &mut clean {
+            *sample *= self.settings.input_volume;
+        }
+        clean
+    }
+
+    fn capture(&mut self, block: &[f32; BLOCK]) {
+        let clean = self.clean(block);
+        if let Some(recorder) = &mut self.recorder
+            && let Some(level) = recorder.add(&clean)
+        {
+            (self.notify)(AudioEvent::Recording {
+                seconds: recorder.seconds(),
+                level,
+            });
+        }
+        if let Some(rehearsal) = &mut self.rehearsal {
+            rehearsal.add(block, &clean, self.settings.threshold);
+            if self.metered.elapsed() >= METER {
+                self.metered = Instant::now();
+                (self.notify)(AudioEvent::Level {
+                    decibels: decibels(&clean),
+                    would_send: rehearsal.would_send(),
+                });
+            }
+        }
         let gate = Gate {
-            muted: self.settings.muted || self.settings.deafened,
+            muted: self.settings.muted || self.settings.deafened || self.rehearsal.is_some(),
             threshold: self.settings.threshold,
         };
-        while let Some(block) = self.input.device.as_mut().and_then(Input::take) {
-            let mut clean = [0.0; BLOCK];
-            if let Err(error) = self
-                .processing
-                .process_capture_f32(&[&block], &mut [&mut clean])
-            {
-                warn!(?error, "microphone audio not processed");
-                clean = block;
+        let frames = self.frames.as_ref();
+        self.microphone.process(&clean, &gate, |frame| {
+            if let Some(frames) = frames {
+                let _ = frames.send(frame);
             }
-            for sample in &mut clean {
-                *sample *= self.settings.input_volume;
-            }
-            if let Some(recorder) = &mut self.recorder
-                && let Some(level) = recorder.add(&clean)
-            {
-                (self.notify)(AudioEvent::Recording {
-                    seconds: recorder.seconds(),
-                    level,
-                });
-            }
-            if self.settings.meter && self.metered.elapsed() >= METER {
-                self.metered = Instant::now();
-                (self.notify)(AudioEvent::Level(decibels(&clean)));
-            }
-            let frames = self.frames.as_ref();
-            self.microphone.process(&clean, &gate, |frame| {
-                if let Some(frames) = frames {
-                    let _ = frames.send(frame);
-                }
+        });
+        let talking = self.microphone.is_open();
+        if talking != self.talking {
+            self.talking = talking;
+            (self.notify)(AudioEvent::Talking {
+                user: None,
+                on: talking,
             });
-            let talking = self.microphone.is_open();
-            if talking != self.talking {
-                self.talking = talking;
-                (self.notify)(AudioEvent::Talking {
-                    user: None,
-                    on: talking,
-                });
-            }
         }
     }
 }

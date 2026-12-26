@@ -9,6 +9,8 @@ use discidium_dnd_idle::Settings as DndIdleSettings;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::clock::TimeFormat;
+
 pub const SIDEBAR_WIDTH: u16 = 248;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +30,7 @@ pub struct VoiceSettings {
     pub volumes: BTreeMap<UserId, u16>,
     pub stream_volumes: BTreeMap<UserId, u16>,
     pub file_volume: u16,
+    pub double_click_to_join: bool,
 }
 
 impl Default for VoiceSettings {
@@ -47,12 +50,13 @@ impl Default for VoiceSettings {
             volumes: BTreeMap::new(),
             stream_volumes: BTreeMap::new(),
             file_volume: 100,
+            double_click_to_join: false,
         }
     }
 }
 
 impl VoiceSettings {
-    pub fn audio(&self, bitrate: i32, meter: bool, listen: bool) -> AudioSettings {
+    pub fn audio(&self, bitrate: i32, testing: bool, listen: bool) -> AudioSettings {
         let share = |percent: u16| f32::from(percent) / 100.0;
         let shares = |volumes: &BTreeMap<UserId, u16>| {
             let volumes = volumes.iter();
@@ -75,7 +79,7 @@ impl VoiceSettings {
             stream_volumes: shares(&self.stream_volumes),
             file_volume: share(self.file_volume),
             bitrate,
-            meter,
+            testing,
             listen,
         }
     }
@@ -85,6 +89,7 @@ impl VoiceSettings {
 #[serde(default)]
 pub struct Settings {
     pub compact: bool,
+    pub time_format: TimeFormat,
     pub show_members: bool,
     pub sidebar_width: u16,
     pub member_counts: bool,
@@ -111,6 +116,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             compact: false,
+            time_format: TimeFormat::default(),
             show_members: true,
             sidebar_width: SIDEBAR_WIDTH,
             member_counts: false,

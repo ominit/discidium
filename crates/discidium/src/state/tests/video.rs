@@ -3,7 +3,7 @@ use discidium_core::voice::Status;
 use discidium_core::{Feed, Refusal, StreamStage};
 
 use super::*;
-use crate::state::video::Showing;
+use crate::state::stage::Showing;
 
 const ADA: UserId = UserId::new(1001);
 const GRACE: UserId = UserId::new(1002);
@@ -54,8 +54,7 @@ fn cameras_show_up_in_the_call() {
     h.click("channel-2201");
     h.frames_until(|rt| playing(rt, Feed::Camera(ADA)));
     assert!(h.rt.find("tile-camera-1001").is_some());
-    assert!(h.rt.find("caller-1001").is_none(), "no second card");
-    assert!(h.rt.find("caller-1002").is_some());
+    assert!(h.rt.find("tile-camera-1002").is_some());
     h.click("tile-camera-1001");
     let scene = h.state().scene().unwrap();
     assert_eq!(scene.focused.unwrap().feed, Feed::Camera(ADA));
@@ -73,7 +72,7 @@ fn watching_from_the_channel_list_joins_first() {
     h.frames_until(|rt| playing(rt, Feed::Stream(GRACE)) && in_call(rt));
     let scene = h.state().scene().unwrap();
     assert_eq!(scene.focused.unwrap().feed, Feed::Stream(GRACE));
-    assert_eq!(scene.tiles.len(), 1);
+    assert_eq!(scene.tiles.len(), 3, "you, Ada and Grace");
     assert!(h.rt.find("watching-strip").is_some());
     assert!(h.rt.find("watch-1002").is_none());
     h.click("stop-watching");
@@ -201,17 +200,14 @@ fn the_video_leaves_room_for_the_rest_of_the_call() {
             h.rt.frame(1.0);
             h.rt.frame(1.0);
             let top = |key: &str| area(&h, key).unwrap();
-            let [_, _, _, header] = top("chat-header");
+            let [_, _, _, header] = top("stage-header");
             let [_, first, _, last] = top("gallery");
-            let [_, chips, ..] = top("chips");
+            let [_, bar, ..] = top("stage-controls");
             let [left, _, right, bottom] = top("stage");
-            if let Some([start, _, end, _]) = area(&h, "stream-controls") {
+            if let Some([start, _, end, _]) = area(&h, "tools-stream-1002") {
                 assert!(left <= start && end <= right, "controls at {width}");
             }
-            if let Some([.., end, _]) = area(&h, "stop-watching") {
-                assert!(end <= right, "stop button at {width}");
-            }
-            assert!(header <= first && last <= chips && bottom < height);
+            assert!(header <= first && last <= bar && bottom <= height);
             for tile in ["tile-stream-1002", "tile-camera-1001"] {
                 if let Some([_, up, _, down]) = area(&h, tile) {
                     assert!(first <= up && down <= last + 1.0, "{tile} at {width}");

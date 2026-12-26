@@ -2,6 +2,7 @@ use discidium_core::model::GuildId;
 use rune::image::Image;
 use rune::{Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 
+use super::controls::{UNDER_DOCK, side_list};
 use super::{avatar, avatar_color, badge};
 use crate::icons;
 use crate::images::Images;
@@ -199,7 +200,7 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
         .child(
             el().size(SLOT + 8.0, SLOT + count * (SLOT + GAP) + 8.0)
                 .radius(RADIUS + 4.0)
-                .fill(p.sidebar)
+                .fill(p.dock_lit)
                 .absolute((WIDTH - SLOT - 8.0) / 2.0, -4.0),
         )
         .child(header)
@@ -344,7 +345,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         .h_full()
         .min_h(0.0)
         .fill(p.rail)
-        .child(
+        .child(side_list(
             col()
                 .key(SCROLL)
                 .w_full()
@@ -352,7 +353,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                 .shrink()
                 .min_h(0.0)
                 .pt(4.0)
-                .pb(10.0)
+                .pb(10.0 + UNDER_DOCK)
                 .gap(GAP)
                 .items_center()
                 .scroll(ScrollSpec::default())
@@ -376,6 +377,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                         |s: &mut State, _tx: &mut Tx| s.open_join(),
                     )
                 })),
-        )
+            p,
+        ))
         .children(new_pills(client, p))
 }

@@ -1,10 +1,10 @@
-use rune::{Cursor, El, ScrollSpec, col, row, text};
+use rune::{Cursor, El, ScrollSpec, col};
 
-use super::controls::{empty, panel_header, spinner};
+use super::controls::{byline, empty, panel_header, spinner, with_scroll_bar};
 use super::message::small_rendered;
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{NAME, Palette, TIME};
+use crate::palette::Palette;
 use crate::snapshot::PinItem;
 use crate::state::State;
 
@@ -23,19 +23,7 @@ fn pin(item: &PinItem, images: &Images, p: &Palette) -> El {
         .role("button")
         .label(format!("Jump to {}'s pinned message", item.author))
         .on_press(move |s: &mut State| s.jump_to(id))
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text(item.author.as_str()).font(NAME).color(
-                        item.author_color
-                            .and_then(super::discord_color)
-                            .unwrap_or(p.heading),
-                    ),
-                )
-                .child(text(item.time.as_str()).font(TIME).color(p.faint)),
-        )
+        .child(byline(&item.author, item.author_color, &item.time, p))
         .child(small_rendered(&item.content, images, p))
 }
 
@@ -62,15 +50,18 @@ pub fn view(pins: Option<&[PinItem]>, images: &Images, p: &Palette) -> El {
             "This channel doesn't have any pinned messages yet.",
             p,
         ),
-        Some(items) => col()
-            .key("pins-list")
-            .w_full()
-            .grow(1.0)
-            .shrink()
-            .min_h(0.0)
-            .padding(12.0)
-            .gap(8.0)
-            .scroll(ScrollSpec::default())
-            .children(items.iter().map(|item| pin(item, images, p))),
+        Some(items) => with_scroll_bar(
+            col()
+                .key("pins-list")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .padding(12.0)
+                .gap(8.0)
+                .scroll(ScrollSpec::default())
+                .children(items.iter().map(|item| pin(item, images, p))),
+            p,
+        ),
     })
 }

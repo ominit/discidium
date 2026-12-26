@@ -14,6 +14,9 @@ fn tiles_use_the_room_and_stay_inside_it() {
             assert!(fits, "{count} tiles of {width} by {height} in {room:?}");
         }
     }
+    assert_eq!(strip_tile(3, 384.0), (122.0, 68.0));
+    assert_eq!(strip_tile(2, 900.0), STRIP);
+    assert_eq!(strip_tile(40, 900.0).0, NARROWEST_STRIP);
     assert_eq!(largest_tile(1, (600.0, 400.0)), (600.0, 337.0));
     assert_eq!(largest_tile(2, (1_800.0, 400.0)), (711.0, 399.0));
     assert_eq!(largest_tile(30, (300.0, 100.0)), SMALLEST);

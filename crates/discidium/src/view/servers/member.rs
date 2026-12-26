@@ -126,7 +126,7 @@ pub(in crate::view) fn menu(
                 false,
                 p,
             )
-            .on_press(move |s: &mut State| s.open_profile(user, spot)),
+            .on_press(move |s: &mut State| s.open_profile(user, spot.into())),
         ),
         (!own).then(|| {
             menu_item("member-message", "Message", Some(&icons::CHAT), false, p).on_press(

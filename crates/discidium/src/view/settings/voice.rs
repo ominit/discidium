@@ -1,16 +1,16 @@
 use discidium_audio::DeviceInfo;
-use rune::{Cursor, El, col, el, row, text};
+use rune::{El, col, el, row, text};
 
-use super::super::controls::{Tone, button, divider, note, section, slider, strong};
+use super::super::controls::{Tone, button, divider, note, radio, section, slider, strong};
 use super::{Toggle, toggle};
-use crate::palette::{BODY, Palette, SMALL};
+use crate::palette::{Palette, SMALL};
 use crate::settings::VoiceSettings;
 use crate::state::State;
 
 const QUIET: f32 = -80.0;
 const METER: f32 = 252.0;
 
-const PROCESSING: [Toggle; 4] = [
+const PROCESSING: [Toggle; 5] = [
     Toggle {
         key: "echo-cancellation",
         title: "Echo cancellation",
@@ -35,6 +35,12 @@ const PROCESSING: [Toggle; 4] = [
         detail: "Rings when someone calls you, and plays a short sound when someone joins or leaves and when you mute.",
         field: |s| &mut s.voice.sounds,
     },
+    Toggle {
+        key: "double-click-to-join",
+        title: "Double-click to join voice channels",
+        detail: "One click only opens the channel, so you can see who's there first.",
+        field: |s| &mut s.voice.double_click_to_join,
+    },
 ];
 
 type Pick = fn(&mut VoiceSettings) -> &mut Option<String>;
@@ -47,39 +53,10 @@ fn device(
     pick: Pick,
     p: &Palette,
 ) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(36.0)
-        .px(10.0)
-        .gap(10.0)
-        .center_y()
-        .radius(8.0)
-        .hover(p.hover)
-        .cursor(Cursor::Pointer)
-        .role("radio")
-        .label(name.to_owned())
-        .checked(chosen)
-        .focusable(true)
-        .on_press(move |s: &mut State| {
-            let id = id.clone();
-            s.change_settings(|settings| *pick(&mut settings.voice) = id);
-        })
-        .child(
-            el().size(16.0, 16.0)
-                .radius(8.0)
-                .center()
-                .border(1.5, if chosen { p.accent } else { p.faint })
-                .children(chosen.then(|| el().size(8.0, 8.0).radius(4.0).fill(p.accent))),
-        )
-        .child(
-            text(name.to_owned())
-                .font(BODY)
-                .color(if chosen { p.heading } else { p.text })
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        )
+    radio(key, name, chosen, p).on_press(move |s: &mut State| {
+        let id = id.clone();
+        s.change_settings(|settings| *pick(&mut settings.voice) = id);
+    })
 }
 
 fn devices(
@@ -138,16 +115,19 @@ fn meter(s: &State, p: &Palette) -> El {
     let level = s.voice.level.unwrap_or(QUIET);
     let filled = ((level - QUIET) / -QUIET).clamp(0.0, 1.0) * METER;
     let advice = match (&s.voice.problem, testing, s.voice.level) {
-        (Some(problem), true, _) => problem.clone(),
-        (_, true, None) => "Waiting for your microphone.".to_owned(),
-        (_, true, Some(_)) => "Talk normally. The bar should move well past halfway.".to_owned(),
-        (_, false, _) => "Shows how loud you are. Nobody can hear the test.".to_owned(),
+        (Some(problem), true, _) => problem.as_str(),
+        (_, true, None) => "Waiting for your microphone.",
+        (_, true, Some(_)) => {
+            "Talk normally. The bar is green when others would hear you. Use headphones, or you'll hear an echo."
+        }
+        (_, false, _) => "Plays your voice back to you. Nobody else can hear the test.",
     };
+    let in_call = testing && s.call().is_some();
     row()
         .w_full()
         .py(16.0)
         .gap(16.0)
-        .center_y()
+        .items_start()
         .child(
             col()
                 .grow(1.0)
@@ -155,7 +135,14 @@ fn meter(s: &State, p: &Palette) -> El {
                 .min_w(0.0)
                 .gap(8.0)
                 .child(strong("Test your microphone", p))
-                .child(note(&advice, p))
+                .child(note(advice, p).key("microphone-test-advice"))
+                .children(in_call.then(|| {
+                    note(
+                        "You're muted and deafened in your call until the test stops.",
+                        p,
+                    )
+                    .key("microphone-test-silence")
+                }))
                 .children(testing.then(|| {
                     el().key("microphone-level")
                         .size(METER, 6.0)
@@ -164,7 +151,7 @@ fn meter(s: &State, p: &Palette) -> El {
                         .child(
                             el().size(filled, 6.0)
                                 .radius(3.0)
-                                .fill(p.online)
+                                .fill(if s.voice.would_send { p.online } else { p.idle })
                                 .absolute(0.0, 0.0),
                         )
                 })),

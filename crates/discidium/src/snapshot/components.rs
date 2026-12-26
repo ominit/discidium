@@ -317,6 +317,15 @@ impl super::ChannelView {
 }
 
 impl MessageItem {
+    pub fn counts_from(&self) -> impl Iterator<Item = i64> {
+        let embedded = self.embeds.iter().flat_map(|embed| {
+            let fields = embed.fields.iter().map(|(_, value)| value);
+            embed.description.iter().chain(fields)
+        });
+        let shown = std::iter::once(&self.formatted).chain(embedded);
+        shown.flat_map(|text| text.counts_from.iter().copied())
+    }
+
     pub fn can_delete(&self, channel: &super::ChannelView) -> bool {
         self.own || channel.can_moderate
     }

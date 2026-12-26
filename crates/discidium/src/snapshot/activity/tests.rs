@@ -57,3 +57,39 @@ fn reads_what_someone_is_playing() {
     );
     assert_eq!(picture("77"), None);
 }
+
+#[test]
+fn a_spotify_song_has_a_length_and_a_link() {
+    let song = json!({
+        "type": 2,
+        "name": "Spotify",
+        "details": "Night Drive",
+        "state": "The Compilers",
+        "sync_id": "3nIghtDr1veC0mp1lers22",
+        "party": {"id": "spotify:1002"},
+        "timestamps": {"start": 1_000, "end": "209000"},
+    });
+    let shown = played(&song).unwrap();
+    assert_eq!(shown.until_ms, Some(209_000));
+    assert!(shown.on_spotify);
+    assert_eq!(
+        shown.track.as_deref(),
+        Some("https://open.spotify.com/track/3nIghtDr1veC0mp1lers22")
+    );
+    assert!(shown.moves_at(208_999));
+    assert!(!shown.moves_at(209_000));
+}
+
+#[test]
+fn only_real_spotify_songs_get_a_link() {
+    let track = |sync: &str, party: &str| {
+        played(&json!({
+            "type": 2, "name": "Spotify", "sync_id": sync, "party": {"id": party},
+        }))
+        .unwrap()
+        .track
+    };
+    assert_eq!(track("3nIghtDr1veC0mp1lers22", "other:1"), None);
+    assert_eq!(track("../../evil?a=bcdefghijk", "spotify:1"), None);
+    assert_eq!(track("short", "spotify:1"), None);
+}

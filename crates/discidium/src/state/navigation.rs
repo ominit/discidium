@@ -423,7 +423,7 @@ impl State {
     }
 
     pub fn escape(&mut self) -> bool {
-        if self.leave_full_screen() {
+        if self.call_screen.devices.take().is_some() {
             return true;
         }
         if self.listening.volume_open.take().is_some() {
@@ -466,7 +466,7 @@ impl State {
         if client.confirm.take().is_some() || client.lightbox.take().is_some() {
             return true;
         }
-        if std::mem::take(&mut client.status_menu) {
+        if client.dismiss_user_card() || std::mem::take(&mut client.managing_accounts) {
             return true;
         }
         if client.close_manage_layer() {
@@ -490,6 +490,12 @@ impl State {
         if client.dismiss_profile() {
             return true;
         }
+        if self.leave_full_screen() {
+            return true;
+        }
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
         if client.search.take().is_some() || client.pins_open {
             client.pins_open = false;
             client.refresh();
@@ -509,7 +515,7 @@ impl State {
             return false;
         };
         if client.draft == Draft::Message {
-            return false;
+            return self.hide_chat();
         }
         self.cancel_draft();
         true
@@ -691,7 +697,7 @@ impl State {
             client.settings = page;
             client.revealed_account = false;
             client.open_plugin = None;
-            client.status_menu = false;
+            client.user_card = None;
         }
     }
 

@@ -199,13 +199,30 @@ impl Cache {
         self.settings.custom_status_expires_ms = None;
     }
 
-    pub const fn saved_status(&self) -> Option<Status> {
-        self.settings.status
+    pub fn saved_status(&self) -> Option<Status> {
+        let ended = self
+            .status_ends_ms()
+            .is_some_and(|ends| ends <= crate::session::now_ms());
+        if ended {
+            Some(Status::Online)
+        } else {
+            self.settings.status
+        }
     }
 
-    pub fn set_saved_status(&mut self, status: Status) {
+    pub const fn status_ends_ms(&self) -> Option<u64> {
+        self.settings.status_expires_ms
+    }
+
+    pub fn set_saved_status(&mut self, status: Status, ends_ms: Option<u64>) {
         self.version = self.version.wrapping_add(1);
         self.settings.status = Some(status);
+        self.settings.status_expires_ms = ends_ms;
+    }
+
+    pub fn set_settings(&mut self, settings: UserSettings) {
+        self.version = self.version.wrapping_add(1);
+        self.settings = settings;
     }
 
     pub const fn settings(&self) -> &UserSettings {
@@ -791,6 +808,11 @@ impl Cache {
         let version = self.version;
         let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
         let sticker_packs = std::mem::take(&mut self.sticker_packs);
+        let own_settings = if ready.user.bot {
+            std::mem::take(&mut self.settings)
+        } else {
+            UserSettings::default()
+        };
         *self = Self {
             version,
             emoji_uses,
@@ -834,7 +856,7 @@ impl Cache {
                 );
             }
         }
-        self.settings = ready.settings().unwrap_or_default();
+        self.settings = ready.settings().unwrap_or(own_settings);
         self.required_action.clone_from(&ready.required_action);
         for relationship in &ready.relationships {
             self.set_relationship(relationship);

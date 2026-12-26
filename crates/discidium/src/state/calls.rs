@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use discidium_audio::Ring;
 use discidium_core::CallRefusal;
-use discidium_core::model::{ChannelKind, Status, UserId};
+use discidium_core::model::{ChannelKind, UserId};
 
 use super::*;
 use crate::snapshot::Person;
@@ -94,9 +94,7 @@ impl State {
         let client = self
             .everyone()
             .find(|client| client.session.id() == session)?;
-        if self.dnd_idle.suppresses_notifications()
-            || client.session.presence().status == Status::Dnd
-        {
+        if self.dnd_idle.suppresses_notifications() || client.is_undisturbed() {
             return None;
         }
         if client.session.cache().is_channel_muted(channel) {

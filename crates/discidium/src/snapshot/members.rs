@@ -85,7 +85,7 @@ pub(super) fn member_rows(cache: &Cache, guild: GuildId) -> MemberRows {
             MemberRow::Group {
                 color: role.map(|role| role.color).filter(|color| *color != 0),
                 key: format!("group-{}", group.id),
-                label: format!("{name} ({})", group.count),
+                label: format!("{name} — {}", group.count),
             }
         }
         ListItem::Member(member) => {

@@ -69,16 +69,16 @@ fn calling_a_friend_rings_them_until_they_answer() {
     h.frames_until(|rt| in_call(rt, ADA) && rt.find("stop-ringing-1001").is_some());
     assert_eq!(sound(&h.rt), Some(Ring::Outgoing));
     assert!(h.rt.find("start-call").is_none());
-    assert!(h.rt.find("caller-1000").is_some());
+    assert!(h.rt.find("tile-camera-1000").is_some());
     assert!(h.texts().iter().any(|text| text == "Ringing"));
 
     fake(&h).join_call("1001", "5000");
-    h.frames_until(|rt| rt.find("caller-1001").is_some());
+    h.frames_until(|rt| rt.find("tile-camera-1001").is_some());
     h.frames_until(|rt| sound(rt).is_none());
     assert!(h.rt.find("stop-ringing-1001").is_none());
 
     h.click("stage-leave");
-    h.frames_until(|rt| rt.find("caller-1000").is_none());
+    h.frames_until(|rt| rt.find("tile-camera-1000").is_none());
     assert!(h.state().call().is_none());
     assert!(h.rt.find("caller-1001").is_some());
     h.click("join-call");
@@ -186,7 +186,7 @@ fn ringing_pauses_while_the_connection_is_down() {
 #[test]
 fn do_not_disturb_and_muted_conversations_stay_quiet() {
     let mut h = home();
-    h.change(|state| state.set_status(Status::Dnd));
+    h.change(|state| state.set_status(Status::Dnd, None));
     fake(&h).call_from("1001", "5000");
     stays_quiet(&mut h);
     h.click("channel-5000");
@@ -352,12 +352,11 @@ fn cameras_show_up_in_a_direct_call() {
         scene.is_some_and(|scene| {
             let mut tiles = scene.tiles.iter();
             tiles.any(|tile| {
-                tile.feed == camera && tile.showing == crate::state::video::Showing::Playing
+                tile.feed == camera && tile.showing == crate::state::stage::Showing::Playing
             })
         })
     });
     assert!(h.rt.find("tile-camera-1001").is_some());
-    assert!(h.rt.find("caller-1001").is_none(), "no second card");
     h.click("stage-leave");
     h.frames_until(|rt| rt.state.call().is_none());
     assert!(h.state().scene().is_none());

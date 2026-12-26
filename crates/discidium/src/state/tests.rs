@@ -6,11 +6,13 @@ use super::*;
 
 mod accounts;
 mod bots;
+mod call_screen;
 mod calls;
 mod channels;
 mod guilds;
 mod images;
 mod members;
+mod microphone_test;
 mod people;
 mod pickers;
 mod polls;
@@ -23,6 +25,7 @@ mod screens;
 mod servers;
 mod sound;
 mod updating;
+mod user_card;
 mod video;
 mod voice;
 mod votes;
@@ -86,7 +89,7 @@ impl Harness {
             api: replay.api_url(),
             remote_auth: replay.gateway_url(),
         });
-        let rt = crate::window()
+        let mut rt = crate::window()
             .init(move || {
                 State::new(Backend {
                     runtime: handle,
@@ -105,6 +108,7 @@ impl Harness {
                 })
             })
             .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
+        rt.set_system_hour_cycle(rune::HourCycle::H24);
         Self { rt, _tokio: tokio }
     }
 
@@ -115,6 +119,12 @@ impl Harness {
     fn change<R>(&mut self, change: impl FnOnce(&mut State) -> R) -> R {
         let mut result = None;
         self.rt.update(|state, _| result = Some(change(state)));
+        result.unwrap()
+    }
+
+    fn change_with_tx<R>(&mut self, change: impl FnOnce(&mut State, &mut Tx) -> R) -> R {
+        let mut result = None;
+        self.rt.update(|state, tx| result = Some(change(state, tx)));
         result.unwrap()
     }
 
@@ -135,6 +145,8 @@ impl Harness {
             .rt
             .find(key)
             .unwrap_or_else(|| panic!("no element keyed {key}"));
+        self.rt.pointer_move(x, y);
+        self.rt.frame(0.0);
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
         self.rt.frame(0.0);
@@ -445,7 +457,7 @@ fn right_click_opens_message_actions() {
         rt.state
             .client()
             .and_then(|client| client.message(discidium_core::model::MessageId::new(3002)))
-            .is_some_and(|message| message.edited && message.raw.ends_with("Yes."))
+            .is_some_and(|message| message.edited.is_some() && message.raw.ends_with("Yes."))
     });
 
     h.right_click("msg-3002");
@@ -599,26 +611,6 @@ fn escape_cancels_a_reply() {
         h.rt.find("draft-bar").is_none(),
         "escape in the composer cancels the reply"
     );
-}
-
-#[test]
-fn the_status_picker_updates_presence() {
-    let mut h = Harness::demo();
-    h.frames_until(|rt| {
-        rt.state
-            .client()
-            .is_some_and(|client| client.connection == ConnectionState::Connected)
-    });
-    h.click("status-picker");
-    h.click("status-Idle");
-    assert!(h.rt.find("status-menu").is_none());
-    h.frames_until(|rt| {
-        rt.state.backend.replay.as_ref().is_some_and(|fake| {
-            fake.sent()
-                .iter()
-                .any(|payload| payload["op"] == 3 && payload["d"]["status"] == "idle")
-        })
-    });
 }
 
 #[test]
@@ -1428,52 +1420,6 @@ fn joining_by_invite_adds_the_server() {
 }
 
 #[test]
-fn setting_a_custom_status_saves_and_shares_it() {
-    let mut h = Harness::demo();
-    h.frames_until(connected);
-    h.click("status-picker");
-    h.frames_until(|rt| rt.find("custom-status").is_some());
-    h.change(|state| {
-        state
-            .status_field()
-            .replace_text("Writing a Discord client")
-    });
-    h.click("custom-status");
-    h.rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::default(),
-    });
-    h.rt.frame(0.0);
-    assert_eq!(
-        h.state()
-            .client()
-            .unwrap()
-            .snapshot
-            .custom_status
-            .as_deref(),
-        Some("Writing a Discord client")
-    );
-    h.frames_until(|rt| {
-        let fake = rt.state.backend.replay.as_ref().unwrap();
-        let saved = fake
-            .requests()
-            .iter()
-            .any(|request| request.path == "/users/@me/settings-proto/1");
-        let shared = fake.sent().iter().any(|payload| {
-            payload["op"] == 3
-                && payload["d"]["activities"]
-                    .as_array()
-                    .is_some_and(|activities| {
-                        activities.iter().any(|activity| {
-                            activity["type"] == 4 && activity["state"] == "Writing a Discord client"
-                        })
-                    })
-        });
-        saved && shared
-    });
-}
-
-#[test]
 fn replies_can_skip_pinging_the_author() {
     let mut h = Harness::demo();
     h.frames_until(connected);
@@ -1787,7 +1733,12 @@ fn messages_from_blocked_people_are_folded_away() {
 #[test]
 fn blocking_and_unblocking_from_a_profile() {
     let mut h = in_general();
-    h.change(|state| state.open_profile(discidium_core::model::UserId::new(1003), Spot::default()));
+    h.change(|state| {
+        state.open_profile(
+            discidium_core::model::UserId::new(1003),
+            Spot::default().into(),
+        )
+    });
     h.click("profile-more");
     h.frames_until(|rt| rt.find("profile-block").is_some());
     h.click("profile-block");

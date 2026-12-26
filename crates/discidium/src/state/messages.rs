@@ -166,11 +166,25 @@ impl State {
     fn show_tools(&mut self, tx: &mut Tx) {
         let shift = self.shift;
         let changed = self.client_mut().is_some_and(|client| {
-            let wanted = client.hovered.filter(|_| shift);
+            let wanted = shift && (client.every_tool || client.hovered.is_some());
+            if !wanted {
+                client.pointed_tool = None;
+            }
             std::mem::replace(&mut client.every_tool, wanted) != wanted
         });
         if !changed {
             tx.live_only();
+        }
+    }
+
+    pub fn point_at_tool(&mut self, message: MessageId, tool: &'static str, inside: bool) {
+        if let Some(client) = self.client_mut() {
+            let tool = (message, tool);
+            if inside {
+                client.pointed_tool = Some(tool);
+            } else if client.pointed_tool == Some(tool) {
+                client.pointed_tool = None;
+            }
         }
     }
 

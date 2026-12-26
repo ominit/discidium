@@ -14,6 +14,7 @@ pub enum Style {
     Link,
     Mention(Option<u32>),
     PersonMention(Option<u32>),
+    Time,
     Heading(u8),
     Subtext,
     Syntax(Syntax),
@@ -49,6 +50,8 @@ pub struct Rendered {
     pub targets: Vec<(usize, String)>,
     pub people: Vec<Person>,
     pub blocks: Vec<(usize, usize, Block)>,
+    pub counts_from: Vec<i64>,
+    pub times: Vec<(usize, usize, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -143,6 +146,13 @@ impl Rendered {
                 })
                 .collect(),
             blocks: Vec::new(),
+            counts_from: Vec::new(),
+            times: self
+                .times
+                .iter()
+                .filter(|(from, to, _)| inside(*from, *to))
+                .map(|(from, to, full)| (from - start, to - start, full.clone()))
+                .collect(),
         }
     }
 
@@ -352,6 +362,14 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
                         avatar: (names.avatar)(id),
                     });
                 }
+                rest = after;
+                continue;
+            }
+            if let Some(tag) = names.time(inner) {
+                let start = out.text.len();
+                push_styled(out, &tag.text, Style::Time);
+                out.times.push((start, out.text.len(), tag.full));
+                out.counts_from.extend(tag.counts_from);
                 rest = after;
                 continue;
             }

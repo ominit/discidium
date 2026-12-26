@@ -44,6 +44,7 @@ pub(super) fn voice_user(
         initials: initials(&name),
         name,
         avatar: user.and_then(|user| user.avatar_url(AVATAR_SIZE)),
+        portrait: user.and_then(|user| user.avatar_url(PORTRAIT_SIZE)),
         muted: state.is_some_and(VoiceState::muted),
         deafened: state.is_some_and(VoiceState::deafened),
         streaming: state.is_some_and(VoiceState::streaming),

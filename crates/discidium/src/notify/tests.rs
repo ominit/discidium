@@ -1,8 +1,13 @@
 use discidium_replay::Recording;
+use rune::HourCycle;
 use serde_json::json;
 
 use super::*;
 use crate::demo;
+
+fn today() -> Today {
+    Today::now(HourCycle::H24)
+}
 
 fn message(value: serde_json::Value) -> Message {
     serde_json::from_value(value).unwrap()
@@ -14,6 +19,7 @@ fn alerts_for_direct_messages() {
     let alert = alert_for(
         &cache,
         &message(json!({"id": "9000", "channel_id": "5000", "author": {"id": "1001", "username": "ada"}, "content": "ping <@1000>", "timestamp": ""})),
+        &today(),
     )
     .unwrap();
     assert_eq!(alert.title, "Ada");
@@ -26,11 +32,14 @@ fn guild_messages_need_a_mention() {
     let plain = message(
         json!({"id": "9001", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "hi", "timestamp": ""}),
     );
-    assert_eq!(alert_for(&cache, &plain), None);
+    assert_eq!(alert_for(&cache, &plain, &today()), None);
     let mention = message(
         json!({"id": "9002", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "hi <@1000>", "timestamp": "", "mentions": [{"id": "1000", "username": "you"}]}),
     );
-    assert_eq!(alert_for(&cache, &mention).unwrap().title, "Ada in general");
+    assert_eq!(
+        alert_for(&cache, &mention, &today()).unwrap().title,
+        "Ada in general"
+    );
 }
 
 #[test]
@@ -39,7 +48,7 @@ fn never_alerts_for_your_own_messages() {
     let own = message(
         json!({"id": "9003", "channel_id": "5000", "author": {"id": "1000", "username": "you"}, "content": "hi", "timestamp": ""}),
     );
-    assert_eq!(alert_for(&cache, &own), None);
+    assert_eq!(alert_for(&cache, &own, &today()), None);
 }
 
 #[test]
@@ -49,5 +58,5 @@ fn a_call_message_is_not_announced_twice() {
         "id": "9010", "channel_id": "5000", "type": 3, "content": "", "timestamp": "",
         "author": {"id": "1001", "username": "ada"},
     }));
-    assert_eq!(alert_for(&cache, &call), None);
+    assert_eq!(alert_for(&cache, &call, &today()), None);
 }

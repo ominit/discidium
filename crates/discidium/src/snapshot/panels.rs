@@ -51,17 +51,13 @@ pub struct PinItem {
     pub id: MessageId,
     pub author: String,
     pub author_color: Option<u32>,
-    pub time: String,
+    pub time: Moment,
     pub content: Rendered,
 }
 
-pub(super) fn pin_items(
-    cache: &Cache,
-    channel: ChannelId,
-    today: &ZonedDateTime,
-) -> Option<Vec<PinItem>> {
+pub(super) fn pin_items(cache: &Cache, channel: ChannelId, today: &Today) -> Option<Vec<PinItem>> {
     let guild = cache.channel(channel).and_then(|channel| channel.guild_id);
-    let lookup = CacheNames::new(cache, guild);
+    let lookup = CacheNames::new(cache, guild).with_times(today);
     let names = lookup.names();
     let pins = cache.pins(channel)?;
     Some(
@@ -77,7 +73,7 @@ pub(super) fn pin_items(
                     author,
                     author_color: guild
                         .and_then(|guild| cache.role_color(guild, message.author.id)),
-                    time: time_label(sent, today),
+                    time: today.moment(sent),
                     content: markdown::render_with(&message.content, &names),
                 }
             })
@@ -110,7 +106,7 @@ pub fn tag_label(tag: &discidium_core::model::ForumTag) -> String {
     }
 }
 
-pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &ZonedDateTime) -> Vec<PostItem> {
+pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &Today) -> Vec<PostItem> {
     cache
         .forum_posts(forum)
         .into_iter()
@@ -126,11 +122,10 @@ pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &ZonedDateTime) 
                     .to_owned()
             }),
             replies: post.message_count.unwrap_or_default(),
-            activity: time_label(
+            activity: today.label(
                 post.last_message_id
                     .unwrap_or(post.id.cast())
                     .timestamp_ms(),
-                today,
             ),
             tags: forum
                 .available_tags

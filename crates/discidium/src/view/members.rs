@@ -8,7 +8,7 @@ use super::controls::{self, Face, face, server_tag};
 use super::palette;
 use crate::icons;
 use crate::images::{AVATAR_PT, Images};
-use crate::palette::{CHANNEL, LABEL, Palette, SMALL, SMALL_STRONG, TIME};
+use crate::palette::{CHANNEL, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::MemberRow;
 use crate::state::{ClientScreen, Spot, State};
 
@@ -45,12 +45,12 @@ fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -
                 .filter(|_| role_colors)
                 .and_then(super::discord_color)
                 .unwrap_or(p.muted);
-            return row()
-                .w_full()
-                .pt(16.0)
-                .pb(4.0)
-                .px(8.0)
-                .child(text(label.as_str()).font(LABEL).color(color).truncate());
+            return row().w_full().pt(16.0).pb(4.0).px(8.0).child(
+                text(label.as_str())
+                    .font(SMALL_STRONG)
+                    .color(color)
+                    .truncate(),
+            );
         }
         MemberRow::Member {
             id,
@@ -198,7 +198,7 @@ pub fn view(s: &State, client: &ClientScreen, channel: ChannelId, p: &Palette) -
         .h_full()
         .min_h(0.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.separator)
-        .child(
+        .child(controls::with_scroll_bar(
             col()
                 .key(format!("members-{channel}"))
                 .w_full()
@@ -227,5 +227,6 @@ pub fn view(s: &State, client: &ClientScreen, channel: ChannelId, p: &Palette) -
                             false
                         }),
                 ),
-        )
+            p,
+        ))
 }

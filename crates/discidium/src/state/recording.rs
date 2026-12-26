@@ -152,7 +152,9 @@ impl State {
     }
 
     pub(super) fn follow_recording(&mut self) {
-        let here = self.client().and_then(|client| client.channel);
+        let here = self
+            .client()
+            .and_then(|client| client.channel.filter(|channel| client.reads(*channel)));
         if let Some(note) = &mut self.voice_note
             && Some(note.channel) != here
             && note.is_running()

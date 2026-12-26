@@ -8,10 +8,16 @@ fn connections(rt: &Runtime<State>) -> usize {
     rt.state.backend.replay.as_ref().unwrap().connections()
 }
 
+fn add_account(h: &mut Harness) {
+    h.click("status-picker");
+    h.click("user-accounts");
+    h.click("manage-accounts");
+    h.click("add-account");
+}
+
 fn with_two_accounts() -> Harness {
     let mut h = in_general();
-    h.click("status-picker");
-    h.click("add-account");
+    add_account(&mut h);
     h.click("token");
     h.rt.key(KeyEvent {
         key: Key::Text("second".into()),
@@ -26,8 +32,7 @@ fn with_two_accounts() -> Harness {
 fn changing_your_mind_about_adding_an_account_keeps_the_first_connected() {
     let mut h = in_general();
     let before = h.state().client().unwrap().session.id();
-    h.click("status-picker");
-    h.click("add-account");
+    add_account(&mut h);
     h.click("cancel-add");
     assert_eq!(h.state().client().unwrap().session.id(), before);
     assert_eq!(connections(&h.rt), 1);
@@ -40,7 +45,8 @@ fn only_the_account_in_use_is_connected() {
     h.frames_until(|rt| connections(rt) == 1);
 
     h.click("status-picker");
-    assert!(h.texts().iter().any(|text| text == "Switch to You"));
+    h.click("user-accounts");
+    assert!(h.rt.find("account-current").is_some());
     h.click("account-0");
     h.frames_until(connected);
     assert_eq!(token(&h), "replay");
@@ -50,7 +56,7 @@ fn only_the_account_in_use_is_connected() {
     h.click("logout");
     h.frames_until(connected);
     assert_eq!(token(&h), "second");
-    assert_eq!(h.state().other_accounts().count(), 0);
+    assert_eq!(h.state().accounts().len(), 1);
     h.frames_until(|rt| connections(rt) == 1);
 }
 
@@ -58,8 +64,7 @@ fn only_the_account_in_use_is_connected() {
 fn switching_back_returns_to_the_open_channel_and_its_draft() {
     let mut h = in_general();
     h.change(|state| state.composer_field().insert("half a thought"));
-    h.click("status-picker");
-    h.click("add-account");
+    add_account(&mut h);
     h.click("cancel-add");
     h.change(|state| {
         let second = SavedAccount {
@@ -68,6 +73,7 @@ fn switching_back_returns_to_the_open_channel_and_its_draft() {
                 token: "second".to_owned(),
             },
             name: None,
+            picture: None,
         };
         state.parked.push(second.into());
         state.switch_account(0);
@@ -104,9 +110,52 @@ fn an_account_saved_without_a_name_borrows_it_from_people_already_known() {
                 token: "MTAwMQ.a.b".to_owned(),
             },
             name: None,
+            picture: None,
         };
         state.parked.push(ada.into());
     });
+    let accounts = h.state().accounts();
+    assert_eq!(accounts[1].name, "Ada");
+    assert_eq!(accounts[1].seed, 1001);
+    assert!(accounts[1].picture.as_ref().unwrap().contains("face-1001"));
+}
+
+#[test]
+fn a_parked_account_keeps_its_name_and_picture() {
+    let mut h = with_two_accounts();
+    let parked = h.state().accounts()[1].clone();
+    assert_eq!(parked.name, "You");
+    assert!(parked.picture.unwrap().contains("face-1000"));
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "USER_UPDATE",
+        json!({"id": "1000", "username": "you", "global_name": "New name", "avatar": "other"}),
+    );
+    h.frames_until(|rt| rt.state.accounts()[0].name == "New name");
+    assert!(
+        h.state().accounts()[0]
+            .picture
+            .as_ref()
+            .unwrap()
+            .contains("other")
+    );
+}
+
+#[test]
+fn logging_out_of_another_account_keeps_this_one() {
+    let mut h = with_two_accounts();
+    let session = h.state().client().unwrap().session.id();
     h.click("status-picker");
-    assert!(h.texts().iter().any(|text| text == "Switch to Ada"));
+    h.click("user-accounts");
+    h.click("manage-accounts");
+    assert!(h.rt.find("user-card").is_none());
+    h.click("log-out-0");
+    assert_eq!(h.state().accounts().len(), 1);
+    assert_eq!(h.state().client().unwrap().session.id(), session);
+    assert!(h.rt.find("accounts").is_some());
+    h.rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    h.rt.frame(0.5);
+    assert!(h.rt.find("accounts").is_none());
 }

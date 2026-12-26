@@ -14,9 +14,12 @@ impl Cache {
             None => self.call_members(channel.id).collect(),
         };
         states.sort_by_cached_key(|state| {
-            self.users
-                .get(&state.user_id)
-                .map(|user| user.display_name().to_lowercase())
+            let nickname = channel
+                .guild_id
+                .and_then(|guild| self.nickname(guild, state.user_id));
+            let user = self.users.get(&state.user_id);
+            let name = nickname.or_else(|| user.map(User::display_name));
+            (!state.streaming(), name.map(str::to_lowercase))
         });
         states
     }
@@ -37,7 +40,7 @@ impl Cache {
         let label = self.channel_label(channel);
         let guild = channel.guild_id.and_then(|guild| self.guild(guild));
         match guild.and_then(|guild| guild.name.as_ref()) {
-            Some(guild) => format!("{label} in {guild}"),
+            Some(guild) => format!("{label} / {guild}"),
             None => label,
         }
     }

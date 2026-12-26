@@ -2,7 +2,8 @@ use discidium_core::SearchScope;
 use discidium_core::model::Message;
 
 use super::*;
-use crate::format::{parse_timestamp_ms, time_label};
+use crate::clock::Moment;
+use crate::format::parse_timestamp_ms;
 use crate::markdown;
 use crate::snapshot::CacheNames;
 
@@ -13,7 +14,7 @@ pub struct SearchHit {
     pub place: String,
     pub author: String,
     pub author_color: Option<u32>,
-    pub time: String,
+    pub time: Moment,
     pub content: Rendered,
 }
 
@@ -40,13 +41,13 @@ pub struct Search {
     pub results: SearchResults,
 }
 
-fn hit(cache: &Cache, message: &Message, today: &ZonedDateTime) -> SearchHit {
+fn hit(cache: &Cache, message: &Message, today: &Today) -> SearchHit {
     let guild = message.guild_id.or_else(|| {
         cache
             .channel(message.channel_id)
             .and_then(|channel| channel.guild_id)
     });
-    let lookup = CacheNames::new(cache, guild);
+    let lookup = CacheNames::new(cache, guild).with_times(today);
     let author = guild
         .and_then(|guild| cache.nickname(guild, message.author.id))
         .map_or_else(
@@ -75,7 +76,7 @@ fn hit(cache: &Cache, message: &Message, today: &ZonedDateTime) -> SearchHit {
             .unwrap_or_default(),
         author,
         author_color: guild.and_then(|guild| cache.role_color(guild, message.author.id)),
-        time: time_label(sent, today),
+        time: today.moment(sent),
         content: markdown::render_with(&message.content, &lookup.names()),
     }
 }
@@ -89,6 +90,7 @@ impl ClientScreen {
     }
 
     pub(super) fn receive_search(&mut self, event: &ClientEvent) {
+        let today = self.today();
         let Some(search) = self.search.as_mut() else {
             return;
         };
@@ -100,7 +102,6 @@ impl ClientScreen {
                 messages,
             } if *query == search.query && *scope == search.scope => {
                 let cache = self.session.cache();
-                let today = ZonedDateTime::now();
                 let hits = messages
                     .iter()
                     .map(|message| hit(&cache, message, &today))

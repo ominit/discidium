@@ -4,6 +4,10 @@ use discidium_voice::SILENCE;
 
 use super::*;
 
+mod microphone_test;
+mod processing;
+mod sounds;
+
 const GRACE: UserId = UserId::new(2);
 
 fn tone() -> Vec<Vec<u8>> {

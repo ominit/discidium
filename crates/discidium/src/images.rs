@@ -12,7 +12,9 @@ use tracing::debug;
 use crate::state::{Inbox, Wake};
 
 mod lottie;
+mod tint;
 pub use lottie::{Animations, FRAME};
+pub use tint::darkened;
 
 const PARALLEL_FETCHES: usize = 6;
 pub const AVATAR_PT: f32 = 48.0;
@@ -26,6 +28,7 @@ pub struct Images {
     images: HashMap<String, Image>,
     requested: HashMap<String, f32>,
     faces: HashMap<String, Option<Pixels>>,
+    tints: HashMap<String, rune::Color>,
     pub animations: Animations,
 }
 
@@ -62,6 +65,7 @@ impl Images {
             images: HashMap::new(),
             requested: HashMap::new(),
             faces: HashMap::new(),
+            tints: HashMap::new(),
             animations,
         }
     }

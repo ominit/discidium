@@ -10,7 +10,7 @@ fn note(h: &Harness) -> Option<String> {
 }
 
 fn open_ada(h: &mut Harness) {
-    h.change(|state| state.open_profile(UserId::new(1001), Spot::default()));
+    h.change(|state| state.open_profile(UserId::new(1001), Spot::default().into()));
     h.rt.frame(0.0);
 }
 
@@ -47,7 +47,7 @@ fn a_note_is_kept_when_the_card_closes() {
 #[test]
 fn you_have_no_note_on_yourself() {
     let mut h = in_general();
-    h.change(|state| state.open_profile(UserId::new(1000), Spot::default()));
+    h.change(|state| state.open_profile(UserId::new(1000), Spot::default().into()));
     h.rt.frame(0.0);
     assert!(h.rt.find("profile").is_some());
     assert!(h.rt.find("note-field").is_none());

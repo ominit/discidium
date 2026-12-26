@@ -21,6 +21,7 @@ const SECRET_KEYS: &[&str] = &[
     "upload_url",
 ];
 const PLAYED_FOR_MS: u64 = (47 * 60 + 12) * 1000;
+const HEARD_FOR_MS: u64 = 72_000;
 const REDACTED: &str = "<redacted>";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -181,8 +182,20 @@ impl Recording {
             for friend in friends.into_iter().flatten() {
                 let activities = friend.get_mut("activities").and_then(Value::as_array_mut);
                 for activity in activities.into_iter().flatten() {
+                    let at = |pointer: &str| activity.pointer(pointer).and_then(Value::as_u64);
+                    let start = at("/timestamps/start");
+                    let length = at("/timestamps/end")
+                        .zip(start)
+                        .map(|(end, start)| end.saturating_sub(start));
+                    let played = length.map_or(PLAYED_FOR_MS, |_| HEARD_FOR_MS);
+                    let began = now.saturating_sub(played);
                     if let Some(start) = activity.pointer_mut("/timestamps/start") {
-                        *start = now.saturating_sub(PLAYED_FOR_MS).into();
+                        *start = began.into();
+                    }
+                    if let Some(length) = length
+                        && let Some(end) = activity.pointer_mut("/timestamps/end")
+                    {
+                        *end = (began + length).into();
                     }
                 }
             }

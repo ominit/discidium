@@ -1,3 +1,4 @@
+mod accounts;
 mod call;
 mod channel_header;
 mod chat;
@@ -6,6 +7,7 @@ mod composer;
 mod confirm;
 mod context;
 mod controls;
+mod devices;
 mod emoji;
 mod form;
 mod forum;
@@ -33,11 +35,12 @@ mod settings;
 pub mod setup;
 mod sidebar;
 mod sound;
-mod status_menu;
+mod stage;
 mod switcher;
 pub mod title_bar;
 mod updating;
-mod video;
+mod voice_channel;
+mod voice_panel;
 mod window;
 
 use std::sync::OnceLock;
@@ -47,7 +50,8 @@ use rune::{Color, Cx, El, HelpLook, col, el, oklch, row, text};
 
 use crate::palette::{BODY, LABEL, Palette, SMALL_STRONG};
 use crate::settings::SIDEBAR_WIDTH;
-use crate::snapshot::Place;
+use crate::snapshot::{ChannelLook, Place};
+use crate::state::profile::Origin;
 use crate::state::{ClientScreen, Screen, State};
 
 const ROOT: &str = "client";
@@ -68,15 +72,18 @@ fn look<S>(cx: &mut Cx<S>, p: &Palette) {
             .radius(8.0)
             .padding(10.0, 7.0)
             .font(SMALL_STRONG)
-            .delay(0.35),
+            .delay(0.35)
+            .arrow(5.0),
     );
     cx.focus_ring(2.0, 1.0, p.link);
     cx.caption_color(p.text);
+    cx.press_on_return();
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = palette();
     look(cx, p);
+    s.system_hours.set(cx.system_hour_cycle());
     let body = match &s.screen {
         Screen::Starting => col()
             .w_full()
@@ -88,8 +95,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(text("Starting").font(BODY).color(p.muted)),
         Screen::Login(form) => login::view(form, s.can_use_password(), updating::card(s, p), p),
         Screen::Client(client) => {
-            let members_left = cx.layout(members::PANEL).map(|[left, ..]| left);
-            screen(s, client, window_width(cx), members_left, p)
+            let from = client.profile.as_ref().map(|open| &open.from);
+            let mentioned = matches!(from, Some(Origin::MessageBox(_)));
+            let around = profile::Around {
+                members_left: cx.layout(members::PANEL).map(|[left, ..]| left),
+                caret: mentioned.then(|| cx.caret(composer::FIELD)).flatten(),
+            };
+            screen(s, client, window_width(cx), around, p)
         }
     };
     col()
@@ -97,10 +109,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(p.rail)
         .children(s.client().map(|client| controls::spot(client.spot)))
-        .child(title_bar::view(s, cx.chrome_insets(), p))
+        .children((!s.is_full_screen()).then(|| title_bar::view(s, cx.chrome_insets(), p)))
         .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
         .children(private_call::incoming(s, p))
-        .children(s.full_screen().map(|tile| video::full_screen(s, &tile, p)))
+        .children(devices::open(s, p))
 }
 
 fn window_width(cx: &Cx<State>) -> f32 {
@@ -112,28 +124,29 @@ fn screen(
     s: &State,
     client: &ClientScreen,
     width: f32,
-    members_left: Option<f32>,
+    around: profile::Around,
     p: &Palette,
 ) -> El {
     if let Some(action) = &client.snapshot.required_action {
         return locked::view(action, updating::card(s, p), p);
     }
     let room = width - sidebar::width(s, width) + f32::from(SIDEBAR_WIDTH);
-    let mut root = row()
-        .key(ROOT)
-        .w_full()
-        .h_full()
-        .fill(p.rail)
-        .child(sidebar::view(s, client, width, p))
-        .child(main_pane(s, client, room, p))
-        .child(sidebar::grip(s, width, p));
+    let root = row().key(ROOT).w_full().h_full().fill(p.rail);
+    let mut root = match stage::full_screen(s, client, p) {
+        Some(stage) => root.child(stage),
+        None => root
+            .child(sidebar::view(s, client, width, p))
+            .child(main_pane(s, client, room, p))
+            .child(sidebar::grip(s, width, p)),
+    };
     root = root
         .children(context::view(client, p))
         .children(message_menu::view(client, &s.images, p))
-        .children(client.status_menu.then(|| status_menu::view(s, client, p)))
+        .children(profile::own::view(s, client, p))
         .children(composer::attach_menu(client, p))
         .children(sound::volume_menu(s, p))
-        .children(profile::view(s, client, members_left, p));
+        .children(profile::view(s, client, around, p))
+        .children(client.managing_accounts.then(|| accounts::view(s, p)));
     if let Some(page) = client.settings {
         root = root.child(settings::view(s, client, page, p));
     }
@@ -181,7 +194,7 @@ fn screen(
     .children(updating::view(s, p))
 }
 
-fn main_pane(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
+fn main_pane(s: &State, client: &ClientScreen, room: f32, p: &Palette) -> El {
     let pane = col()
         .key("main")
         .grow(1.0)
@@ -200,7 +213,7 @@ fn main_pane(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
     let Some(channel) = &client.snapshot.channel else {
         let has_friends = client.session.capabilities().relationships;
         body = body.child(if client.place == Place::Home && has_friends {
-            friends::view(s, client, width >= ROOM_FOR_ACTIVITY, p)
+            friends::view(s, client, room >= ROOM_FOR_ACTIVITY, p)
         } else if client.place == Place::Home {
             friends::bot_home(p)
         } else {
@@ -215,12 +228,16 @@ fn main_pane(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
             ),
         );
     };
+    if channel.look == ChannelLook::Voice {
+        let width = room - f32::from(SIDEBAR_WIDTH) - rail::WIDTH;
+        return pane.child(voice_channel::view(s, client, channel, width, p));
+    }
     body = body.child(chat::view(s, client, channel, p));
     body = if let Some(found) = &client.search {
         body.child(search::view(found, &s.images, p))
     } else if let Some(pinned) = &client.snapshot.pins {
         body.child(pins::view(pinned.as_deref(), &s.images, p))
-    } else if width >= ROOM_FOR_MEMBERS
+    } else if room >= ROOM_FOR_MEMBERS
         && s.settings.show_members
         && client.snapshot.members.count() > 0
     {

@@ -58,6 +58,7 @@ fn editing_turns_tags_back_into_pills() {
         role: &|_| None,
         color: &|_| None,
         avatar: &|_| None,
+        today: None,
     };
     let edit = with_pills("hi <@1002> see <#2102> <not a tag> <:wave:4>", &names);
     assert_eq!(edit.text, "hi @Grace see #help <not a tag> :wave:");

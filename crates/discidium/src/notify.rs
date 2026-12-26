@@ -3,6 +3,7 @@ use std::sync::mpsc::Sender;
 use discidium_core::Cache;
 use discidium_core::model::{ChannelId, Message};
 
+use crate::clock::Today;
 use crate::format::render_content;
 use crate::snapshot::CacheNames;
 
@@ -19,7 +20,7 @@ pub struct Alert {
     pub body: String,
 }
 
-pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
+pub fn alert_for(cache: &Cache, message: &Message, today: &Today) -> Option<Alert> {
     if message.kind == CALL_MESSAGE || !cache.should_alert(message) {
         return None;
     }
@@ -37,7 +38,9 @@ pub fn alert_for(cache: &Cache, message: &Message) -> Option<Alert> {
     };
     let body = render_content(
         &message.content,
-        &CacheNames::new(cache, channel.guild_id).names(),
+        &CacheNames::new(cache, channel.guild_id)
+            .with_times(today)
+            .names(),
     );
     let mut body: String = body.chars().take(BODY_LIMIT).collect();
     if body.is_empty() && !message.attachments.is_empty() {

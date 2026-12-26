@@ -89,7 +89,7 @@ pub(super) fn profile_view(
     cache: &Cache,
     guild: Option<GuildId>,
     id: UserId,
-    today: &ZonedDateTime,
+    today: &Today,
 ) -> Option<ProfileView> {
     let user = cache.user(id)?;
     let name = guild
@@ -97,7 +97,7 @@ pub(super) fn profile_view(
         .unwrap_or_else(|| user.display_name())
         .to_owned();
     let details = cache.profile(id, guild);
-    let lookup = CacheNames::new(cache, guild);
+    let lookup = CacheNames::new(cache, guild).with_times(today);
     let names = lookup.names();
     let own = cache.me().is_some_and(|me| me.id == id);
     let as_bot = cache.me().is_some_and(|me| me.bot);
@@ -132,7 +132,7 @@ pub(super) fn profile_view(
                     .collect()
             })
             .unwrap_or_default(),
-        created: day_label(id.timestamp_ms(), today),
+        created: today.day(id.timestamp_ms()),
         bot: user.bot,
         own,
         can_block: !own && !as_bot && cache.me().is_some(),

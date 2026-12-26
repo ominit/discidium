@@ -31,7 +31,7 @@ pub(super) fn view(note: &VoiceNote, p: &Palette) -> El {
     row()
         .key("voice-note")
         .w_full()
-        .h(48.0)
+        .h(super::sidebar::PANEL)
         .px(8.0)
         .gap(10.0)
         .center_y()

@@ -1,21 +1,20 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
+use crate::clock::{Moment, Today};
 use discidium_core::model::{
     Channel, ChannelId, ChannelKind, GuildId, MessageId, Permissions, RelationshipKind, RoleId,
     ServerTag, Status, User, UserId,
 };
 use discidium_core::{Cache, GuildInfo, MemberCounts, MessageState, RailEntry};
-use jiff::ZonedDateTime;
 
-use crate::format::{
-    Mentioned, Names, day_label, initials, parse_timestamp_ms, render_content, time_label,
-};
+use crate::format::{Mentioned, Names, initials, parse_timestamp_ms, render_content};
 
 use crate::markdown::{self, Rendered};
 
 const GROUP_GAP_MS: u64 = 7 * 60 * 1000;
-const AVATAR_SIZE: u16 = 96;
+pub const AVATAR_SIZE: u16 = 96;
+const PORTRAIT_SIZE: u16 = 160;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -200,6 +199,7 @@ pub struct VoiceUser {
     pub name: String,
     pub initials: String,
     pub avatar: Option<String>,
+    pub portrait: Option<String>,
     pub muted: bool,
     pub deafened: bool,
     pub streaming: bool,
@@ -250,21 +250,20 @@ pub struct MessageItem {
     pub new_divider: bool,
 
     pub initials: String,
-    pub time: String,
+    pub time: Moment,
     pub content: String,
     pub formatted: Rendered,
     pub media_link: Option<Rendered>,
     pub embeds: Vec<EmbedItem>,
     pub reactions: Vec<ReactionItem>,
     pub header: bool,
-    pub edited: bool,
+    pub edited: Option<String>,
     pub delivery: Delivery,
     pub attachments: Vec<AttachmentItem>,
     pub reply: Option<ReplyItem>,
     pub system: Option<SystemKind>,
     pub call: Option<CallAction>,
     pub reply_to: Option<MessageId>,
-    pub clock: String,
     pub stickers: Vec<(String, String)>,
     pub link: String,
     pub forwarded: bool,
@@ -390,7 +389,7 @@ impl Focus {
     }
 }
 
-pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) -> Snapshot {
+pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snapshot {
     let Focus {
         place,
         channel: selected,
@@ -454,6 +453,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
         })
         .collect();
 
+    let now_ms = today.now_ms();
     let (sidebar_title, channels) = match place {
         Place::Home => (
             "Direct Messages".to_owned(),
@@ -471,6 +471,11 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
             cache
                 .channel_entries(guild)
                 .into_iter()
+                .filter(|entry| {
+                    !entry.channel.kind.is_thread()
+                        || selected == Some(entry.channel.id)
+                        || cache.is_listed(entry.channel, now_ms)
+                })
                 .map(|entry| {
                     (
                         guild_item(cache, entry.channel, entry.depth, selected),
@@ -524,6 +529,10 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &ZonedDateTime) 
     }
 }
 
+pub fn own_profile(cache: &Cache, today: &Today) -> Option<ProfileView> {
+    profile_view(cache, None, cache.me()?.id, today)
+}
+
 fn is_folded(cache: &Cache, channel: &Channel) -> bool {
     let Some(parent) = channel.parent_id else {
         return false;
@@ -573,6 +582,7 @@ pub struct CacheNames<'a> {
     role: Lookup<'a, RoleId>,
     color: Box<dyn Fn(Mentioned) -> Option<u32> + 'a>,
     avatar: Lookup<'a, UserId>,
+    today: Option<&'a Today>,
 }
 
 impl<'a> CacheNames<'a> {
@@ -611,7 +621,14 @@ impl<'a> CacheNames<'a> {
                         .filter(|color| *color != 0),
                 }
             }),
+            today: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_times(mut self, today: &'a Today) -> Self {
+        self.today = Some(today);
+        self
     }
 
     pub fn names(&self) -> Names<'_> {
@@ -621,6 +638,7 @@ impl<'a> CacheNames<'a> {
             role: &*self.role,
             color: &*self.color,
             avatar: &*self.avatar,
+            today: self.today,
         }
     }
 }

@@ -1,12 +1,23 @@
 use discidium_core::model::{ServerTag, Status};
-use rune::{Align, Color, Cursor, El, Icon, Side, Tx, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, El, Icon, ScrollFade, Side, Tx, col, el, icon, row, text};
+use rune_kit_core::{ScrollBar, ScrollBarStyle};
 
 use super::avatar;
+use crate::clock::Moment;
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{BODY, BODY_STRONG, LABEL, NAME, Palette, SMALL, SMALL_STRONG};
+use crate::palette::{BODY, BODY_STRONG, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::state::{Spot, State};
 
+mod mention;
+mod status;
+mod submenu;
+
+pub(super) use mention::{mention, with_mentions};
+pub(super) use status::status_glyph;
+pub(super) use submenu::Branch;
+
+pub(super) const UNDER_DOCK: f32 = 24.0;
 const SPOT: &str = "popover-spot";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,6 +28,16 @@ pub(super) enum Tone {
 }
 
 pub(super) fn button(key: impl Into<String>, label: &str, tone: Tone, p: &Palette) -> El {
+    marked_button(key, label, None, tone, p)
+}
+
+pub(super) fn marked_button(
+    key: impl Into<String>,
+    label: &str,
+    glyph: Option<&'static Icon>,
+    tone: Tone,
+    p: &Palette,
+) -> El {
     let (fill, ink) = match tone {
         Tone::Primary => (p.accent, Color::WHITE),
         Tone::Secondary => (p.selected, p.text),
@@ -26,6 +47,7 @@ pub(super) fn button(key: impl Into<String>, label: &str, tone: Tone, p: &Palett
         .key(key.into())
         .h(34.0)
         .px(14.0)
+        .gap(6.0)
         .center()
         .radius(8.0)
         .fill(fill)
@@ -35,6 +57,7 @@ pub(super) fn button(key: impl Into<String>, label: &str, tone: Tone, p: &Palett
         .role("button")
         .label(label.to_owned())
         .focusable(true)
+        .children(glyph.map(|glyph| icon(glyph, 14.0).color(ink)))
         .child(text(label.to_owned()).font(SMALL_STRONG).color(ink))
 }
 
@@ -54,13 +77,7 @@ pub(super) fn text_button(key: impl Into<String>, label: &str, p: &Palette) -> E
         )
 }
 
-pub(super) fn icon_button(
-    key: impl Into<String>,
-    label: &str,
-    glyph: &'static Icon,
-    size: f32,
-    p: &Palette,
-) -> El {
+pub(super) fn bare_button(key: impl Into<String>, label: &str, size: f32, p: &Palette) -> El {
     el().key(key.into())
         .size(size, size)
         .radius(8.0)
@@ -73,10 +90,62 @@ pub(super) fn icon_button(
         .label(label.to_owned())
         .help(label.to_owned())
         .focusable(true)
+}
+
+pub(super) fn icon_button(
+    key: impl Into<String>,
+    label: &str,
+    glyph: &'static Icon,
+    size: f32,
+    p: &Palette,
+) -> El {
+    bare_button(key, label, size, p).child(
+        icon(glyph, (size * 0.62).round())
+            .color(p.muted)
+            .group_color(p.heading),
+    )
+}
+
+pub(super) fn with_scroll_bar(pane: El, p: &Palette) -> El {
+    pane.scroll_bar_styled(ScrollBarStyle::native(p.faint.alpha(0.6), p.muted).inside())
+}
+
+pub(super) fn side_list(pane: El, p: &Palette) -> El {
+    with_scroll_bar(
+        pane.scroll_fade(ScrollFade::strength(UNDER_DOCK).linear().end_only()),
+        p,
+    )
+}
+
+pub(super) fn radio(key: impl Into<String>, label: &str, chosen: bool, p: &Palette) -> El {
+    row()
+        .key(key.into())
+        .w_full()
+        .h(36.0)
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(8.0)
+        .hover(p.hover)
+        .cursor(Cursor::Pointer)
+        .role("radio")
+        .label(label.to_owned())
+        .checked(chosen)
+        .focusable(true)
         .child(
-            icon(glyph, (size * 0.62).round())
-                .color(p.muted)
-                .group_color(p.heading),
+            el().size(16.0, 16.0)
+                .radius(8.0)
+                .center()
+                .border(1.5, if chosen { p.accent } else { p.faint })
+                .children(chosen.then(|| el().size(8.0, 8.0).radius(4.0).fill(p.accent))),
+        )
+        .child(
+            text(label.to_owned())
+                .font(BODY)
+                .color(if chosen { p.heading } else { p.text })
+                .truncate()
+                .shrink()
+                .min_w(0.0),
         )
 }
 
@@ -166,6 +235,23 @@ pub(super) fn switch<S: 'static>(
 
 pub(super) fn spot(at: Spot) -> El {
     el().key(SPOT).size(1.0, 1.0).absolute(at.x, at.y)
+}
+
+pub(super) fn moment(at: &Moment, p: &Palette) -> El {
+    text(at.label.as_str())
+        .font(TIME)
+        .color(p.faint)
+        .help(at.full.as_str())
+        .help_above()
+}
+
+pub(super) fn byline(author: &str, color: Option<u32>, at: &Moment, p: &Palette) -> El {
+    let ink = color.and_then(super::discord_color).unwrap_or(p.heading);
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(text(author.to_owned()).font(NAME).color(ink))
+        .child(moment(at, p))
 }
 
 pub(super) fn popover(key: &str, p: &Palette) -> El {

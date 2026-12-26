@@ -7,6 +7,7 @@ fn account(kind: AccountKind, token: &str, name: Option<&str>) -> SavedAccount {
             token: token.to_owned(),
         },
         name: name.map(str::to_owned),
+        picture: name.map(|name| format!("https://example.com/{name}.png")),
     }
 }
 

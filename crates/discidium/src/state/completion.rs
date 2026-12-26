@@ -5,6 +5,8 @@ use discidium_core::model::{Channel, ListItem, User, UserId};
 use rune::TextEdit;
 
 use crate::format::Names;
+use crate::snapshot::AVATAR_SIZE;
+use crate::state::ClientScreen;
 
 const LIMIT: usize = 8;
 
@@ -310,6 +312,23 @@ fn emojis(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
         .take(LIMIT)
         .map(|(_, _, _, item)| item)
         .collect()
+}
+
+pub fn inside(tag: &str) -> Option<&str> {
+    tag.strip_prefix('<')?.strip_suffix('>')
+}
+
+impl ClientScreen {
+    pub fn mentioned_faces(&self, edit: &TextEdit) -> Vec<(String, String)> {
+        let cache = self.session.cache();
+        let face = |tag: &str| {
+            let person = Names::person(inside(tag)?)?;
+            cache.user(person)?.avatar_url(AVATAR_SIZE)
+        };
+        edit.pills()
+            .filter_map(|(_, tag)| Some((tag.to_owned(), face(tag)?)))
+            .collect()
+    }
 }
 
 pub fn with_pills(raw: &str, names: &Names<'_>) -> TextEdit {

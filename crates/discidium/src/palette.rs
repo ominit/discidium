@@ -7,6 +7,8 @@ use discidium_core::model::Status;
 pub struct Palette {
     pub rail: Color,
     pub sidebar: Color,
+    pub dock: Color,
+    pub dock_lit: Color,
     pub chat: Color,
     pub card: Color,
     pub popover: Color,
@@ -46,8 +48,10 @@ fn color(code: &str) -> Color {
 impl Palette {
     pub fn dark() -> Self {
         Self {
-            rail: color("#121215"),
+            rail: color("#0e0e11"),
             sidebar: color("#17171b"),
+            dock: color("#151519"),
+            dock_lit: color("#1a1a1f"),
             chat: color("#1c1c21"),
             card: color("#232329"),
             popover: color("#27272e"),
@@ -101,8 +105,10 @@ pub const DETAIL: TextStyle = TextStyle::new(14.0, 400.0).lh(18.0);
 pub const DETAIL_STRONG: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 pub const SMALL: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 pub const SMALL_STRONG: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
+pub const ENTRY: TextStyle = TextStyle::new(14.0, 500.0).lh(18.0);
 pub const LABEL: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
 pub const TIME: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+pub const TICKING: TextStyle = TIME.features("'tnum' 1");
 pub const CHANNEL: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 pub const CHANNEL_UNREAD: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
 pub const BADGE: TextStyle = TextStyle::new(11.0, 700.0).lh(14.0);
