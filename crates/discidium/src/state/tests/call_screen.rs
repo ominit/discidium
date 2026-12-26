@@ -449,16 +449,14 @@ fn the_voice_panel_shows_the_ping_and_switches_noise_suppression() {
             .call_here()
             .is_some_and(|call| call.ping_ms.is_some())
     });
-    let ping = h.state().call_here().unwrap().ping_ms.unwrap();
-    h.rt.frame(0.0);
-    let elements = h.rt.elements();
-    let signal = elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some("call-signal"));
-    assert_eq!(
-        signal.unwrap().label.as_deref(),
-        Some(format!("Ping: {ping} ms").as_str())
-    );
+    h.frames_until(|rt| {
+        let ping = rt.state.call_here().unwrap().ping_ms.unwrap();
+        let wanted = format!("Ping: {ping} ms");
+        rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some("call-signal")
+                && element.label.as_deref() == Some(wanted.as_str())
+        })
+    });
     assert!(h.state().settings.voice.noise_suppression);
     h.click("toggle-noise-suppression");
     assert!(!h.state().settings.voice.noise_suppression);

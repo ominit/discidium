@@ -64,8 +64,9 @@ fn a_deleted_channel_closes_after_you_confirm() {
     h.click("context-delete-channel");
     assert!(asked(h.state(), "DELETE", "/channels/2101").is_empty());
     h.click("confirm-yes");
-    h.frames_until(|rt| rt.find("channel-2101").is_none());
-    assert_eq!(h.state().client().unwrap().channel, None);
+    h.frames_until(|rt| {
+        rt.find("channel-2101").is_none() && rt.state.client().unwrap().channel.is_none()
+    });
 }
 
 #[test]

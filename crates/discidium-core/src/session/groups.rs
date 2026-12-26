@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use discidium_http::Endpoint;
-use discidium_model::gateway::Event;
-use discidium_model::{Channel, ChannelId, UserId};
+use discidium_model::{ChannelId, UserId};
 use serde_json::{Value, json};
-use tracing::debug;
 
 use super::{ClientEvent, Picture, Session};
 
@@ -46,23 +44,7 @@ impl Session {
     }
 
     fn edit_group(&self, group: ChannelId, changes: Value, action: &'static str) {
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            match shared.request(Endpoint::EditGroup { group, changes }).await {
-                Ok(response) => match response.json::<Channel>() {
-                    Ok(channel) => {
-                        shared
-                            .cache_mut()
-                            .apply(&Event::ChannelUpdate(Box::new(channel)));
-                    }
-                    Err(error) => debug!(%error, "edited group did not parse"),
-                },
-                Err(error) => shared.publish(&ClientEvent::RequestFailed {
-                    action: action.to_owned(),
-                    error: error.to_string(),
-                }),
-            }
-        });
+        self.background_request(Endpoint::EditGroup { group, changes }, action);
     }
 }
 

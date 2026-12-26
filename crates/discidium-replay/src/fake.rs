@@ -57,6 +57,7 @@ struct Shared {
     calls: Mutex<std::collections::BTreeMap<String, calls::Call>>,
     cameras: Mutex<Vec<FakeCamera>>,
     servers: Mutex<servers::Servers>,
+    held_joins: Mutex<Option<Vec<Value>>>,
     streams: streams::Streams,
     stored: Mutex<std::collections::HashMap<String, Bytes>>,
     channels: Mutex<std::collections::HashMap<String, Value>>,
@@ -186,10 +187,14 @@ impl Shared {
             self.turn_cameras_on(&channel);
         }
         if !channel.is_null() && channel != before {
-            events.push(json!({"op": 0, "t": "VOICE_SERVER_UPDATE", "d": {
+            let answer = json!({"op": 0, "t": "VOICE_SERVER_UPDATE", "d": {
                 "guild_id": find("guild_id"), "channel_id": private(&channel),
                 "token": "voice", "endpoint": self.voice.url(),
-            }}));
+            }});
+            match Self::lock(&self.held_joins).as_mut() {
+                Some(held) => held.push(answer),
+                None => events.push(answer),
+            }
         }
         events
     }
@@ -283,6 +288,7 @@ impl FakeDiscord {
             calls: Mutex::default(),
             servers: Mutex::default(),
             cameras: Mutex::default(),
+            held_joins: Mutex::default(),
             streams: streams::Streams::start().await?,
             stored: Mutex::default(),
             channels: Mutex::default(),
@@ -335,6 +341,17 @@ impl FakeDiscord {
             .shared
             .live
             .send(json!({"op": 0, "t": name, "d": data}));
+    }
+
+    pub fn hold_joins(&self) {
+        *Shared::lock(&self.shared.held_joins) = Some(Vec::new());
+    }
+
+    pub fn release_joins(&self) {
+        let held = Shared::lock(&self.shared.held_joins).take();
+        for answer in held.into_iter().flatten() {
+            let _ = self.shared.live.send(answer);
+        }
     }
 
     pub fn refuse_streams(&self, reason: Option<&str>) {
@@ -893,6 +910,8 @@ fn fallback(
             ) {
                 group.insert("owner_id".to_owned(), owner.clone());
             }
+            Shared::lock(&shared.channels).insert((*id).to_owned(), group.clone());
+            shared.broadcast("CHANNEL_UPDATE", group.clone());
             Some((200, group))
         }
         (verb @ ("PUT" | "DELETE"), ["channels", id, "recipients", user]) => {
@@ -901,6 +920,15 @@ fn fallback(
             } else {
                 "CHANNEL_RECIPIENT_REMOVE"
             };
+            if let Some(people) = Shared::lock(&shared.channels)
+                .get_mut(*id)
+                .and_then(|group| group.get_mut("recipients")?.as_array_mut())
+            {
+                people.retain(|known| known.get("id").and_then(Value::as_str) != Some(*user));
+                if verb == "PUT" {
+                    people.push(shared.user(user));
+                }
+            }
             shared.broadcast(event, json!({"channel_id": id, "user": shared.user(user)}));
             Some((204, Value::Null))
         }

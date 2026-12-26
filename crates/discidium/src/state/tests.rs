@@ -782,6 +782,7 @@ fn a_dropped_file_goes_out_with_the_message() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("diagram.txt");
     std::fs::write(&path, "boxes and arrows").unwrap();
+    h.rt.frame(0.0);
     let at = h.rt.find("messages-2101");
     h.rt.drop_files(vec![path], at);
     h.rt.frame(0.0);

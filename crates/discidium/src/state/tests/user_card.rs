@@ -339,6 +339,11 @@ fn grace(tab: Option<ProfileTab>) -> Harness {
         Some(tab) => state.show_full_profile(grace, tab),
         None => state.open_profile(grace, Spot::default().into()),
     });
+    h.frames_until(|rt| {
+        rt.elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some("Night Drive"))
+    });
     h.rt.frame(0.5);
     h.rt.frame(0.5);
     h

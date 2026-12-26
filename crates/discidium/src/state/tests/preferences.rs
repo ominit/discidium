@@ -187,7 +187,7 @@ fn times_follow_the_system_until_you_choose() {
     let mut h = Harness::demo();
     h.frames_until(connected);
     h.click("guild-2000");
-    h.frames_until(|rt| rt.find("composer-box").is_some());
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
     let times = |h: &Harness| -> Vec<String> {
         let channel = h.state().client().unwrap().snapshot.channel.clone();
         let messages = channel.unwrap().messages;

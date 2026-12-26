@@ -159,7 +159,7 @@ fn a_time_out_is_given_and_taken_back() {
         let session = &state.client().unwrap().session;
         session.cache().timed_out_until(guild, ADA)
     };
-    h.frames_until(|rt| silenced(&rt.state).is_some());
+    h.frames_until(|rt| silenced(&rt.state).is_some() && no_dialog(rt));
     let left = silenced(h.state()).unwrap().saturating_sub(unix_ms());
     assert!((3_500_000..=3_600_000).contains(&left), "{left}");
     h.right_click("member-1001");

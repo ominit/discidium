@@ -34,8 +34,11 @@ fn clicking_a_voice_channel_joins_it() {
     h.frames_until(connected);
     h.click("guild-2000");
     let says = |h: &Harness, wanted: &str| h.texts().iter().any(|text| text == wanted);
+    h.state().backend.replay.as_ref().unwrap().hold_joins();
     h.click("channel-2201");
+    h.frames_until(|rt| voice_states(rt).len() == 1);
     assert!(says(&h, "Connecting"));
+    h.state().backend.replay.as_ref().unwrap().release_joins();
     h.frames_until(|rt| {
         let call = rt.state.call_here();
         call.is_some_and(|call| call.status == Status::Connected)

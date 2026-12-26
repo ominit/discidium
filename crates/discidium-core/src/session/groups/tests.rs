@@ -80,3 +80,26 @@ async fn the_name_picture_and_owner_change() {
         assert!(sent.contains(&wanted), "{sent:?}");
     }
 }
+
+#[tokio::test]
+async fn a_late_answer_does_not_undo_newer_changes() {
+    let (fake, session, mut events) = group().await;
+    fake.respond(
+        "PATCH",
+        "/channels/5100",
+        200,
+        json!({
+            "id": "5100", "type": 3, "owner_id": "1000", "name": "Holiday",
+            "recipients": [{"id": "1001", "username": "ada"}],
+        }),
+    );
+    session.rename_group(GROUP, "Holiday");
+    let asked = |fake: &FakeDiscord| {
+        let requests = fake.requests();
+        requests.iter().any(|request| request.method == "PATCH")
+    };
+    assert!(fake.wait_until(WAIT, asked).await);
+    session.add_to_group(GROUP, vec![UserId::new(1003)]);
+    wait_for(&mut events, named("CHANNEL_RECIPIENT_ADD")).await;
+    assert_eq!(people(&session), [1001, 1002, 1003]);
+}
