@@ -173,9 +173,9 @@ impl Harness {
 }
 
 fn connected(rt: &mut Runtime<State>) -> bool {
-    rt.state
-        .client()
-        .is_some_and(|client| client.snapshot.me.is_some())
+    rt.state.client().is_some_and(|client| {
+        client.connection == ConnectionState::Connected && client.snapshot.me.is_some()
+    })
 }
 
 fn identified_build(state: &State) -> serde_json::Value {
