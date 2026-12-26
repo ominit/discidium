@@ -80,6 +80,7 @@ pub(super) fn view(check: &CheckDialog, p: &Palette) -> El {
         }))
         .child(
             row()
+                .key("check-footer")
                 .w_full()
                 .gap(8.0)
                 .center_y()
@@ -91,6 +92,7 @@ pub(super) fn view(check: &CheckDialog, p: &Palette) -> El {
                 )
                 .children(check.method.is_some().then(|| {
                     button("check-submit", "Confirm", Tone::Primary, p)
+                        .preserve_focus_on_press(true)
                         .on_press(|s: &mut State| s.submit_check())
                 })),
         );

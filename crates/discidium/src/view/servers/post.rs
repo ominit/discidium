@@ -74,7 +74,7 @@ pub(super) fn view(post: &PostDialog, s: &State, client: &ClientScreen, p: &Pale
                 .gap(8.0)
                 .children(staged_files(s, &post.files, p))
                 .children(can_attach.then(|| {
-                    row().child(
+                    row().key("post-attach-line").child(
                         button("post-attach", "Attach files", Tone::Secondary, p)
                             .on_press(|s: &mut State, tx: &mut Tx| s.choose_files(tx)),
                     )

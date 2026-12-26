@@ -81,7 +81,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, window: f32, p: &Palette) -
                         .fill(p.dock)
                         .border(1.0, p.separator)
                         .children(super::voice_panel::view(s, p))
-                        .child(user_panel(s, client, p)),
+                        .child(user_panel(s, client, p).key("panel-line")),
                 ),
         )
 }
@@ -110,6 +110,7 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
             .children(has_friends.then(|| friends_entry(client, p)))
             .child(
                 row()
+                    .key("conversations-heading")
                     .w_full()
                     .h(34.0)
                     .px(10.0)
@@ -510,6 +511,7 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
         };
         entry = entry.child(
             row()
+                .key("facts")
                 .child(facts)
                 .children(chat.map(|chat| chat.pin(None, Some(-3.0), Some(0.0), None))),
         );

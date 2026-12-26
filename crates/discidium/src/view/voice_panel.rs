@@ -211,6 +211,7 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
             )
             .child(
                 row()
+                    .key("call-line")
                     .w_full()
                     .gap(8.0)
                     .center_y()

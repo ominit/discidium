@@ -247,7 +247,7 @@ pub(super) fn with_problem(content: El, client: &ClientScreen, p: &Palette) -> E
         .w_full()
         .gap(12.0)
         .children(problem(client, p).filter(|_| client.manage.dialog.is_none()))
-        .child(content)
+        .child(content.key("page-content"))
 }
 
 pub(super) fn view(s: &State, client: &ClientScreen, page: Page, p: &Palette) -> Option<El> {

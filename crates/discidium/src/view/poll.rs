@@ -168,6 +168,7 @@ pub(super) fn view(poll: &PollDraft, images: &Images, p: &Palette) -> El {
         }))
         .child(
             row()
+                .key("poll-footer")
                 .w_full()
                 .gap(8.0)
                 .justify_end()
@@ -177,6 +178,7 @@ pub(super) fn view(poll: &PollDraft, images: &Images, p: &Palette) -> El {
                 )
                 .child(
                     button("poll-send", send, Tone::Primary, p)
+                        .preserve_focus_on_press(true)
                         .opacity(if poll.sending { 0.5 } else { 1.0 })
                         .on_press(|s: &mut State| s.send_poll()),
                 ),

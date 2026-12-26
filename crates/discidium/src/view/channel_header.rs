@@ -147,6 +147,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
     if client.session.capabilities().search && channel.look != ChannelLook::Forum {
         header = header.child(
             row()
+                .key("search-box")
                 .h(30.0)
                 .w(190.0)
                 .px(10.0)

@@ -302,7 +302,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
         .scroll(ScrollSpec::stick_bottom())
         .on_at_bottom(|s: &mut State, at_bottom| s.scrolled_to_bottom(at_bottom))
         .child(rows);
-    let mut area = area.child(with_scroll_bar(list, p));
+    let mut area = area.key("conversation").child(with_scroll_bar(list, p));
     if channel.detached {
         area = area.child(
             jump_button("jump-present", "Jump to present", p)

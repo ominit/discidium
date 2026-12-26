@@ -959,7 +959,7 @@ fn separated(message: &MessageItem, line: El, p: &Palette) -> El {
         }
         (None, false) => {}
     }
-    entry.child(line)
+    entry.child(line.key("message-line"))
 }
 
 #[derive(Clone, Copy, Default)]

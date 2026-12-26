@@ -5,7 +5,7 @@ use super::*;
 const NOW: i64 = 1_796_164_200;
 
 fn at(hours: HourCycle) -> Today {
-    Today::at("2026-12-01T22:30:00[UTC]".parse().unwrap(), hours)
+    Today::at("2026-12-01T22:30:00[+00:00]".parse().unwrap(), hours)
 }
 
 fn tag(inner: &str, hours: HourCycle) -> String {

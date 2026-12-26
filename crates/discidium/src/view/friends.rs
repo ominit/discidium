@@ -166,6 +166,7 @@ fn friend_row(
         )
         .child(actions.gap(4.0));
     col()
+        .key(format!("friend-row-{id}"))
         .w_full()
         .children((!first).then(|| el().w_full().px(10.0).child(divider(p))))
         .child(line)

@@ -399,7 +399,7 @@ impl Room {
         match message {
             Incoming::Opened(sender) => {
                 let mut client = Client::new(sender);
-                client.send(8, &json!({ "v": 9, "heartbeat_interval": 13_750.0 }));
+                client.send(8, &json!({ "v": 9, "heartbeat_interval": 1_000.0 }));
                 self.clients.insert(id, client);
             }
             Incoming::Text(message) => {

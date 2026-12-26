@@ -183,6 +183,7 @@ fn footer(
 ) -> El {
     let busy = client.manage.busy.is_some();
     row()
+        .key("manage-footer")
         .w_full()
         .pt(4.0)
         .gap(8.0)
@@ -195,6 +196,7 @@ fn footer(
         )
         .child(
             button("manage-submit", action, tone, p)
+                .preserve_focus_on_press(true)
                 .opacity(if busy { 0.5 } else { 1.0 })
                 .on_press(submit),
         )

@@ -34,6 +34,7 @@ pub fn view(join: &JoinDialog, p: &Palette) -> El {
         )
         .child(
             row()
+                .key("join-footer")
                 .w_full()
                 .pt(12.0)
                 .gap(8.0)
@@ -49,6 +50,7 @@ pub fn view(join: &JoinDialog, p: &Palette) -> El {
                 )
                 .child(
                     button("join-submit", "Join server", Tone::Primary, p)
+                        .preserve_focus_on_press(true)
                         .on_press(|s: &mut State| s.submit_join()),
                 ),
         );

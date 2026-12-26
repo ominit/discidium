@@ -139,25 +139,36 @@ impl Harness {
         panic!("the UI never reached the expected state");
     }
 
-    fn click(&mut self, key: &str) {
-        self.rt.frame(0.5);
-        let (x, y) = self
-            .rt
+    fn place(&self, key: &str) -> (f32, f32) {
+        self.rt
             .find(key)
-            .unwrap_or_else(|| panic!("no element keyed {key}"));
-        self.rt.pointer_move(x, y);
-        self.rt.frame(0.0);
+            .unwrap_or_else(|| panic!("no element keyed {key}"))
+    }
+
+    fn point_at(&mut self, key: &str) -> (f32, f32) {
+        self.rt.frame(0.5);
+        let mut at = self.place(key);
+        for _ in 0..10 {
+            self.rt.pointer_move(at.0, at.1);
+            self.rt.frame(0.0);
+            let now = self.place(key);
+            if now == at {
+                break;
+            }
+            at = now;
+        }
+        at
+    }
+
+    fn click(&mut self, key: &str) {
+        let (x, y) = self.point_at(key);
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
         self.rt.frame(0.0);
     }
 
     fn right_click(&mut self, key: &str) {
-        self.rt.frame(0.5);
-        let (x, y) = self
-            .rt
-            .find(key)
-            .unwrap_or_else(|| panic!("no element keyed {key}"));
+        let (x, y) = self.point_at(key);
         self.rt.secondary_down(x, y);
         self.rt.secondary_up(x, y);
         self.rt.frame(0.0);

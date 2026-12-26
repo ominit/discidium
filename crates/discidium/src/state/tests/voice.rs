@@ -63,6 +63,41 @@ fn clicking_a_voice_channel_joins_it() {
     assert_eq!(channels, [json!("2201"), json!(null)]);
 }
 
+fn update_arrives(h: &mut Harness) {
+    let update = Inbox::Client {
+        session: h.state().client().unwrap().session.id(),
+        event: discidium_core::ClientEvent::CallChanged,
+    };
+    h.state().inbox_tx.send(update).unwrap();
+    h.rt.frame(0.0);
+}
+
+#[test]
+fn a_press_counts_when_a_line_goes_away_in_the_same_frame() {
+    let mut h = in_lounge();
+    h.change(|state| state.voice.problem = Some("Your microphone isn't working".to_owned()));
+    let (x, y) = h.point_at("leave-call");
+    h.rt.pointer_down(x, y);
+    h.rt.pointer_up(x, y);
+    h.rt.state.voice.problem = None;
+    update_arrives(&mut h);
+    assert!(h.state().call_here().is_none());
+}
+
+#[test]
+fn a_press_counts_when_the_voice_panel_opens_in_the_same_frame() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    let (x, y) = h.point_at("toggle-microphone");
+    h.rt.pointer_down(x, y);
+    h.rt.pointer_up(x, y);
+    h.rt.state.join_voice(LOUNGE);
+    update_arrives(&mut h);
+    assert!(h.rt.find("call-strip").is_some());
+    assert!(h.state().settings.voice.muted);
+}
+
 #[test]
 fn the_chat_button_opens_the_channel_without_joining() {
     let mut h = Harness::demo();

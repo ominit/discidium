@@ -442,7 +442,7 @@ pub(super) fn attach_menu(client: &ClientScreen, p: &Palette) -> Option<El> {
 
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let images = &s.images;
-    let area = col().w_full().px(8.0).pb(8.0);
+    let area = col().key("composer-area").w_full().px(8.0).pb(8.0);
     let quiet = || el().h(STATUS);
     if channel.joinable {
         return area.child(quiet()).child(
@@ -481,7 +481,12 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
                 .child(super::recorder::view(note, p)),
         );
     }
-    let mut bar = row().w_full().px(8.0).gap(4.0).items_end();
+    let mut bar = row()
+        .key("composer-line")
+        .w_full()
+        .px(8.0)
+        .gap(4.0)
+        .items_end();
     bar = if (channel.can_attach || channel.can_poll) && !editing {
         bar.child(
             el().py(10.0).child(

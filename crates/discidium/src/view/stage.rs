@@ -239,14 +239,17 @@ fn stream_volume(s: &State, tile: &Tile, p: &Palette) -> Option<El> {
     let Feed::Stream(owner) = tile.feed else {
         return None;
     };
-    Some(slider(
-        "stream-volume".to_owned(),
-        "Stream volume",
-        s.stream_volume(owner),
-        200,
-        p,
-        move |s: &mut State, volume| s.set_stream_volume(owner, volume),
-    ))
+    Some(
+        slider(
+            "stream-volume".to_owned(),
+            "Stream volume",
+            s.stream_volume(owner),
+            200,
+            p,
+            move |s: &mut State, volume| s.set_stream_volume(owner, volume),
+        )
+        .key("stream-volume-line"),
+    )
 }
 
 fn tools(s: &State, tile: &Tile, focused: bool, awake: bool, p: &Palette) -> El {

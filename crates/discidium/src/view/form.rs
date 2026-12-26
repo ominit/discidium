@@ -133,6 +133,7 @@ pub fn view(form: &Form, p: &Palette) -> El {
     }
     card = card.child(
         row()
+            .key("form-footer")
             .w_full()
             .gap(8.0)
             .justify_end()
@@ -142,6 +143,7 @@ pub fn view(form: &Form, p: &Palette) -> El {
             )
             .child(
                 button("form-submit", form.action, Tone::Primary, p)
+                    .preserve_focus_on_press(true)
                     .on_press(|s: &mut State| s.submit_form()),
             ),
     );
