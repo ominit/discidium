@@ -24,6 +24,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - if: runner.os == 'Windows'
+        run: |
+          git config --global core.longpaths true
+          choco install nasm --no-progress --yes
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           cache-directories: '!~/.cargo/git'
@@ -31,10 +36,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev
-      - if: runner.os == 'Windows'
-        run: |
-          choco install nasm --no-progress --yes
-          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-targets --all-features
   version:
@@ -96,6 +97,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          choco install nasm --no-progress --yes
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - if: runner.os == 'macOS'
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -133,11 +140,6 @@ jobs:
             echo "APPIMAGE_RUNTIME_FILE=$PWD/appimage-runtime"
             echo "APPIMAGE_EXTRACT_AND_RUN=1"
           } >> "$GITHUB_ENV"
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install nasm --no-progress --yes
-          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - name: Install Rune's packager
         run: |
           rev=$(sed -n 's/.*anomalyco\/rune?rev=\([0-9a-f]*\)#.*/\1/p' Cargo.lock | sort -u)
