@@ -1772,6 +1772,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "discidium-setup"
+version = "0.1.0"
+dependencies = [
+ "rune-update",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+]
+
+[[package]]
 name = "discidium-update"
 version = "0.1.0"
 dependencies = [

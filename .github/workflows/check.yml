@@ -18,13 +18,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install
       - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           git config --global core.longpaths true
           choco install nasm --no-progress --yes
@@ -32,12 +35,13 @@ jobs:
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           cache-directories: '!~/.cargo/git'
-          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-targets --all-features
+      - shell: bash
+        run: cargo clippy --config 'profile.dev.package."*".opt-level=0' --locked --workspace --all-targets --all-features -- -D warnings
+      - shell: bash
+        run: cargo test --config 'profile.dev.package."*".opt-level=0' --locked --workspace --all-targets --all-features
   version:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -120,7 +124,6 @@ jobs:
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           cache-directories: '!~/.cargo/git'
-          cache-on-failure: true
           key: ${{ matrix.name }}
       - if: runner.os == 'Linux'
         env:
@@ -147,6 +150,11 @@ jobs:
       - run: |
           read -ra options <<< "$OPTIONS"
           rune bundle --package discidium --features self-update --version "$DISCIDIUM_VERSION" --out-dir bundle "${options[@]}"
+      - name: Pack the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --locked --release -p discidium-setup
+          target/release/bundle-setup.exe target/release/discidium-setup.exe bundle/*-setup.exe
       - name: Install, run and uninstall it
         if: runner.os == 'Windows'
         shell: pwsh
@@ -157,7 +165,15 @@ jobs:
             $process = Start-Process $file -ArgumentList $arguments -PassThru -Wait
             if ($process.ExitCode -ne 0) { throw "$file $arguments exited with $($process.ExitCode)" }
           }
-          Run (Get-Item bundle\*-setup.exe).FullName '--quiet --no-launch'
+          $setup = Get-Item bundle\*-setup.exe
+          $zip = Get-Item bundle\*.zip
+          $artifact = (Get-Content -Raw bundle\discidium.bundle.json | ConvertFrom-Json).artifacts | Where-Object format -eq 'win-setup'
+          if ($setup.Length -gt $zip.Length + 5MB) { throw 'setup contains more than the launcher and the compressed app' }
+          if ($artifact.bytes -ne $setup.Length -or $artifact.sha256 -ne (Get-FileHash $setup).Hash) { throw 'installer does not match the release manifest' }
+          Run $setup.FullName '--quiet --no-launch'
+          Expand-Archive $zip "$env:RUNNER_TEMP\portable"
+          $portable = Get-Item "$env:RUNNER_TEMP\portable\*\discidium.exe"
+          if ((Get-FileHash $app).Hash -ne (Get-FileHash $portable).Hash) { throw 'installed executable differs from the update' }
           $version = (& $app --version | Out-String).Trim()
           if ($version -ne "discidium $env:DISCIDIUM_VERSION (stable)") { throw "wrong version: $version" }
           if ((Get-Content -Raw -Encoding Latin1 $app) -match '(VCRUNTIME|MSVCP)\d+[_\d]*\.dll') { throw "it needs $($Matches[0]), which not every PC has" }
@@ -201,6 +217,7 @@ jobs:
             bundle/*.exe
             bundle/*.zip
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
   release:
     needs: [test, version, package]
@@ -281,7 +298,7 @@ jobs:
         run: |
           last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0)
           DISCIDIUM_VERSION=${last#v} DISCIDIUM_RELEASE="$PWD/latest.json" \
-            cargo test --locked --package discidium-update --features self-update -- --ignored
+            cargo test --config 'profile.dev.package."*".opt-level=0' --locked --package discidium-update --features self-update -- --ignored
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

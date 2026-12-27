@@ -12,6 +12,7 @@ members = [
   "crates/discidium-outside",
   "crates/discidium-plugin",
   "crates/discidium-replay",
+  "crates/discidium-setup",
   "crates/discidium-update",
   "crates/discidium-video",
   "crates/discidium-voice",
