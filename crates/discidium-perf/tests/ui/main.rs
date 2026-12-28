@@ -103,3 +103,36 @@ fn idle_in_long_chat() {
     });
     assert!(chat.rows().contains(&3005));
 }
+
+#[test]
+fn hold_typing_indicator() {
+    let mut chat = Chat::open().unwrap();
+    chat.ui.state.replay_server().unwrap().dispatch(
+        "TYPING_START",
+        serde_json::json!({"channel_id": "2101", "user_id": "1001", "timestamp": 1}),
+    );
+    chat.until("typing indicator", |ui| {
+        ui.state
+            .client()
+            .unwrap()
+            .snapshot
+            .channel
+            .as_ref()
+            .unwrap()
+            .typing
+            .is_some()
+    })
+    .unwrap();
+    chat.settle();
+    baseline_perf::section(|| {
+        for _ in 0..30 {
+            chat.ui.frame(FRAME);
+        }
+    });
+    assert!(
+        chat.ui
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Ada is typing..."))
+    );
+}

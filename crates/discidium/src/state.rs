@@ -556,6 +556,11 @@ impl State {
         state
     }
 
+    #[cfg(feature = "headless")]
+    pub fn replay_server(&self) -> Option<&FakeDiscord> {
+        self.backend.replay.as_ref()
+    }
+
     pub fn client(&self) -> Option<&ClientScreen> {
         match &self.screen {
             Screen::Client(client) => Some(client),
