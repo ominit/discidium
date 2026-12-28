@@ -1,8 +1,10 @@
+use std::collections::VecDeque;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use discidium_gateway::WeakGateway;
 use discidium_model::{VoiceServer, VoiceState};
-use discidium_voice::{Ask, Config, Frame, Heard, Purpose, Status, Voice, VoiceEvent};
+use discidium_voice::{Ask, Config, Frame, Heard, Purpose, Stats, Status, Voice, VoiceEvent};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -19,15 +21,45 @@ pub trait CallAudio: Send + Sync {
     fn leave(&self, user: UserId);
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CallState {
     pub guild: Option<GuildId>,
     pub channel: ChannelId,
     pub status: Status,
-    pub ping_ms: Option<u32>,
+    pub region: Option<Arc<str>>,
+    pub stats: Option<Stats>,
+    pub pings: Arc<VecDeque<(Instant, u32)>>,
     pub privacy_code: Option<String>,
     pub muted: bool,
     pub deafened: bool,
+}
+
+impl CallState {
+    pub const HISTORY: Duration = Duration::from_mins(5);
+
+    pub fn ping_ms(&self) -> Option<u32> {
+        self.stats.map(|stats| stats.ping_ms)
+    }
+
+    fn reset_media(&mut self) {
+        self.stats = None;
+        self.pings = Arc::default();
+        self.privacy_code = None;
+    }
+
+    fn record(&mut self, stats: Stats) -> bool {
+        let changed = self.ping_ms() != Some(stats.ping_ms);
+        self.stats = Some(stats);
+        let pings = Arc::make_mut(&mut self.pings);
+        while pings
+            .front()
+            .is_some_and(|(at, _)| stats.at.saturating_duration_since(*at) > Self::HISTORY)
+        {
+            pings.pop_front();
+        }
+        pings.push_back((stats.at, stats.ping_ms));
+        changed
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,8 +120,8 @@ impl Call {
     fn restart(&mut self) {
         self.link = None;
         self.state.status = Status::Connecting;
-        self.state.ping_ms = None;
-        self.state.privacy_code = None;
+        self.state.region = None;
+        self.state.reset_media();
     }
 }
 
@@ -253,6 +285,18 @@ fn catch_up(shared: &Shared) {
     }
 }
 
+fn region(url: &str) -> Option<Arc<str>> {
+    let url = url.parse::<wreq::Uri>().ok()?;
+    let server = url.host()?.strip_suffix(".discord.media")?;
+    let name = server
+        .strip_prefix("c-")
+        .unwrap_or(server)
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end_matches('-');
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic() || c == '-'))
+        .then(|| Arc::from(name))
+}
+
 fn voice_server(shared: &Shared, server: &VoiceServer) {
     shared.with_call(|call| {
         let Some(call) = call else {
@@ -285,6 +329,7 @@ fn connect(shared: &Arc<Shared>) {
             return;
         };
         let channel = call.state.channel;
+        call.state.region = region(url);
         let config = Config {
             transport: shared.line.transport.clone(),
             url: url.clone(),
@@ -341,8 +386,23 @@ async fn relay(
                 }
                 continue;
             }
-            VoiceEvent::Status(status) => Box::new(move |state| state.status = status),
-            VoiceEvent::Ping(ms) => Box::new(move |state| state.ping_ms = Some(ms)),
+            VoiceEvent::Status(status) => Box::new(move |state| {
+                state.status = status;
+                if starting {
+                    state.reset_media();
+                }
+            }),
+            VoiceEvent::Stats(stats) => {
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                if shared
+                    .with_call(|call| call.as_mut().is_some_and(|call| call.state.record(stats)))
+                {
+                    shared.publish(&ClientEvent::CallChanged);
+                }
+                continue;
+            }
             VoiceEvent::PrivacyCode(code) => Box::new(move |state| state.privacy_code = code),
             VoiceEvent::Lost { code, reason } => {
                 tracing::warn!(?code, reason, "call lost");
@@ -387,7 +447,9 @@ impl Session {
             guild,
             channel,
             status: Status::Connecting,
-            ping_ms: None,
+            region: None,
+            stats: None,
+            pings: Arc::default(),
             privacy_code: None,
             muted,
             deafened,

@@ -67,14 +67,6 @@ fn key(h: &mut Harness, key: Key) {
     h.rt.frame(0.0);
 }
 
-fn area(h: &Harness, key: &str) -> Option<[f32; 4]> {
-    let elements = h.rt.elements();
-    let element = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key))?;
-    Some(element.rect)
-}
-
 fn opacity(h: &Harness, key: &str) -> f32 {
     let elements = h.rt.elements();
     let element = elements
@@ -167,7 +159,7 @@ fn choosing_a_device_on_the_call_screen_keeps_the_controls() {
     h.click("stage-choose-microphone");
     rest(&mut h, 6);
     assert!(h.state().call_screen.is_awake());
-    h.click("use-microphone-usb");
+    h.click("use-microphone-device-usb");
     assert_eq!(h.state().settings.voice.input.as_deref(), Some("usb"));
     assert!(h.rt.find("device-menu").is_none());
     rest(&mut h, 6);
@@ -179,17 +171,18 @@ fn the_arrows_in_the_user_panel_open_device_menus() {
     let mut h = in_server();
     h.change(|state| {
         state.voice.devices.outputs = vec![DeviceInfo {
-            id: "hdmi".to_owned(),
+            id: "default".to_owned(),
             name: "Screen".to_owned(),
         }];
     });
     h.click("choose-speakers");
-    assert!(h.rt.find("use-speakers-hdmi").is_some());
+    assert!(h.rt.find("use-speakers-device-default").is_some());
     key(&mut h, Key::Escape);
     assert!(h.rt.find("device-menu").is_none());
     assert_eq!(h.state().settings.voice.output, None);
     h.click("choose-speakers");
-    h.click("use-speakers-hdmi");
+    h.click("use-speakers-device-default");
+    assert_eq!(h.state().settings.voice.output.as_deref(), Some("default"));
     h.click("choose-speakers");
     h.click("use-speakers-default");
     assert_eq!(h.state().settings.voice.output, None);
@@ -197,6 +190,10 @@ fn the_arrows_in_the_user_panel_open_device_menus() {
     h.click("device-settings");
     let page = h.state().client().unwrap().settings;
     assert_eq!(page, Some(SettingsPage::Voice));
+    h.click("output-device-default");
+    assert_eq!(h.state().settings.voice.output.as_deref(), Some("default"));
+    h.click("output-default");
+    assert_eq!(h.state().settings.voice.output, None);
 }
 
 #[test]
@@ -447,10 +444,10 @@ fn the_voice_panel_shows_the_ping_and_switches_noise_suppression() {
     h.frames_until(|rt| {
         rt.state
             .call_here()
-            .is_some_and(|call| call.ping_ms.is_some())
+            .is_some_and(|call| call.ping_ms().is_some())
     });
     h.frames_until(|rt| {
-        let ping = rt.state.call_here().unwrap().ping_ms.unwrap();
+        let ping = rt.state.call_here().unwrap().ping_ms().unwrap();
         let wanted = format!("Ping: {ping} ms");
         rt.elements().iter().any(|element| {
             element.key.as_deref() == Some("call-signal")
@@ -460,6 +457,90 @@ fn the_voice_panel_shows_the_ping_and_switches_noise_suppression() {
     assert!(h.state().settings.voice.noise_suppression);
     h.click("toggle-noise-suppression");
     assert!(!h.state().settings.voice.noise_suppression);
+}
+
+#[test]
+fn the_ping_stays_visible_for_a_screenshot() {
+    let mut h = in_lounge();
+    h.frames_until(|rt| rt.state.call_here().unwrap().ping_ms().is_some());
+    h.point_at("call-signal");
+    h.frames_until(|rt| rt.find("call-ping").is_some());
+    let words = words_in(&h, "call-ping");
+    assert_eq!(words.len(), 1);
+    assert!(
+        words[0]
+            .strip_suffix(" ms")
+            .is_some_and(|text| text.parse::<u32>().is_ok())
+    );
+    h.rt.physical_input(rune::PhysicalInput::Key {
+        key: rune::PhysicalKeyCode::ShiftLeft,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        pressed: true,
+        repeat: false,
+        text: None,
+        consumed_mods: Mods::default(),
+    });
+    h.rt.frame(0.5);
+    assert!(h.rt.find("call-ping").is_some());
+    h.point_at("toggle-noise-suppression");
+    h.frames_until(|rt| rt.find("call-ping").is_none());
+
+    h.click("call-signal");
+    h.rt.physical_input(rune::PhysicalInput::FocusLost);
+    h.rt.pointer_move(500.0, 400.0);
+    h.rt.frame(1.0);
+    assert!(h.rt.find("connection-panel").is_some());
+    assert!(h.rt.find("call-ping").is_none());
+    key(&mut h, Key::Escape);
+    h.frames_until(|rt| rt.find("connection-panel").is_none());
+}
+
+#[test]
+fn the_connection_panel_keeps_the_actions_in_reach_in_a_short_window() {
+    let mut h = in_lounge();
+    h.frames_until(|rt| rt.state.call_here().unwrap().stats.is_some());
+    let clipboard = rune::clipboard::memory();
+    h.rt.use_clipboard(&clipboard);
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    h.rt.frame(1.0);
+    h.click("call-signal");
+    h.frames_until(|rt| rt.find("connection-panel").is_some());
+    let readings = words_in(&h, "connection-panel");
+    for label in ["Average ping:", "Last ping:", "Outbound packet loss rate:"] {
+        assert!(readings.iter().any(|entry| entry == label), "{readings:?}");
+    }
+    let [_, signal, ..] = area(&h, "call-signal").unwrap();
+    let [_, buttons, ..] = area(&h, "debug-connection").unwrap();
+    let elements = h.rt.elements();
+    let loss = elements
+        .iter()
+        .find(|element| element.text.as_deref() == Some("Outbound packet loss rate:"))
+        .unwrap();
+    assert!(loss.rect[1] + loss.rect[3] < buttons);
+    for key in ["debug-connection", "copy-connection"] {
+        let [left, top, width, height] = area(&h, key).unwrap();
+        assert!(left > 0.0 && left + width <= 720.0);
+        assert!(
+            top > 0.0 && top + height <= signal,
+            "{key}: {top} + {height} above {signal}"
+        );
+    }
+    h.click("debug-connection");
+    h.frames_until(|rt| rt.find("connection-details").is_some());
+    h.click("copy-connection");
+    let report = clipboard.text().unwrap();
+    assert!(report.contains("Last ping:"));
+    assert!(report.contains("Outbound packet loss: No data"));
+    if let Some(code) = h.state().call_here().unwrap().privacy_code {
+        assert!(!report.contains(&code));
+    }
+    h.click("debug-connection");
+    h.frames_until(|rt| rt.find("connection-details").is_none());
+    h.click("call-signal");
+    h.frames_until(|rt| rt.find("connection-panel").is_none());
 }
 
 #[test]
@@ -594,4 +675,39 @@ fn the_channel_list_keeps_its_place_through_full_screen() {
     h.frames_until(|rt| rt.find("channel-2510").is_some());
     h.rt.frame(1.0);
     assert_eq!(area(&h, "channel-2510"), scrolled);
+}
+
+#[test]
+fn the_call_time_stays_on_screen_in_another_server() {
+    let mut h = in_lounge();
+    fake(&h).dispatch(
+        "GUILD_CREATE",
+        json!({"id": "2900", "properties": {"id": "2900", "name": "Elsewhere", "owner_id": "1000"},
+            "roles": [{"id": "2900", "name": "@everyone", "permissions": "1024"}],
+            "channels": [{"id": "2901", "type": 0, "name": "elsewhere"}]}),
+    );
+    h.frames_until(|rt| rt.find("guild-2900").is_some());
+    let mut shows = |server: &str, seconds: u64, wanted: &str, places: usize| {
+        h.click(server);
+        h.change(|state| {
+            let since = Duration::from_millis(seconds * 1000 + 100);
+            state.call_screen.since = Instant::now().checked_sub(since);
+        });
+        h.rt.frame(0.0);
+        h.rt.frame(1.0);
+        let times: Vec<_> =
+            h.rt.elements()
+                .into_iter()
+                .filter(|element| element.key.as_deref() == Some("call-time") && !element.exiting)
+                .collect();
+        assert_eq!(times.len(), places, "in {server}");
+        for time in &times {
+            assert_eq!(time.text.as_deref(), Some(wanted), "{}", time.path);
+            assert!(time.opacity > 0.9 && time.rect[2] > 0.0, "{}", time.path);
+        }
+        assert!(times.iter().any(|time| time.path.contains("call-strip")));
+    };
+    shows("guild-2900", 67, "01:07", 1);
+    shows("guild-2000", 90, "01:30", 2);
+    shows("guild-2900", 3_725, "1:02:05", 1);
 }

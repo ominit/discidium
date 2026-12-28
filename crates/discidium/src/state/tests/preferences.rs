@@ -1,4 +1,5 @@
 use super::*;
+use crate::clock::TimeFormat;
 use crate::settings::SIDEBAR_WIDTH;
 
 fn client(h: &Harness) -> &ClientScreen {
@@ -176,4 +177,57 @@ fn times_follow_the_system_until_you_choose() {
     h.click("time-system");
     h.rt.frame(0.0);
     assert!(halved(&h));
+}
+
+#[test]
+fn open_search_results_follow_the_time_format() {
+    const NOON: u64 = 1_796_126_400;
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("composer-box").is_some());
+    let message = json!({
+        "id": "9990", "channel_id": "2101", "timestamp": "2026-12-01T12:00:00Z",
+        "content": format!("standup <t:{NOON}:t>"),
+        "author": {"id": "1002", "username": "grace"},
+    });
+    h.state().backend.replay.as_ref().unwrap().respond(
+        "GET",
+        "/guilds/2000/messages/search?content=standup",
+        200,
+        json!({"total_results": 1, "messages": [[message]]}),
+    );
+    h.change(|state| {
+        state.search_field().insert("standup");
+        state.submit_search();
+    });
+    h.frames_until(|rt| rt.find("search-hit-9990").is_some());
+
+    let times = |h: &Harness| {
+        let hit = &client(h).search.as_ref().unwrap().results.hits()[0];
+        (hit.time.clone(), hit.content.text.clone())
+    };
+    let expected = |hours| {
+        let today = Today::now(hours);
+        let clock = today.clock(NOON * 1000);
+        (today.moment(NOON * 1000), format!("standup {clock}"))
+    };
+    let searches = |h: &Harness| {
+        let requests = h.state().backend.replay.as_ref().unwrap().requests();
+        requests
+            .iter()
+            .filter(|request| request.path.contains("/messages/search"))
+            .count()
+    };
+    assert_eq!(times(&h), expected(HourCycle::H24));
+
+    for (format, hours) in [
+        (TimeFormat::TwelveHours, HourCycle::H12),
+        (TimeFormat::TwentyFourHours, HourCycle::H24),
+    ] {
+        h.change(|state| state.change_settings(|settings| settings.time_format = format));
+        h.rt.frame(0.0);
+        assert_eq!(times(&h), expected(hours));
+    }
+    assert_eq!(searches(&h), 1);
 }

@@ -126,7 +126,7 @@ async fn people_in_a_call_hear_each_other() {
         | VoiceEvent::Seen(_)
         | VoiceEvent::Camera { .. }
         | VoiceEvent::Left(_)
-        | VoiceEvent::Ping(_)
+        | VoiceEvent::Stats(_)
         | VoiceEvent::Lost { .. } => None,
     };
     let mut linus = join(&server, 1_003);

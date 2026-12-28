@@ -37,9 +37,7 @@ pub enum Signal {
     },
     Session(SessionDescription),
     HeartbeatRequest,
-    HeartbeatAck {
-        sent_ms: u64,
-    },
+    HeartbeatAck,
     Resumed,
     Speaking {
         user: UserId,
@@ -100,11 +98,6 @@ struct Hello {
 #[derive(Deserialize)]
 struct Ready {
     ssrc: u32,
-}
-
-#[derive(Deserialize)]
-struct Ack {
-    t: u64,
 }
 
 #[derive(Deserialize)]
@@ -208,9 +201,7 @@ pub fn parse_text(text: &str) -> Result<Received, Error> {
                 on: speaking.speaking != 0,
             }
         }
-        6 => Signal::HeartbeatAck {
-            sent_ms: read::<Ack>(d)?.t,
-        },
+        6 if d.get("t").is_some_and(Value::is_u64) => Signal::HeartbeatAck,
         8 => {
             let interval = std::time::Duration::try_from_secs_f64(
                 read::<Hello>(d)?.heartbeat_interval / 1_000.0,

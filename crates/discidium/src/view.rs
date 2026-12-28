@@ -102,7 +102,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 members_left: cx.layout(members::PANEL).map(|[left, ..]| left),
                 caret: mentioned.then(|| cx.caret(composer::FIELD)).flatten(),
             };
-            screen(s, client, window_width(cx), around, p)
+            screen(s, client, cx, around, p)
         }
     };
     col()
@@ -124,13 +124,14 @@ fn window_width(cx: &Cx<State>) -> f32 {
 fn screen(
     s: &State,
     client: &ClientScreen,
-    width: f32,
+    cx: &Cx<State>,
     around: profile::Around,
     p: &Palette,
 ) -> El {
     if let Some(action) = &client.snapshot.required_action {
         return locked::view(action, updating::card(s, p), p);
     }
+    let width = window_width(cx);
     let room = width - sidebar::width(s, width) + f32::from(SIDEBAR_WIDTH);
     let root = row().key(ROOT).w_full().h_full().fill(p.rail);
     let mut root = match stage::full_screen(s, client, p) {
@@ -138,7 +139,8 @@ fn screen(
         None => root
             .child(sidebar::view(s, client, width, p))
             .child(main_pane(s, client, room, p))
-            .child(sidebar::grip(s, width, p)),
+            .child(sidebar::grip(s, width, p))
+            .children(voice_panel::ping(s, cx, p)),
     };
     root = root
         .children(context::view(client, p))

@@ -70,14 +70,25 @@ pub enum Status {
     Reconnecting,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stats {
+    pub at: std::time::Instant,
+    pub ping_ms: u32,
+    pub average_ms: u32,
+    pub responses: u64,
+    pub outbound_loss: Option<f32>,
+    pub sent: u64,
+    pub received: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum VoiceEvent {
     Status(Status),
     Heard(Heard),
     Seen(Encoded),
     Camera { user: UserId, camera: Camera },
     Left(UserId),
-    Ping(u32),
+    Stats(Stats),
     PrivacyCode(Option<String>),
     Lost { code: Option<u16>, reason: String },
 }

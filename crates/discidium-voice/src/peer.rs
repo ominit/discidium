@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use discidium_model::UserId;
 use str0m::config::Fingerprint;
@@ -14,7 +14,7 @@ use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
 use tracing::debug;
 
 use crate::video::{Layer, Packet};
-use crate::{Codec, Frame, Heard, Turn};
+use crate::{Codec, Frame, Heard, Purpose, Stats, Turn};
 
 pub const OPUS: u8 = 111;
 pub const VP8: u8 = 96;
@@ -103,6 +103,7 @@ pub enum Step {
     Send(Vec<u8>),
     Connected,
     Disconnected,
+    Stats(Stats),
     Heard(Heard),
     Video { ssrc: u32, packet: Packet },
     Wait(Instant),
@@ -115,6 +116,26 @@ pub struct Peer {
     listeners: u32,
     users: BTreeMap<u32, (UserId, Mid)>,
     videos: BTreeMap<u32, Mid>,
+}
+
+fn sample(stats: str0m::stats::PeerStats) -> Option<Stats> {
+    let pair = stats.selected_candidate_pair?;
+    let ms = |micros: u128| u32::try_from((micros + 500) / 1_000).unwrap_or(u32::MAX);
+    let ping_ms = ms(pair.current_round_trip_time?.as_micros());
+    let average_ms = pair
+        .total_round_trip_time
+        .as_micros()
+        .checked_div(u128::from(pair.responses_received))
+        .map_or(ping_ms, ms);
+    Some(Stats {
+        at: stats.timestamp,
+        ping_ms,
+        average_ms,
+        responses: pair.responses_received,
+        outbound_loss: stats.egress_loss_fraction,
+        sent: stats.peer_bytes_tx,
+        received: stats.peer_bytes_rx,
+    })
 }
 
 fn codecs(config: &mut CodecConfig) {
@@ -150,13 +171,14 @@ fn video(packet: &RtpPacket) -> Option<Packet> {
 }
 
 impl Peer {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(now: Instant, purpose: Purpose) -> Self {
         let mut extensions = ExtensionMap::empty();
         extensions.set(AUDIO_LEVEL, Extension::AudioLevel);
         extensions.set(TRANSPORT_SEQUENCE, Extension::TransportSequenceNumber);
         extensions.set(ORIENTATION, Extension::VideoOrientation);
         let mut config = Rtc::builder()
             .set_rtp_mode(true)
+            .set_stats_interval((purpose == Purpose::Call).then_some(Duration::from_secs(1)))
             .clear_codecs()
             .set_extension_map(extensions);
         codecs(config.codec_config());
@@ -306,6 +328,12 @@ impl Peer {
             }
             if let Event::IceConnectionStateChange(IceConnectionState::Disconnected) = event {
                 return Ok(Step::Disconnected);
+            }
+            if let Event::PeerStats(stats) = event {
+                if let Some(sample) = sample(stats) {
+                    return Ok(Step::Stats(sample));
+                }
+                continue;
             }
             let Event::RtpPacket(packet) = event else {
                 continue;

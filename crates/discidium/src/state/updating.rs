@@ -19,19 +19,11 @@ struct Checked {
     plugins: Vec<(String, u64)>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Menu {
-    #[default]
-    Closed,
-    Peeking,
-    Open,
-}
-
 #[derive(Default)]
 pub struct Updating {
     updates: Option<Updates>,
     pub status: Status,
-    pub menu: Menu,
+    pub menu: Popover,
     pub(super) restarting: bool,
     checked: Option<Checked>,
     check: Option<Check>,
@@ -106,7 +98,7 @@ impl Updating {
             return false;
         }
         if status == Status::Current {
-            self.menu = Menu::Closed;
+            self.menu = Popover::Closed;
         }
         self.status = status;
         true
@@ -159,25 +151,6 @@ impl State {
                 Err(error) => warn!(%error, "could not try the plugins with the new version"),
             }
         })));
-    }
-
-    pub fn toggle_update_menu(&mut self) {
-        self.updating.menu = match self.updating.menu {
-            Menu::Closed | Menu::Peeking => Menu::Open,
-            Menu::Open => Menu::Closed,
-        };
-    }
-
-    pub fn close_update_menu(&mut self) {
-        self.updating.menu = Menu::Closed;
-    }
-
-    pub fn peek_at_update(&mut self, inside: bool) {
-        self.updating.menu = match (self.updating.menu, inside) {
-            (Menu::Open, _) => Menu::Open,
-            (_, true) => Menu::Peeking,
-            (_, false) => Menu::Closed,
-        };
     }
 
     pub fn restart_to_update(&mut self) {

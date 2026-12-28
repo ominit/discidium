@@ -41,7 +41,7 @@ use crate::{cookies, keychain, notify, web_app};
 
 pub use code_login::{CodeLogin, CodeStage, CodeUpdate};
 pub use password_login::{CaptchaPage, PasswordUpdate, SecondStep, SignIn};
-pub use updating::Menu as UpdateMenu;
+pub use popover::Popover;
 
 const NITRO: u8 = 2;
 const COUNT_FROM_LEFT: usize = 200;
@@ -699,9 +699,12 @@ impl State {
             let left = Duration::from_millis(ends.saturating_sub(unix_ms()) + 1);
             tx.wake_after(left.min(Duration::from_secs(1)));
         }
-        let stale =
-            client.seen_version != Some(client.session.cache().version()) || client.hours != hours;
+        let retimed = client.hours != hours;
+        let stale = client.seen_version != Some(client.session.cache().version()) || retimed;
         client.hours = hours;
+        if retimed {
+            client.refresh_search();
+        }
         let typing = client
             .snapshot
             .channel
@@ -1820,6 +1823,7 @@ mod password_login;
 pub mod pictures;
 mod plugins;
 pub mod polls;
+mod popover;
 pub mod posts;
 mod preferences;
 pub mod profile;

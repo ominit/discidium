@@ -225,7 +225,7 @@ impl<'a> Call<'a> {
             next_heartbeat: None,
             acked: true,
             dave: Dave::new(config.user, config.group()),
-            peer: Peer::new(now),
+            peer: Peer::new(now, config.purpose),
             media: None,
             media_due: None,
             connected: false,
@@ -301,6 +301,7 @@ impl<'a> Call<'a> {
                     self.tell(VoiceEvent::Status(Status::Connected))?;
                 }
                 Step::Disconnected => return Err(End::MediaLost),
+                Step::Stats(stats) => self.tell(VoiceEvent::Stats(stats))?,
                 Step::Heard(heard) => self.hear(heard)?,
                 Step::Video { ssrc, packet } => self.see(ssrc, packet)?,
             }
@@ -537,11 +538,9 @@ impl<'a> Call<'a> {
             Signal::HeartbeatRequest => {
                 self.write(signal::heartbeat(now_ms(), self.sequence)).await;
             }
-            Signal::HeartbeatAck { sent_ms } => {
+            Signal::HeartbeatAck => {
                 self.acked = true;
                 self.alive = Instant::now();
-                let ping = now_ms().saturating_sub(sent_ms);
-                self.tell(VoiceEvent::Ping(u32::try_from(ping).unwrap_or(u32::MAX)))?;
             }
             Signal::Resumed => self.failures = 0,
             Signal::Speaking { user, ssrc, on } => {

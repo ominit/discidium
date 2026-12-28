@@ -1,12 +1,16 @@
+use std::time::Duration;
+
 use discidium_core::CallState;
 use discidium_core::voice::Status;
-use rune::{Color, Cursor, El, col, el, icon, memo, row, text};
+use rune::{Align, Color, Cursor, El, Side, Tx, col, el, icon, memo, row, text};
 
 use super::call::hung_up;
 use super::controls::icon_button;
 use crate::icons;
 use crate::palette::{NAME, Palette, SMALL, SMALL_STRONG, TIME};
-use crate::state::State;
+use crate::state::{Popover, State};
+
+mod connection;
 
 const TOOL: f32 = 32.0;
 
@@ -20,32 +24,72 @@ const fn described(status: Status) -> &'static str {
     }
 }
 
-fn signal(call: &CallState, p: &Palette) -> El {
+fn quality(call: &CallState) -> String {
+    call.ping_ms().map_or_else(
+        || described(call.status).to_owned(),
+        |ping| format!("{ping} ms"),
+    )
+}
+
+fn signal(call: &CallState, pinned: bool, p: &Palette) -> El {
     let ink = if call.status == Status::Connected {
         p.online
     } else {
         p.idle
     };
-    let quality = call.ping_ms.map_or_else(
-        || described(call.status).to_owned(),
-        |ping| format!("{ping} ms"),
-    );
-    let square = el()
-        .key("call-signal")
+    el().key("call-signal")
         .size(36.0, 36.0)
         .radius(8.0)
         .center()
-        .fill(ink.alpha(0.12))
-        .role("img")
-        .label(format!("Ping: {quality}"))
-        .help(quality)
-        .help_above()
-        .child(icon(&icons::SIGNAL, 18.0).color(ink));
-    if call.privacy_code.is_some() {
-        square.help_row("End-to-end encrypted")
-    } else {
-        square
+        .fill(ink.alpha(if pinned { 0.24 } else { 0.12 }))
+        .hover(ink.alpha(0.2))
+        .role("button")
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .label(format!("Ping: {}", quality(call)))
+        .hover_delays(Duration::from_millis(350), Duration::ZERO)
+        .on_hover_change(|s: &mut State, inside, _tx: &mut Tx| s.call_screen.ping.hover(inside))
+        .on_press(|s: &mut State| {
+            s.call_screen.debug_connection = false;
+            s.call_screen.ping.toggle();
+        })
+        .modal_exempt(pinned)
+        .child(icon(&icons::SIGNAL, 18.0).color(ink))
+}
+
+pub(super) fn ping(s: &State, cx: &rune::Cx<State>, p: &Palette) -> Option<El> {
+    match s.call_screen.ping {
+        Popover::Closed => return None,
+        Popover::Open => {
+            let compact = cx
+                .layout("call-signal")
+                .is_some_and(|[_, top, ..]| top < 490.0);
+            return connection::panel(s, compact, p);
+        }
+        Popover::Peeking => {}
     }
+    let (_, call) = s.call()?;
+    let bubble = col()
+        .key("call-ping")
+        .items_center()
+        .anchored_fit("call-signal", Side::Top, Align::Center, 5.0)
+        .child(
+            row()
+                .px(10.0)
+                .py(7.0)
+                .radius(8.0)
+                .fill(p.popover)
+                .border(1.0, p.outline)
+                .child(text(quality(&call)).font(SMALL_STRONG).color(p.heading)),
+        )
+        .child(
+            el().size(8.0, 8.0)
+                .mt(-5.0)
+                .rotate(std::f32::consts::FRAC_PI_4)
+                .fill(p.popover)
+                .border_sides([0.0, 1.0, 1.0, 0.0], p.outline),
+        );
+    Some(bubble)
 }
 
 pub(super) fn clock(s: &State, ink: Color) -> El {
@@ -185,9 +229,10 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
         )
     });
     let suppressing = s.settings.voice.noise_suppression;
+    let pinned = s.call_screen.ping == Popover::Open;
     let version = (
-        (call.channel, described(call.status), call.ping_ms),
-        call.privacy_code.is_some(),
+        (call.channel, described(call.status), call.ping_ms()),
+        pinned,
         s.call_here().is_some(),
         &place,
         &stream,
@@ -215,7 +260,7 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(signal(&call, p))
+                    .child(signal(&call, pinned, p))
                     .child(words(s, &call, &place, p))
                     .child(noise(suppressing, p))
                     .child(

@@ -31,7 +31,7 @@ impl Person {
             | VoiceEvent::Heard(_)
             | VoiceEvent::Camera { .. }
             | VoiceEvent::Left(_)
-            | VoiceEvent::Ping(_)
+            | VoiceEvent::Stats(_)
             | VoiceEvent::PrivacyCode(_)
             | VoiceEvent::Lost { .. } => None,
         })
@@ -197,7 +197,7 @@ async fn other_codecs_and_large_frames_arrive_whole() {
             | VoiceEvent::Heard(_)
             | VoiceEvent::Camera { .. }
             | VoiceEvent::Left(_)
-            | VoiceEvent::Ping(_)
+            | VoiceEvent::Stats(_)
             | VoiceEvent::PrivacyCode(_)
             | VoiceEvent::Lost { .. } => None,
         });

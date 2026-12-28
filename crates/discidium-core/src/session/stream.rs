@@ -360,7 +360,7 @@ async fn relay(
             }
             VoiceEvent::Camera { .. }
             | VoiceEvent::Left(_)
-            | VoiceEvent::Ping(_)
+            | VoiceEvent::Stats(_)
             | VoiceEvent::PrivacyCode(_) => continue,
             VoiceEvent::Status(Status::Connected) => StreamStage::Live,
             VoiceEvent::Status(_) => StreamStage::Connecting,

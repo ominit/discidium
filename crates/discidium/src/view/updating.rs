@@ -7,7 +7,7 @@ use super::controls::{Tone, button, divider, popover, with_scroll_bar};
 use crate::clock::age;
 use crate::icons;
 use crate::palette::{NAME as TITLE, Palette, SMALL, SMALL_STRONG, TIME};
-use crate::state::{State, UpdateMenu, unix_ms};
+use crate::state::{Popover, State, unix_ms};
 
 const REST: Duration = Duration::from_millis(150);
 const TALLEST: f32 = 320.0;
@@ -26,9 +26,9 @@ pub(super) fn badge(s: &State, p: &Palette) -> Option<El> {
         Status::Failed(_) => ("Update failed", &icons::ALERT, (p.danger, p.danger_text)),
     };
     let strength = match s.updating.menu {
-        UpdateMenu::Closed => 0.2,
-        UpdateMenu::Peeking => 0.3,
-        UpdateMenu::Open => 0.4,
+        Popover::Closed => 0.2,
+        Popover::Peeking => 0.3,
+        Popover::Open => 0.4,
     };
     let breaks = !s.updating.plugin_warnings.is_empty();
     Some(
@@ -47,8 +47,8 @@ pub(super) fn badge(s: &State, p: &Palette) -> Option<El> {
             .label(label)
             .focusable(true)
             .hover_delays(REST, Duration::ZERO)
-            .on_hover_change(|s: &mut State, inside, _tx: &mut Tx| s.peek_at_update(inside))
-            .on_press(|s: &mut State| s.toggle_update_menu())
+            .on_hover_change(|s: &mut State, inside, _tx: &mut Tx| s.updating.menu.hover(inside))
+            .on_press(|s: &mut State| s.updating.menu.toggle())
             .modal_exempt(true)
             .child(icon(glyph, 14.0).color(ink))
             .child(text(label).font(SMALL_STRONG).color(ink))
@@ -168,9 +168,9 @@ fn details(s: &State, p: &Palette, asking: bool) -> El {
 
 pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
     let open = match s.updating.menu {
-        UpdateMenu::Closed => return None,
-        UpdateMenu::Peeking => false,
-        UpdateMenu::Open => true,
+        Popover::Closed => return None,
+        Popover::Peeking => false,
+        Popover::Open => true,
     };
     let menu = popover("update-menu", p)
         .w(WIDTH)
@@ -180,7 +180,7 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
         .child(details(s, p, open));
     Some(if open {
         menu.role("menu")
-            .modal(true, |s: &mut State| s.close_update_menu())
+            .modal(true, |s: &mut State| s.updating.menu = Popover::Closed)
     } else {
         menu
     })

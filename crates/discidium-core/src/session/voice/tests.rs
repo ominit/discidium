@@ -181,3 +181,57 @@ fn voice_server_addresses_keep_the_channel() {
         "wss://region1.discord.media:443/123/"
     );
 }
+
+#[test]
+fn only_the_region_is_shown_from_discord_media_addresses() {
+    for (url, expected) in [
+        ("wss://c-enam123.discord.media:443/123", Some("enam")),
+        ("wss://us-east17.discord.media/", Some("us-east")),
+        ("wss://voice.example.org/123", None),
+        ("wss://other.example.discord.media/", None),
+    ] {
+        assert_eq!(region(url).as_deref(), expected);
+    }
+}
+
+#[test]
+fn ping_history_keeps_five_minutes_and_resets_on_reconnect() {
+    let mut call = CallState {
+        guild: Some(GUILD),
+        channel: LOUNGE,
+        status: Status::Connected,
+        region: None,
+        stats: None,
+        pings: Arc::default(),
+        privacy_code: None,
+        muted: false,
+        deafened: false,
+    };
+    let start = Instant::now();
+    let stats = Stats {
+        at: start,
+        ping_ms: 5,
+        average_ms: 5,
+        responses: 1,
+        outbound_loss: None,
+        sent: 0,
+        received: 0,
+    };
+    assert!(call.record(stats));
+    let earlier = call.clone();
+    for second in 1..=305 {
+        assert!(!call.record(Stats {
+            at: start + Duration::from_secs(second),
+            ..stats
+        }));
+    }
+    assert_eq!(earlier.pings.len(), 1);
+    assert_eq!(call.pings.len(), 301);
+    assert_eq!(
+        call.pings.front(),
+        Some(&(start + Duration::from_secs(5), 5))
+    );
+    call.reset_media();
+    assert!(call.pings.is_empty());
+    assert_eq!(call.ping_ms(), None);
+}

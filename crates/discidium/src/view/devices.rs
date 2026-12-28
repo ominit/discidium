@@ -91,7 +91,7 @@ fn view(s: &State, open: DeviceMenu, p: &Palette) -> El {
                 .child(usual)
                 .children(kind.list.iter().map(|device| {
                     choice(
-                        format!("{}-{}", kind.prefix, device.id),
+                        format!("{}-device-{}", kind.prefix, device.id),
                         &device.name,
                         Some(device.id.clone()),
                         chosen == Some(&device.id),

@@ -80,7 +80,7 @@ fn devices(
         ))
         .children(list.iter().map(|info| {
             device(
-                format!("{kind}-{}", info.id),
+                format!("{kind}-device-{}", info.id),
                 &info.name,
                 Some(info.id.clone()),
                 known && chosen == Some(&info.id),

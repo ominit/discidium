@@ -120,6 +120,9 @@ pub struct DeviceMenu {
 
 pub struct CallScreen {
     pub devices: Option<DeviceMenu>,
+    pub ping: Popover,
+    pub debug_connection: bool,
+    last_stats: Option<Instant>,
     page: Option<f32>,
     room: Option<(f32, f32)>,
     shown: Option<ChannelId>,
@@ -135,6 +138,9 @@ impl Default for CallScreen {
     fn default() -> Self {
         Self {
             devices: None,
+            ping: Popover::Closed,
+            debug_connection: false,
+            last_stats: None,
             page: None,
             room: None,
             shown: None,
@@ -438,14 +444,18 @@ impl State {
     fn time_call(&mut self, tx: &mut Tx) {
         let call = self
             .call()
-            .map(|(client, call)| ((client.session.id(), call.channel), call.status));
-        let line = call.map(|(line, _)| line);
+            .map(|(client, call)| ((client.session.id(), call.channel), call));
+        let line = call.as_ref().map(|(line, _)| *line);
         if self.call_screen.line != line {
             self.call_screen.line = line;
+            self.call_screen.ping = Popover::Closed;
             self.call_screen.since = None;
             self.call_screen.clock.set("");
         }
-        let connected = call.is_some_and(|(_, status)| status == Status::Connected);
+        self.call_screen.last_stats = call
+            .as_ref()
+            .and_then(|(_, call)| call.stats.map(|stats| stats.at));
+        let connected = call.is_some_and(|(_, call)| call.status == Status::Connected);
         if connected && self.call_screen.since.is_none() {
             self.call_screen.since = Some(Instant::now());
         }
@@ -465,12 +475,14 @@ impl State {
     }
 
     pub(super) fn follow_stage(&mut self, tx: &mut Tx) -> bool {
+        let last = self.call_screen.last_stats;
         self.time_call(tx);
+        let refresh = self.call_screen.ping == Popover::Open && last != self.call_screen.last_stats;
         let mut tinted = false;
         for url in self.portraits() {
             tinted |= self.images.mix_tint(&url);
         }
-        self.dim_stage(tx) || tinted
+        self.dim_stage(tx) || tinted || refresh
     }
 
     pub(super) fn portraits(&self) -> Vec<String> {

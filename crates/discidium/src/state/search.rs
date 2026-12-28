@@ -16,6 +16,8 @@ pub struct SearchHit {
     pub author_color: Option<u32>,
     pub time: Moment,
     pub content: Rendered,
+    sent_ms: u64,
+    timed_source: Option<(Option<GuildId>, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,13 +43,17 @@ pub struct Search {
     pub results: SearchResults,
 }
 
+fn render(cache: &Cache, guild: Option<GuildId>, source: &str, today: &Today) -> Rendered {
+    let lookup = CacheNames::new(cache, guild).with_times(today);
+    markdown::render_with(source, &lookup.names())
+}
+
 fn hit(cache: &Cache, message: &Message, today: &Today) -> SearchHit {
     let guild = message.guild_id.or_else(|| {
         cache
             .channel(message.channel_id)
             .and_then(|channel| channel.guild_id)
     });
-    let lookup = CacheNames::new(cache, guild).with_times(today);
     let author = guild
         .and_then(|guild| cache.nickname(guild, message.author.id))
         .map_or_else(
@@ -61,6 +67,7 @@ fn hit(cache: &Cache, message: &Message, today: &Today) -> SearchHit {
             str::to_owned,
         );
     let sent = parse_timestamp_ms(&message.timestamp).unwrap_or_else(|| message.id.timestamp_ms());
+    let content = render(cache, guild, &message.content, today);
     SearchHit {
         id: message.id,
         channel: message.channel_id,
@@ -77,7 +84,9 @@ fn hit(cache: &Cache, message: &Message, today: &Today) -> SearchHit {
         author,
         author_color: guild.and_then(|guild| cache.role_color(guild, message.author.id)),
         time: today.moment(sent),
-        content: markdown::render_with(&message.content, &lookup.names()),
+        sent_ms: sent,
+        timed_source: (!content.times.is_empty()).then(|| (guild, message.content.clone())),
+        content,
     }
 }
 
@@ -86,6 +95,23 @@ impl ClientScreen {
         match self.place {
             Place::Guild(guild) => Some(SearchScope::Guild(guild)),
             Place::Home => self.channel.map(SearchScope::Channel),
+        }
+    }
+
+    pub(super) fn refresh_search(&mut self) {
+        let today = self.today();
+        let Some(Search {
+            results: SearchResults::Found { hits, .. },
+            ..
+        }) = &mut self.search
+        else {
+            return;
+        };
+        for hit in hits {
+            hit.time = today.moment(hit.sent_ms);
+            if let Some((guild, source)) = &hit.timed_source {
+                hit.content = render(&self.session.cache(), *guild, source, &today);
+            }
         }
     }
 
