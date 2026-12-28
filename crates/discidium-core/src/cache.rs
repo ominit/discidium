@@ -333,17 +333,29 @@ impl Cache {
         }
     }
 
-    pub fn typing(&self, channel: ChannelId, now: Instant) -> Vec<&User> {
+    fn active_typers(
+        &self,
+        channel: ChannelId,
+        now: Instant,
+    ) -> impl Iterator<Item = (&User, Instant)> {
         self.typing
             .get(&channel)
-            .map(|typers| {
-                typers
-                    .iter()
-                    .filter(|(id, until)| *until > now && !self.is_blocked(*id))
-                    .filter_map(|(id, _)| self.users.get(id))
-                    .collect()
-            })
-            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .filter(move |(id, until)| *until > now && !self.is_blocked(*id))
+            .filter_map(|(id, until)| Some((self.users.get(id)?, *until)))
+    }
+
+    pub fn typing(&self, channel: ChannelId, now: Instant) -> Vec<&User> {
+        self.active_typers(channel, now)
+            .map(|(user, _)| user)
+            .collect()
+    }
+
+    pub fn typing_expires(&self, channel: ChannelId, now: Instant) -> Option<Instant> {
+        self.active_typers(channel, now)
+            .map(|(_, until)| until)
+            .min()
     }
 
     pub fn apply(&mut self, event: &Event) {
@@ -596,8 +608,9 @@ impl Cache {
                     return;
                 }
                 let typers = self.typing.entry(typing.channel_id).or_default();
-                typers.retain(|(id, _)| *id != typing.user_id);
-                typers.push((typing.user_id, Instant::now() + TYPING_TIMEOUT));
+                let now = Instant::now();
+                typers.retain(|(id, until)| *id != typing.user_id && *until > now);
+                typers.push((typing.user_id, now + TYPING_TIMEOUT));
             }
             Event::PresenceUpdate(presence) => {
                 self.set_presence(presence);

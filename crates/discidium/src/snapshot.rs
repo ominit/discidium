@@ -348,6 +348,7 @@ pub struct Snapshot {
     pub custom_status: Option<String>,
     pub required_action: Option<String>,
     pub sidebar_title: String,
+    pub typing_expires: Option<Instant>,
     pub channels: Vec<ChannelItem>,
     pub channel: Option<ChannelView>,
 }
@@ -470,13 +471,21 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snaps
         .collect();
 
     let now_ms = today.now_ms();
+    let mut typing_expires = selected.and_then(|id| cache.typing_expires(id, now));
+    let mut typing = |id| {
+        let Some(until) = cache.typing_expires(id, now) else {
+            return false;
+        };
+        typing_expires = Some(typing_expires.map_or(until, |next| next.min(until)));
+        true
+    };
     let (sidebar_title, channels) = match place {
         Place::Home => (
             "Direct Messages".to_owned(),
             cache
                 .private_channels()
                 .into_iter()
-                .map(|channel| dm_item(cache, channel, selected))
+                .map(|channel| dm_item(cache, channel, selected, typing(channel.id)))
                 .collect(),
         ),
         Place::Guild(guild) => (
@@ -494,7 +503,13 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snaps
                 })
                 .map(|entry| {
                     (
-                        guild_item(cache, entry.channel, entry.depth, selected),
+                        guild_item(
+                            cache,
+                            entry.channel,
+                            entry.depth,
+                            selected,
+                            typing(entry.channel.id),
+                        ),
                         entry.channel,
                     )
                 })
@@ -540,6 +555,7 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snaps
         custom_status: cache.custom_status().map(str::to_owned),
         required_action: cache.required_action().map(str::to_owned),
         sidebar_title,
+        typing_expires,
         channels,
         channel,
     }
@@ -659,7 +675,12 @@ impl<'a> CacheNames<'a> {
     }
 }
 
-fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> ChannelItem {
+fn dm_item(
+    cache: &Cache,
+    channel: &Channel,
+    selected: Option<ChannelId>,
+    typing: bool,
+) -> ChannelItem {
     let recipients = cache.recipients(channel);
     let (status, platforms) = match recipients.as_slice() {
         [only] => (
@@ -696,7 +717,7 @@ fn dm_item(cache: &Cache, channel: &Channel, selected: Option<ChannelId>) -> Cha
         unread: cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
         muted: cache.is_channel_muted(channel.id),
-        typing: !cache.typing(channel.id, Instant::now()).is_empty(),
+        typing,
         voice: Vec::new(),
         call: calls::call_mark(cache, channel),
         joinable: false,
@@ -722,6 +743,7 @@ fn guild_item(
     channel: &Channel,
     depth: u8,
     selected: Option<ChannelId>,
+    typing: bool,
 ) -> ChannelItem {
     ChannelItem {
         id: channel.id,
@@ -737,7 +759,7 @@ fn guild_item(
         unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
         muted: cache.is_channel_muted(channel.id),
-        typing: !cache.typing(channel.id, Instant::now()).is_empty(),
+        typing,
         collapsed: cache.is_collapsed(channel.id),
         private: is_private(channel),
         tag: None,

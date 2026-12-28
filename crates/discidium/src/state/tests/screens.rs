@@ -85,6 +85,20 @@ fn going_back_to_a_server_opens_the_last_channel() {
 }
 
 #[test]
+fn returning_to_cached_history_does_not_request_it_again() {
+    let mut h = in_general();
+    let channel = ChannelId::new(2101);
+    let loads = |h: &Harness| posted(&h.rt, "GET", "/channels/2101/messages?limit=50").len();
+    assert_eq!(loads(&h), 1);
+    h.click("channel-2102");
+    h.frames_until(|rt| rt.find("msg-3203").is_some());
+    h.click("channel-2101");
+    assert!(h.rt.find("msg-3005").is_some());
+    assert!(!client(&h).session.history_loading(channel));
+    assert_eq!(loads(&h), 1);
+}
+
+#[test]
 fn opening_the_same_channel_keeps_the_draft() {
     let mut h = in_general();
     h.change(|state| state.composer_field().insert("half a thought"));

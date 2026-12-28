@@ -710,25 +710,17 @@ impl State {
         if retimed {
             client.refresh_search();
         }
-        let typing = client
+        let expired = client
             .snapshot
-            .channel
-            .as_ref()
-            .is_some_and(|channel| channel.typing.is_some())
-            || client.snapshot.channels.iter().any(|item| item.typing);
-        if stale || typing || ticked {
+            .typing_expires
+            .is_some_and(|until| until <= Instant::now());
+        if stale || expired || ticked {
             client.refresh();
             refreshed = true;
             changed = true;
         }
-        if client
-            .snapshot
-            .channel
-            .as_ref()
-            .is_some_and(|channel| channel.typing.is_some())
-            || client.snapshot.channels.iter().any(|item| item.typing)
-        {
-            tx.wake_after(Duration::from_secs(1));
+        if let Some(until) = client.snapshot.typing_expires {
+            tx.wake_after(until.saturating_duration_since(Instant::now()));
         }
         changed |= client.follow_jump(tx);
         let now = unix_ms();

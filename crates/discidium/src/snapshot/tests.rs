@@ -431,6 +431,40 @@ fn embeds_keep_their_images_and_links() {
 }
 
 #[test]
+fn typing_expires_in_the_conversation_and_sidebar_at_the_same_instant() {
+    let mut cache = demo::cache(&Recording::demo());
+    let channel = ChannelId::new(2101);
+    let focus = Focus::at(Place::Guild(GuildId::new(2000)), Some(channel));
+    let today = Today::now(HourCycle::H24);
+    let view = |now, cache: &Cache| build(cache, &focus, now, &today);
+    let sidebar = |snapshot: &Snapshot| {
+        snapshot
+            .channels
+            .iter()
+            .find(|row| row.id == channel)
+            .unwrap()
+            .typing
+    };
+    let before = Instant::now();
+    let data = serde_json::value::to_raw_value(&serde_json::json!({
+        "channel_id": channel, "user_id": "1001", "timestamp": 1
+    }))
+    .unwrap();
+    cache.apply(&discidium_core::model::gateway::Event::parse("TYPING_START", &data).unwrap());
+    let active = view(before, &cache);
+    let until = active.typing_expires.unwrap();
+    assert!(until > before && sidebar(&active));
+    assert_eq!(
+        active.channel.unwrap().typing.as_deref(),
+        Some("Ada is typing...")
+    );
+    let expired = view(until, &cache);
+    assert!(!sidebar(&expired));
+    assert!(expired.channel.unwrap().typing.is_none());
+    assert!(expired.typing_expires.is_none());
+}
+
+#[test]
 fn age_updates_follow_relative_times_in_messages_and_embeds() {
     let mut cache = demo::cache(&Recording::demo());
     let channel = ChannelId::new(2101);

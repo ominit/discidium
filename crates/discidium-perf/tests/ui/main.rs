@@ -124,7 +124,7 @@ fn hold_typing_indicator() {
     })
     .unwrap();
     chat.settle();
-    baseline_perf::section(|| {
+    chat.measure(2, |chat| {
         for _ in 0..30 {
             chat.ui.frame(FRAME);
         }
