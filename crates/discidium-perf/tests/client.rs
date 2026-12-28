@@ -23,12 +23,21 @@ fn ready(mut data: Value) -> String {
 }
 
 #[test]
-fn load_large_account() {
+fn load_100_servers() {
+    load_account(100);
+}
+
+#[test]
+fn load_200_servers() {
+    load_account(200);
+}
+
+fn load_account(servers: u16) {
     let mut guilds = Vec::new();
     let mut members = Vec::new();
     let mut reads = Vec::new();
     let mut settings = Vec::new();
-    for id in 100..180 {
+    for id in 100..100 + u64::from(servers) {
         let mut channels = Vec::new();
         for i in 0..50 {
             let channel = (id * 100 + i).to_string();
@@ -51,7 +60,7 @@ fn load_large_account() {
         let user = (1000 + i).to_string();
         users.push(json!({"id": user, "username": format!("friend{i}")}));
         dms.push(json!({
-            "id": (20000 + i).to_string(), "type": 1, "last_message_id": (30000 + i).to_string(),
+            "id": (30000 + i).to_string(), "type": 1, "last_message_id": (31000 + i).to_string(),
             "recipient_ids": [user]
         }));
     }
@@ -62,7 +71,8 @@ fn load_large_account() {
 
     let mut cache = Cache::default();
     let (rail, conversations) = section(|| {
-        dispatch(&mut cache, &frame).unwrap();
+        let result = dispatch(&mut cache, &frame);
+        assert!(result.is_ok(), "invalid READY: {result:?}");
         let labels: Vec<_> = cache
             .private_channels()
             .iter()
@@ -70,12 +80,19 @@ fn load_large_account() {
             .collect();
         (cache.rail(), labels)
     });
-    assert_eq!(rail.len(), 80);
-    assert_eq!(cache.channel_entries(GuildId::new(179)).len(), 50);
-    assert_eq!(cache.guild_activity(GuildId::new(179)), (true, 3));
-    assert!(cache.is_muted(cache.channel(ChannelId::new(10001)).unwrap()));
+    assert_eq!(rail.len(), usize::from(servers));
+    for guild in cache.guilds() {
+        assert_eq!(cache.channel_entries(guild.id).len(), 50);
+    }
+    let last = GuildId::new(99 + u64::from(servers));
+    assert_eq!(cache.guild_activity(last), (true, 3));
+    assert!(
+        cache
+            .channel(ChannelId::new(10001))
+            .is_some_and(|c| cache.is_muted(c))
+    );
     assert_eq!(conversations.len(), 300);
-    assert_eq!(conversations[0], "friend299");
+    assert_eq!(conversations.first().map(String::as_str), Some("friend299"));
 }
 
 #[test]
