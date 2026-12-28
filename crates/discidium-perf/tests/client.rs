@@ -1,0 +1,230 @@
+use std::hint::black_box;
+
+use baseline_perf::section;
+use discidium_core::Cache;
+use discidium_core::model::gateway::{Event, Payload};
+use discidium_core::model::{ChannelId, GuildId, Message, MessageId};
+use serde_json::{Value, json};
+
+fn dispatch(cache: &mut Cache, frame: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let payload = Payload::parse(frame)?;
+    let name = payload.t.as_deref().ok_or("missing event name")?;
+    let data = payload.d.as_deref().ok_or("missing event data")?;
+    cache.apply(&Event::parse(name, data)?);
+    Ok(())
+}
+
+fn ready(mut data: Value) -> String {
+    if let Value::Object(fields) = &mut data {
+        fields.insert("session_id".into(), json!("demo"));
+        fields.insert("user".into(), json!({"id": "1", "username": "me"}));
+    }
+    json!({"op": 0, "s": 1, "t": "READY", "d": data}).to_string()
+}
+
+#[test]
+fn load_large_account() {
+    let mut guilds = Vec::new();
+    let mut members = Vec::new();
+    let mut reads = Vec::new();
+    let mut settings = Vec::new();
+    for id in 100..180 {
+        let mut channels = Vec::new();
+        for i in 0..50 {
+            let channel = (id * 100 + i).to_string();
+            channels.push(json!({
+                "id": channel, "type": 0, "position": i, "name": format!("topic-{i}"),
+                "last_message_id": (40000 + i).to_string()
+            }));
+            reads.push(json!({"id": channel, "last_message_id": "40000", "mention_count": u32::from(i % 20 == 1)}));
+        }
+        guilds.push(json!({
+            "id": id.to_string(), "properties": {"name": format!("Server {id}")},
+            "channels": channels, "roles": [{"id": id.to_string(), "permissions": "1024"}]
+        }));
+        members.push(json!([{"user_id": "1", "roles": []}]));
+        settings.push(json!({"guild_id": id.to_string(), "muted": id % 4 == 0}));
+    }
+    let mut users = Vec::new();
+    let mut dms = Vec::new();
+    for i in 0..300 {
+        let user = (1000 + i).to_string();
+        users.push(json!({"id": user, "username": format!("friend{i}")}));
+        dms.push(json!({
+            "id": (20000 + i).to_string(), "type": 1, "last_message_id": (30000 + i).to_string(),
+            "recipient_ids": [user]
+        }));
+    }
+    let frame = ready(json!({
+        "guilds": guilds, "merged_members": members, "users": users, "private_channels": dms,
+        "read_state": {"entries": reads}, "user_guild_settings": {"entries": settings}
+    }));
+
+    let mut cache = Cache::default();
+    let (rail, conversations) = section(|| {
+        dispatch(&mut cache, &frame).unwrap();
+        let labels: Vec<_> = cache
+            .private_channels()
+            .iter()
+            .map(|dm| cache.channel_label(dm))
+            .collect();
+        (cache.rail(), labels)
+    });
+    assert_eq!(rail.len(), 80);
+    assert_eq!(cache.channel_entries(GuildId::new(179)).len(), 50);
+    assert_eq!(cache.guild_activity(GuildId::new(179)), (true, 3));
+    assert!(cache.is_muted(cache.channel(ChannelId::new(10001)).unwrap()));
+    assert_eq!(conversations.len(), 300);
+    assert_eq!(conversations[0], "friend299");
+}
+
+#[test]
+fn rebuild_channel_list() {
+    let mut channels = Vec::new();
+    let mut threads = Vec::new();
+    for group in 0..20 {
+        let category = 1000 + group * 100;
+        channels.push(json!({"id": category.to_string(), "type": 4, "name": format!("Group {group}"), "position": group}));
+        for i in (1..=15).rev() {
+            let id = category + i;
+            channels.push(json!({
+                "id": id.to_string(), "name": format!("topic-{id}"), "parent_id": category.to_string(),
+                "type": if i == 15 { 2 } else { 0 }, "position": i,
+                "permission_overwrites": [{"type": 0, "id": "100", "allow": "0",
+                    "deny": if i == 14 { "1024" } else { "0" }}]
+            }));
+            if i <= 5 {
+                threads.push(json!({
+                    "id": (id + 50).to_string(), "type": 11, "name": format!("Discussion {id}"),
+                    "parent_id": id.to_string(), "member": {"user_id": "1"}
+                }));
+            }
+        }
+    }
+    let guild = json!({
+        "id": "100", "name": "Workshop", "channels": channels, "threads": threads,
+        "members": [{"user_id": "1", "roles": []}],
+        "roles": [{"id": "100", "name": "@everyone", "permissions": "1024"}]
+    });
+    let mut cache = Cache::default();
+    dispatch(&mut cache, &ready(json!({"guilds": [guild]}))).unwrap();
+
+    let server = GuildId::new(100);
+    let entries = section(|| {
+        for _ in 1..50 {
+            black_box(cache.channel_entries(server));
+        }
+        cache.channel_entries(server)
+    });
+    assert_eq!(entries.len(), 400);
+    assert_eq!(entries.iter().filter(|row| row.depth == 2).count(), 100);
+    assert_eq!(entries[2].channel.parent_id, Some(entries[1].channel.id));
+}
+
+fn writing_server() -> String {
+    ready(
+        json!({"guilds": [{"id": "100", "channels": [{"id": "10", "name": "writing", "type": 0}]}]}),
+    )
+}
+
+fn message(id: u64) -> Value {
+    json!({
+        "id": id.to_string(), "channel_id": "10",
+        "author": {"id": (100 + id % 25).to_string(), "username": format!("member{}", id % 25)},
+        "content": format!("Here's the next draft of **chapter {id}**."),
+        "timestamp": "2025-03-14T12:34:56Z"
+    })
+}
+
+#[test]
+fn merge_older_pages() {
+    let channel = ChannelId::new(10);
+    let pages: Vec<Vec<Message>> = (0..20)
+        .rev()
+        .map(|page| {
+            (1..=50)
+                .rev()
+                .map(|index| serde_json::from_value(message(page * 50 + index)).unwrap())
+                .collect()
+        })
+        .collect();
+
+    let mut cache = Cache::default();
+    section(|| {
+        for page in pages {
+            cache.merge_history(channel, page, false);
+        }
+    });
+    let messages = cache.messages(channel).unwrap().entries();
+    assert!(messages.iter().map(|m| m.message.id.get()).eq(1..=1000));
+}
+
+#[test]
+fn apply_replayed_events() {
+    let mut cache = Cache::default();
+    dispatch(&mut cache, &writing_server()).unwrap();
+    let mut frames = Vec::new();
+    let mut send = |name, data| {
+        frames.push(json!({"op": 0, "s": frames.len() + 2, "t": name, "d": data}).to_string());
+    };
+    for id in 1..=1000 {
+        send("MESSAGE_CREATE", message(id));
+        if id % 5 == 0 {
+            send(
+                "MESSAGE_UPDATE",
+                json!({"id": id.to_string(), "channel_id": "10", "content": "Revised"}),
+            );
+        }
+        if id % 8 == 0 {
+            send(
+                "MESSAGE_DELETE",
+                json!({"id": (id - 1).to_string(), "channel_id": "10"}),
+            );
+        }
+    }
+
+    section(|| {
+        for frame in &frames {
+            dispatch(&mut cache, frame).unwrap();
+        }
+    });
+    let channel = ChannelId::new(10);
+    let messages = cache.messages(channel).unwrap();
+    assert_eq!(messages.entries().len(), 875);
+    assert_eq!(
+        messages.get(MessageId::new(1000)).unwrap().message.content,
+        "Revised"
+    );
+    assert!(cache.is_unread(cache.channel(channel).unwrap()));
+}
+
+#[test]
+fn receive_messages_at_capacity() {
+    let mut cache = Cache::default();
+    dispatch(&mut cache, &writing_server()).unwrap();
+    let channel = ChannelId::new(10);
+    let history = (1..=2000)
+        .rev()
+        .map(|id| serde_json::from_value(message(id)).unwrap())
+        .collect();
+    cache.merge_history(channel, history, true);
+    let frames: Vec<_> = (2001..=3000)
+        .map(|id| json!({"op": 0, "s": id, "t": "MESSAGE_CREATE", "d": message(id)}).to_string())
+        .collect();
+
+    section(|| {
+        for frame in &frames {
+            dispatch(&mut cache, frame).unwrap();
+        }
+    });
+    let history = cache.messages(channel).unwrap();
+    assert!(!history.reached_start);
+    assert!(!history.detached);
+    assert!(
+        history
+            .entries()
+            .iter()
+            .map(|entry| entry.message.id.get())
+            .eq(1001..=3000)
+    );
+}

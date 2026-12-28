@@ -56,6 +56,7 @@
           "https://github.com/0x676e67/wreq-util"
           "https://github.com/anomalyco/rune"
           "https://github.com/gleam-lang/gleam"
+          "https://github.com/ominit/baseline"
         ];
       };
     };
@@ -83,6 +84,8 @@
     baseline.devShell.env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
       LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibraries;
     };
+
+    baseline.rust.tests.discidium-perf.perf = true;
 
     baseline.rust.crates = {
       alsa-sys = {

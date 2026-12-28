@@ -514,6 +514,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "baseline-perf"
+version = "0.1.0"
+source = "git+https://github.com/ominit/baseline?rev=655476d12a9eddc78ef6b54e32005dccc8bf2f06#655476d12a9eddc78ef6b54e32005dccc8bf2f06"
+
+[[package]]
 name = "basic-toml"
 version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1737,6 +1742,15 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "discidium-perf"
+version = "0.1.0"
+dependencies = [
+ "baseline-perf",
+ "discidium-core",
+ "serde_json",
 ]
 
 [[package]]
