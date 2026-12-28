@@ -13,7 +13,9 @@ mod channels;
 mod guilds;
 mod images;
 mod last_place;
+mod login;
 mod members;
+mod mentions;
 mod microphone_test;
 mod people;
 mod pickers;
@@ -212,6 +214,14 @@ impl Harness {
             .filter_map(|element| element.text)
             .collect()
     }
+}
+
+fn area(h: &Harness, key: &str) -> Option<[f32; 4]> {
+    let elements = h.rt.elements();
+    let element = elements
+        .iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))?;
+    Some(element.rect)
 }
 
 fn connected(rt: &mut Runtime<State>) -> bool {

@@ -203,3 +203,54 @@ fn quitting_during_a_call_says_goodbye_first() {
         Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
     );
 }
+
+#[test]
+fn volume_sliders_fit_the_narrowest_window() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    h.click("open-settings");
+    h.click("settings-voice");
+    for key in ["input-volume", "output-volume"] {
+        let [_, _, width, _] = area(&h, key).unwrap();
+        assert!((width - 200.0).abs() < 0.5, "{width}");
+    }
+
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    h.rt.frame(1.0);
+    let elements = h.rt.elements();
+    let page = area(&h, "settings-page").unwrap();
+    let amounts: Vec<_> = elements
+        .iter()
+        .filter(|element| element.text.as_deref() == Some("100%"))
+        .collect();
+    assert_eq!(amounts.len(), 2);
+    for amount in amounts {
+        let [x, _, width, _] = amount.rect;
+        assert!(x + width <= page[0] + page[2] - 24.0, "{:?}", amount.rect);
+    }
+
+    let [x, y, width, height] = area(&h, "output-volume").unwrap();
+    assert!((100.0..200.0).contains(&width), "{width}");
+    let y = y + height / 2.0;
+    for (share, wanted) in [(1.0, 200), (0.5, 100), (0.0, 0)] {
+        let at = x + 1.0 + (width - 2.0) * share;
+        h.rt.pointer_down(at, y);
+        h.rt.pointer_up(at, y);
+        h.rt.frame(1.0);
+        assert_eq!(h.state().settings.voice.output_volume, wanted);
+        let elements = h.rt.elements();
+        let knob = elements
+            .iter()
+            .find(|element| {
+                let [left, top, ..] = element.rect;
+                element.fill == rune::Color::WHITE
+                    && element.rect[2..] == [14.0, 14.0]
+                    && (x..x + width).contains(&left)
+                    && (top + 7.0 - y).abs() < 1.0
+            })
+            .unwrap()
+            .rect;
+        let middle = x + 7.0 + (width - 14.0) * share;
+        assert!((knob[0] + 7.0 - middle).abs() < 0.5, "{knob:?}");
+    }
+}

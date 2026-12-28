@@ -27,6 +27,16 @@ impl ClientScreen {
                 .map(|item| item.id)
         })
     }
+
+    fn visit(&mut self, channel: ChannelId) {
+        let guild = self
+            .session
+            .cache()
+            .channel(channel)
+            .and_then(|channel| channel.guild_id);
+        self.place = guild.map_or(Place::Home, Place::Guild);
+        self.open(channel);
+    }
 }
 
 impl State {
@@ -721,18 +731,32 @@ impl State {
             return false;
         };
         if client.channel != Some(channel) {
-            let guild = client
-                .session
-                .cache()
-                .channel(channel)
-                .and_then(|channel| channel.guild_id);
-            client.place = guild.map_or(Place::Home, Place::Guild);
-            client.open(channel);
+            client.visit(channel);
         }
         if let Some(message) = message {
             client.jump_to(message);
         }
         true
+    }
+
+    pub fn open_mentioned(&mut self, channel: ChannelId) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let cache = client.session.cache();
+        let problem = match cache.channel(channel) {
+            None => Some("That channel was deleted, or you don't have access to it."),
+            Some(known) if !cache.can_view(known) => Some("You don't have access to that channel."),
+            Some(known) if !known.kind.has_text() && !known.kind.has_posts() => {
+                Some("That kind of channel can't be opened.")
+            }
+            Some(_) => None,
+        };
+        drop(cache);
+        match problem {
+            Some(problem) => client.notice = Some(problem.to_owned()),
+            None => client.visit(channel),
+        }
     }
 
     pub fn reveal_channel(&mut self, channel: ChannelId) {
@@ -743,13 +767,7 @@ impl State {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let guild = client
-            .session
-            .cache()
-            .channel(channel)
-            .and_then(|channel| channel.guild_id);
-        client.place = guild.map_or(Place::Home, Place::Guild);
-        client.open(channel);
+        client.visit(channel);
         rune_notify::bring_to_front();
     }
 }

@@ -2,9 +2,7 @@ use discidium_core::ConnectionState;
 use discidium_core::model::{ChannelId, Permissions};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
-use super::controls::{
-    Face, UNDER_DOCK, face, icon_button, server_tag, side_list, tag, talking_ring,
-};
+use super::controls::{Face, face, icon_button, server_tag, side_list, tag, talking_ring};
 use super::title_bar::HEIGHT;
 use super::{avatar, badge, rail};
 use crate::icons;
@@ -66,23 +64,17 @@ pub(super) fn view(s: &State, client: &ClientScreen, window: f32, p: &Palette) -
                 .child(channels(s, client, width, p)),
         )
         .child(
-            col()
-                .key("dock")
-                .w_full()
-                .mt(-UNDER_DOCK)
-                .px(8.0)
-                .pb(8.0)
-                .child(
-                    col()
-                        .key("user-panel")
-                        .w_full()
-                        .radius(10.0)
-                        .clip_rounded(10.0)
-                        .fill(p.dock)
-                        .border(1.0, p.separator)
-                        .children(super::voice_panel::view(s, p))
-                        .child(user_panel(s, client, p).key("panel-line")),
-                ),
+            col().key("dock").w_full().px(8.0).pb(8.0).child(
+                col()
+                    .key("user-panel")
+                    .w_full()
+                    .radius(10.0)
+                    .clip_rounded(10.0)
+                    .fill(p.dock)
+                    .border(1.0, p.separator)
+                    .children(super::voice_panel::view(s, p))
+                    .child(user_panel(s, client, p).key("panel-line")),
+            ),
         )
 }
 
@@ -97,7 +89,7 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .min_h(0.0)
         .px(8.0)
         .pt(8.0)
-        .pb(8.0 + UNDER_DOCK)
+        .pb(8.0)
         .gap(1.0)
         .scroll(ScrollSpec::default())
         .on_scroll_offset_state(|s: &mut State, at, tx| {

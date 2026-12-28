@@ -207,6 +207,10 @@ impl Names<'_> {
             .ok()
     }
 
+    pub fn channel(inner: &str) -> Option<ChannelId> {
+        inner.strip_prefix('#')?.parse().ok()
+    }
+
     pub fn mention_style(&self, inner: &str) -> Style {
         if let Some(role) = inner.strip_prefix("@&") {
             return Style::Mention(
@@ -234,7 +238,7 @@ impl Names<'_> {
                 (self.user)(id).unwrap_or_else(|| "unknown-user".to_owned())
             ));
         }
-        let id: ChannelId = inner.strip_prefix('#')?.parse().ok()?;
+        let id = Self::channel(inner)?;
         Some(format!(
             "#{}",
             (self.channel)(id).unwrap_or_else(|| "unknown-channel".to_owned())

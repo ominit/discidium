@@ -2,7 +2,7 @@ use discidium_core::model::GuildId;
 use rune::image::Image;
 use rune::{Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 
-use super::controls::{UNDER_DOCK, side_list};
+use super::controls::side_list;
 use super::{avatar, avatar_color, badge};
 use crate::icons;
 use crate::images::Images;
@@ -353,7 +353,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
                 .shrink()
                 .min_h(0.0)
                 .pt(4.0)
-                .pb(10.0 + UNDER_DOCK)
+                .pb(10.0)
                 .gap(GAP)
                 .items_center()
                 .scroll(ScrollSpec::default())

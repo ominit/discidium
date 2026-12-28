@@ -1,4 +1,4 @@
-use discidium_core::model::UserId;
+use discidium_core::model::{ChannelId, UserId};
 
 use crate::format::Names;
 use crate::images::{AVATAR_PT, EMOJI_PT};
@@ -49,6 +49,7 @@ pub struct Rendered {
     pub emojis: Vec<(usize, usize, Emoji)>,
     pub targets: Vec<(usize, String)>,
     pub people: Vec<Person>,
+    pub channels: Vec<(usize, usize, ChannelId)>,
     pub blocks: Vec<(usize, usize, Block)>,
     pub counts_from: Vec<i64>,
     pub times: Vec<(usize, usize, String)>,
@@ -144,6 +145,12 @@ impl Rendered {
                     end: person.end - start,
                     ..person.clone()
                 })
+                .collect(),
+            channels: self
+                .channels
+                .iter()
+                .filter(|(from, to, _)| inside(*from, *to))
+                .map(|(from, to, channel)| (from - start, to - start, *channel))
                 .collect(),
             blocks: Vec::new(),
             counts_from: Vec::new(),
@@ -361,6 +368,9 @@ fn parse(input: &str, out: &mut Rendered, names: &Names<'_>, top: bool) {
                         id,
                         avatar: (names.avatar)(id),
                     });
+                }
+                if let Some(id) = Names::channel(inner) {
+                    out.channels.push((start, out.text.len(), id));
                 }
                 rest = after;
                 continue;

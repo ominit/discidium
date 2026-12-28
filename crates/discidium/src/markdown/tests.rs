@@ -120,6 +120,12 @@ fn mentions_become_pills_except_inside_code() {
             ("https://example.com/x", Style::Link),
         ]
     );
+    let channel: Vec<_> = rendered
+        .channels
+        .iter()
+        .map(|&(start, end, id)| (rendered.text.get(start..end), id.get()))
+        .collect();
+    assert_eq!(channel, [(Some("#general"), 2)]);
 }
 
 #[test]
@@ -246,4 +252,26 @@ fn masked_links_keep_parentheses_and_never_disguise_urls() {
     let disguised = render("[https://good.example](https://evil.example)");
     assert!(disguised.targets.is_empty());
     assert!(disguised.text.contains("https://evil.example"));
+}
+
+#[test]
+fn channel_mentions_keep_their_place_when_split_out() {
+    let rendered = render("before\n> see <#2>\nafter <#3>");
+    let found: Vec<(String, u64)> = rendered
+        .pieces()
+        .iter()
+        .flat_map(|piece| {
+            piece.body.channels.iter().map(|&(start, end, id)| {
+                let shown = piece.body.text.get(start..end).unwrap();
+                (shown.to_owned(), id.get())
+            })
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("#unknown-channel".to_owned(), 2),
+            ("#unknown-channel".to_owned(), 3),
+        ]
+    );
 }

@@ -1178,12 +1178,25 @@ fn inline(
     if look.message.is_some() {
         element = element.selectable(true);
     }
-    let mut linked = !rendered.people.is_empty();
+    let mut linked = !rendered.people.is_empty() || !rendered.channels.is_empty();
+    if let Some(message) = hide_spoilers {
+        for &(start, end, _) in rendered
+            .styles
+            .iter()
+            .filter(|(_, _, style)| *style == Style::Spoiler)
+        {
+            element = element.link(Link::new(start..end, format!("spoiler:{message}")));
+            linked = true;
+        }
+    }
     for person in &rendered.people {
         element = element.link(Link::new(
             person.start..person.end,
             format!("person:{}", person.id),
         ));
+    }
+    for (start, end, channel) in &rendered.channels {
+        element = element.link(Link::new(*start..*end, format!("channel:{channel}")));
     }
     for &(start, end, style) in &rendered.styles {
         if matches!(style, Style::Mention(_) | Style::PersonMention(_)) {
@@ -1200,12 +1213,6 @@ fn inline(
             element = element.link(Link::new(start..end, url));
             linked = true;
         }
-        if style == Style::Spoiler
-            && let Some(message) = hide_spoilers
-        {
-            element = element.link(Link::new(start..end, format!("spoiler:{message}")));
-            linked = true;
-        }
     }
     if linked {
         element = element.on_link(|s: &mut State, url: &str, tx: &mut Tx| {
@@ -1215,6 +1222,10 @@ fn inline(
             }
             if let Some(person) = url.strip_prefix("person:").and_then(|id| id.parse().ok()) {
                 s.open_profile(person, Pressed::of(tx));
+                return;
+            }
+            if let Some(channel) = url.strip_prefix("channel:").and_then(|id| id.parse().ok()) {
+                s.open_mentioned(channel);
                 return;
             }
             let opened = crate::format::message_link(url)

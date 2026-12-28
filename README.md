@@ -31,20 +31,20 @@ You can write your own plugins in [Gleam](https://gleam.run). The Plugins page i
 What works:
 
 - Servers, channels, threads, forums, direct messages and group chats
-- Replies, edits, reactions, forwarding, pins, search, attachments and voting in polls
+- Managing a server's channels, roles and settings
+- Replies, edits, reactions, forwarding, pins, search, attachments, and creating and voting in polls
 - GIFs, stickers, custom emoji and slash commands
 - Friends, profiles, statuses and member lists
 - Voice channels with end-to-end encryption, so far only tried from a bot account
 - Showing the game you're playing
 - Several accounts at once, including bot accounts
 
+Calls in direct messages and groups, watching streams and viewing cameras work in replay tests. We haven't tried them on Discord yet.
+
 What doesn't work yet:
 
-- Calls in direct messages and groups
-- Video, screen sharing and watching streams
+- Sharing your camera or screen
 - Push to talk
-- Creating polls
-- Managing a server's channels, roles and settings
 
 ## Before you log in
 

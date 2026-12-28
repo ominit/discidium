@@ -17,7 +17,7 @@ pub(super) use mention::{mention, with_mentions};
 pub(super) use status::status_glyph;
 pub(super) use submenu::Branch;
 
-pub(super) const UNDER_DOCK: f32 = 24.0;
+const LIST_FADE: f32 = 24.0;
 const SPOT: &str = "popover-spot";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,7 +112,7 @@ pub(super) fn with_scroll_bar(pane: El, p: &Palette) -> El {
 
 pub(super) fn side_list(pane: El, p: &Palette) -> El {
     with_scroll_bar(
-        pane.scroll_fade(ScrollFade::strength(UNDER_DOCK).linear().end_only()),
+        pane.scroll_fade(ScrollFade::strength(LIST_FADE).linear().end_only()),
         p,
     )
 }
@@ -461,21 +461,25 @@ pub(super) fn slider(
     p: &Palette,
     change: impl Fn(&mut State, u16) + 'static,
 ) -> El {
-    let travel = SLIDER - KNOB;
-    let at = travel * f32::from(value.min(most)) / f32::from(most.max(1));
+    let share = f32::from(value.min(most)) / f32::from(most.max(1));
     let change = std::rc::Rc::new(change);
     let by_key = std::rc::Rc::clone(&change);
     row()
+        .shrink()
+        .min_w(0.0)
         .gap(12.0)
         .center_y()
         .child(
             el().key(key)
                 .size(SLIDER, 24.0)
+                .shrink()
+                .min_w(0.0)
                 .cursor(Cursor::Pointer)
                 .role("slider")
                 .label(label.to_owned())
                 .focusable(true)
                 .on_drag(move |s: &mut State, drag: &mut rune::Drag, _tx: &mut Tx| {
+                    let travel = (drag.w - KNOB).max(1.0);
                     let fraction = (drag.x - KNOB / 2.0) / travel;
                     change(s, nearest(fraction.clamp(0.0, 1.0), most));
                 })
@@ -490,26 +494,38 @@ pub(super) fn slider(
                         },
                     );
                 })
+                .child(el().h(4.0).radius(2.0).fill(p.selected).pin(
+                    Some(0.0),
+                    Some(10.0),
+                    Some(0.0),
+                    None,
+                ))
                 .child(
-                    el().size(SLIDER, 4.0)
-                        .radius(2.0)
-                        .fill(p.selected)
-                        .absolute(0.0, 10.0),
-                )
-                .child(
-                    el().size(at + KNOB / 2.0, 4.0)
-                        .radius(2.0)
-                        .fill(p.accent)
-                        .absolute(0.0, 10.0),
-                )
-                .child(
-                    el().size(KNOB, KNOB)
-                        .radius(KNOB / 2.0)
-                        .fill(Color::WHITE)
-                        .absolute(at, (24.0 - KNOB) / 2.0),
+                    el().pin(Some(0.0), Some(0.0), Some(KNOB), Some(0.0)).child(
+                        el().w_frac(share)
+                            .h_full()
+                            .child(el().h(4.0).radius(2.0).fill(p.accent).pin(
+                                Some(0.0),
+                                Some(10.0),
+                                Some(-KNOB / 2.0),
+                                None,
+                            ))
+                            .child(
+                                el().size(KNOB, KNOB)
+                                    .radius(KNOB / 2.0)
+                                    .fill(Color::WHITE)
+                                    .pin(None, Some((24.0 - KNOB) / 2.0), Some(-KNOB), None),
+                            ),
+                    ),
                 ),
         )
-        .child(text(format!("{value}%")).font(SMALL).color(p.muted).w(40.0))
+        .child(
+            text(format!("{value}%"))
+                .font(SMALL)
+                .color(p.muted)
+                .w(40.0)
+                .shrink_by(0.0),
+        )
 }
 
 pub(super) fn talking_ring(picture: El, size: f32, on: bool, p: &Palette) -> El {
