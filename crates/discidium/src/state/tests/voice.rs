@@ -236,21 +236,26 @@ fn volume_sliders_fit_the_narrowest_window() {
         let at = x + 1.0 + (width - 2.0) * share;
         h.rt.pointer_down(at, y);
         h.rt.pointer_up(at, y);
-        h.rt.frame(1.0);
+        h.rt.frame(0.0);
         assert_eq!(h.state().settings.voice.output_volume, wanted);
+        h.rt.frame(1.0);
         let elements = h.rt.elements();
         let knob = elements
             .iter()
             .find(|element| {
-                let [left, top, ..] = element.rect;
-                element.fill == rune::Color::WHITE
-                    && element.rect[2..] == [14.0, 14.0]
-                    && (x..x + width).contains(&left)
-                    && (top + 7.0 - y).abs() < 1.0
+                element.path.contains("/output-volume/")
+                    && element.fill == rune::Color::WHITE
+                    && !element.exiting
             })
             .unwrap()
             .rect;
-        let middle = x + 7.0 + (width - 14.0) * share;
-        assert!((knob[0] + 7.0 - middle).abs() < 0.5, "{knob:?}");
+        let [left, top, size, height] = knob;
+        assert_eq!([size, height], [14.0, 14.0]);
+        assert!((top + height / 2.0 - y).abs() < 1.0);
+        let expected = x + (width - size) * share;
+        assert!(
+            (left - expected).abs() < 0.5,
+            "at {wanted}%: {knob:?}, expected x={expected}"
+        );
     }
 }

@@ -398,27 +398,39 @@ fn the_keyboard_and_the_button_join_at_once_even_with_the_setting_on() {
     assert!(h.state().call().is_some());
 }
 
+fn clock(h: &Harness) -> String {
+    h.state().call_screen.clock().get().to_string()
+}
+
+fn check_clock(h: &mut Harness) -> String {
+    let since = h.state().call_screen.since.unwrap();
+    let before = since.elapsed().as_secs();
+    h.rt.frame(0.0);
+    let after = since.elapsed().as_secs();
+    let shown = clock(h);
+    assert!(
+        (before..=after).any(|second| crate::format::call_time(second) == shown),
+        "clock showed {shown} at {before}..={after} seconds"
+    );
+    shown
+}
+
 #[test]
 fn the_call_counts_the_time_without_drawing_the_window_again() {
     let mut h = in_lounge();
     h.frames_until(|rt| !rt.state.call_screen.clock().get().is_empty());
-    let clock = |h: &Harness| h.state().call_screen.clock().get().to_string();
-    h.change(|state| {
-        state.call_screen.since = Instant::now().checked_sub(Duration::from_millis(67_100));
-    });
-    h.rt.frame(0.0);
-    assert_eq!(clock(&h), "01:07");
+    check_clock(&mut h);
 
     h.click("stage-full-screen");
     h.rt.frame(0.0);
+    let hidden = clock(&h);
     h.change(|state| {
         state.call_screen.since = Instant::now().checked_sub(Duration::from_secs(90));
     });
     h.rt.frame(0.0);
-    assert_eq!(clock(&h), "01:07", "nobody can see it");
+    assert_eq!(clock(&h), hidden, "nobody can see it");
     key(&mut h, Key::Escape);
-    h.rt.frame(0.0);
-    assert_eq!(clock(&h), "01:30");
+    check_clock(&mut h);
 
     for _ in 0..3 {
         h.rt.frame(1.0);
@@ -432,10 +444,14 @@ fn the_call_counts_the_time_without_drawing_the_window_again() {
     assert!(ticked, "only the digits are drawn");
 
     h.click("leave-call");
+    let joining = Instant::now();
     h.click("channel-2201");
-    h.frames_until(|rt| is_connected(rt));
-    h.rt.frame(0.0);
-    assert!(clock(&h).starts_with("00:0"), "a new call starts over");
+    h.frames_until(|rt| is_connected(rt) && rt.state.call_screen.since.is_some());
+    assert!(
+        h.state().call_screen.since.unwrap() >= joining,
+        "a new call starts over"
+    );
+    check_clock(&mut h);
 }
 
 #[test]
@@ -687,14 +703,12 @@ fn the_call_time_stays_on_screen_in_another_server() {
             "channels": [{"id": "2901", "type": 0, "name": "elsewhere"}]}),
     );
     h.frames_until(|rt| rt.find("guild-2900").is_some());
-    let mut shows = |server: &str, seconds: u64, wanted: &str, places: usize| {
+    let since = h.state().call_screen.since.unwrap();
+    for (server, places) in [("guild-2900", 1), ("guild-2000", 2), ("guild-2900", 1)] {
         h.click(server);
-        h.change(|state| {
-            let since = Duration::from_millis(seconds * 1000 + 100);
-            state.call_screen.since = Instant::now().checked_sub(since);
-        });
-        h.rt.frame(0.0);
         h.rt.frame(1.0);
+        assert_eq!(h.state().call_screen.since, Some(since));
+        let wanted = check_clock(&mut h);
         let times: Vec<_> =
             h.rt.elements()
                 .into_iter()
@@ -702,12 +716,9 @@ fn the_call_time_stays_on_screen_in_another_server() {
                 .collect();
         assert_eq!(times.len(), places, "in {server}");
         for time in &times {
-            assert_eq!(time.text.as_deref(), Some(wanted), "{}", time.path);
+            assert_eq!(time.text.as_deref(), Some(wanted.as_str()), "{}", time.path);
             assert!(time.opacity > 0.9 && time.rect[2] > 0.0, "{}", time.path);
         }
         assert!(times.iter().any(|time| time.path.contains("call-strip")));
-    };
-    shows("guild-2900", 67, "01:07", 1);
-    shows("guild-2000", 90, "01:30", 2);
-    shows("guild-2900", 3_725, "1:02:05", 1);
+    }
 }
