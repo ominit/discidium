@@ -108,7 +108,7 @@ opt-level = 3
 opt-level = 3
 
 [workspace.dependencies]
-baseline-perf = { git = "https://github.com/ominit/baseline", rev = "655476d12a9eddc78ef6b54e32005dccc8bf2f06", version = "0.1.0" }
+baseline-perf = { git = "https://github.com/ominit/baseline", rev = "896903f08d66516789b8fa25a62348896caf65b6", version = "0.1.0" }
 discidium = { path = "crates/discidium" }
 discidium-audio = { path = "crates/discidium-audio" }
 discidium-clean-links = { path = "crates/discidium-clean-links" }

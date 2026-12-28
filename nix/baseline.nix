@@ -107,7 +107,6 @@
         '';
       };
       opusic-sys.env.CMAKE = lib.getExe pkgs.cmake;
-      xkbcommon.buildInputs = [pkgs.libxkbcommon];
     };
   };
 }
