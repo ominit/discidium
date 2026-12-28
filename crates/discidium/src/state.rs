@@ -726,9 +726,9 @@ impl State {
             tx.wake_after(Duration::from_secs(1));
         }
         changed |= client.follow_jump(tx);
-        changed |= client.tick_profile(own_game, unix_ms(), tx);
-        if let Some(step) = client.age_step() {
-            let now = unix_ms();
+        let now = unix_ms();
+        changed |= client.tick_profile(own_game, now, tx);
+        if let Some(step) = client.snapshot.age_step(now) {
             tx.wake_after(Duration::from_millis(step - now % step));
             if client.shown_age != now / step {
                 client.shown_age = now / step;
@@ -1425,30 +1425,6 @@ impl ClientScreen {
         Today::now(self.hours)
     }
 
-    fn age_step(&self) -> Option<u64> {
-        const SECOND: u64 = 1000;
-        const MINUTE: u64 = 60 * SECOND;
-        let Some(channel) = &self.snapshot.channel else {
-            let mut friends = self.snapshot.friends.iter();
-            return friends.any(|item| item.playing.is_some()).then_some(MINUTE);
-        };
-        let now = i64::try_from(unix_ms() / SECOND).unwrap_or_default();
-        let mut step = None;
-        for message in &channel.messages {
-            let counted = message.counts_from();
-            let closest = counted.map(|at| at.abs_diff(now)).min();
-            if closest.is_some_and(|away| away <= 60) {
-                return Some(SECOND);
-            }
-            let answered = message.thread.as_ref();
-            let answered = answered.is_some_and(|thread| thread.latest.is_some());
-            if closest.is_some() || answered {
-                step = Some(MINUTE);
-            }
-        }
-        step
-    }
-
     fn keep_up(&mut self, attentive: bool) {
         let Some(channel) = self.channel else {
             return;
@@ -1694,11 +1670,15 @@ impl ClientScreen {
     }
 
     fn update_completion(&mut self) {
-        let key = (self.composer.text.clone(), self.composer.range());
-        if self.completion_key.as_ref() == Some(&key) {
+        let range = self.composer.range();
+        if self
+            .completion_key
+            .as_ref()
+            .is_some_and(|(text, selection)| *selection == range && *text == self.composer.text)
+        {
             return;
         }
-        self.completion_key = Some(key);
+        self.completion_key = Some((self.composer.text.clone(), range));
         let commanding = completion::command_query(&self.composer).is_some();
         if commanding && matches!(self.draft, Draft::Edit { .. }) {
             self.completion = None;

@@ -302,6 +302,8 @@ pub struct ChannelView {
     pub topic: Option<String>,
     pub placeholder: String,
     pub messages: Vec<MessageItem>,
+    relative_times: Vec<i64>,
+    has_reply_age: bool,
     pub history_loaded: bool,
     pub reached_start: bool,
     pub typing: Option<String>,
@@ -351,6 +353,27 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn age_step(&self, now_ms: u64) -> Option<u64> {
+        const SECOND: u64 = 1000;
+        const MINUTE: u64 = 60 * SECOND;
+        let Some(channel) = &self.channel else {
+            return self
+                .friends
+                .iter()
+                .any(|friend| friend.playing.is_some())
+                .then_some(MINUTE);
+        };
+        if channel.relative_times.is_empty() {
+            return channel.has_reply_age.then_some(MINUTE);
+        }
+        let now = i64::try_from(now_ms / SECOND).unwrap_or_default();
+        let near = channel
+            .relative_times
+            .iter()
+            .any(|at| at.abs_diff(now) <= 60);
+        Some(if near { SECOND } else { MINUTE })
+    }
+
     pub fn guilds(&self) -> impl Iterator<Item = &GuildItem> {
         self.rail.iter().flat_map(|item| match item {
             RailItem::Guild(guild) => std::slice::from_ref(guild),

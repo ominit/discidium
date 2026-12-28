@@ -28,6 +28,22 @@ fn labels_times_relative_to_today() {
 }
 
 #[test]
+fn message_labels_and_tooltips_use_the_same_local_clock() {
+    for hours in [HourCycle::H12, HourCycle::H24] {
+        let today = at(hours);
+        for days in [0, 1, 30] {
+            let ms = today.now_ms() - days * 86_400_000;
+            let moment = today.moment(ms);
+            assert_eq!(moment.clock, today.clock(ms));
+            assert_eq!(moment.label, today.label(ms));
+            assert_eq!(moment.full, tag(&format!("{}:F", ms / 1000), hours));
+        }
+        let invalid = today.moment(u64::MAX);
+        assert!(invalid.label.is_empty() && invalid.clock.is_empty() && invalid.full.is_empty());
+    }
+}
+
+#[test]
 fn an_end_on_another_day_names_the_day() {
     let today = at(HourCycle::H24);
     let after = |minutes: u64| today.now_ms() + minutes * 60_000;

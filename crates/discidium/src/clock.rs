@@ -73,29 +73,32 @@ impl Today {
             .unwrap_or_default()
     }
 
-    fn full(&self, at: &ZonedDateTime) -> String {
-        format!("{} {}", at.strftime("%A, %B %-d, %Y"), self.time(at))
+    fn full(at: &ZonedDateTime, clock: &str) -> String {
+        format!("{} {clock}", at.strftime("%A, %B %-d, %Y"))
     }
 
     pub fn moment(&self, unix_ms: u64) -> Moment {
+        let Some(at) = self.sent(unix_ms) else {
+            return Moment::default();
+        };
+        let clock = self.time(&at);
         Moment {
-            label: self.label(unix_ms),
-            clock: self.clock(unix_ms),
-            full: self
-                .sent(unix_ms)
-                .map(|at| self.full(&at))
-                .unwrap_or_default(),
+            label: self.label_at(&at, &clock),
+            full: Self::full(&at, &clock),
+            clock,
         }
     }
 
     pub fn label(&self, unix_ms: u64) -> String {
-        let Some(at) = self.sent(unix_ms) else {
-            return String::new();
-        };
-        let clock = self.time(&at);
+        self.sent(unix_ms)
+            .map(|at| self.label_at(&at, &self.time(&at)))
+            .unwrap_or_default()
+    }
+
+    fn label_at(&self, at: &ZonedDateTime, clock: &str) -> String {
         let today = self.now.date();
         if at.date() == today {
-            clock
+            clock.to_owned()
         } else if today
             .yesterday()
             .is_ok_and(|yesterday| yesterday == at.date())
@@ -127,27 +130,29 @@ impl Today {
         let at = Timestamp::from_second(seconds.parse().ok()?).ok()?;
         let local = self.local(at);
         let dated = |pattern: &str| local.strftime(pattern).to_string();
+        let clock = self.time(&local);
+        let full = Self::full(&local, &clock);
         let text = match style {
-            "t" => self.time(&local),
+            "t" => clock,
             "T" => self.exact_time(&local),
             "d" => dated("%Y-%m-%d"),
             "D" => dated("%B %-d, %Y"),
-            "f" => format!("{} {}", dated("%B %-d, %Y"), self.time(&local)),
-            "F" => self.full(&local),
-            "s" => format!("{} {}", dated("%Y-%m-%d"), self.time(&local)),
+            "f" => format!("{} {clock}", dated("%B %-d, %Y")),
+            "F" => full.clone(),
+            "s" => format!("{} {clock}", dated("%Y-%m-%d")),
             "S" => format!("{} {}", dated("%Y-%m-%d"), self.exact_time(&local)),
             "R" => relative(at.as_second() - self.now.timestamp().as_second()),
             _ => return None,
         };
         Some(Tag {
             text,
-            full: self.full(&local),
+            full,
             counts_from: (style == "R").then(|| at.as_second()),
         })
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Moment {
     pub label: String,
     pub clock: String,

@@ -431,6 +431,41 @@ fn embeds_keep_their_images_and_links() {
 }
 
 #[test]
+fn age_updates_follow_relative_times_in_messages_and_embeds() {
+    let mut cache = demo::cache(&Recording::demo());
+    let channel = ChannelId::new(2101);
+    let focus = Focus::at(Place::Guild(GuildId::new(2000)), Some(channel));
+    let view = |cache: &Cache| build(cache, &focus, Instant::now(), &Today::now(HourCycle::H24));
+    cache.reset_messages(channel);
+    let add = |cache: &mut Cache, id: &str, content: &str, description: &str| {
+        cache.confirm_sent(
+            serde_json::from_value(serde_json::json!({
+                "id": id, "channel_id": channel, "content": content, "timestamp": "",
+                "author": {"id": "1001", "username": "ada"},
+                "embeds": [{"type": "rich", "description": description}]
+            }))
+            .unwrap(),
+        );
+    };
+
+    add(&mut cache, "7000", "<t:1800000000:t>", "no countdown");
+    assert_eq!(view(&cache).age_step(1_800_000_000_000), None);
+    add(&mut cache, "7001", "<t:1800000000:R>", "<t:1800000300:R>");
+    let snapshot = view(&cache);
+    for at in [1_800_000_000, 1_800_000_300] {
+        assert_eq!(snapshot.age_step((at - 61) * 1000), Some(60_000));
+        assert_eq!(snapshot.age_step((at - 60) * 1000), Some(1_000));
+        assert_eq!(snapshot.age_step((at + 60) * 1000), Some(1_000));
+        assert_eq!(snapshot.age_step((at + 61) * 1000), Some(60_000));
+    }
+
+    cache.remove_message(channel, MessageId::new(7001));
+    assert_eq!(view(&cache).age_step(1_800_000_000_000), None);
+    add(&mut cache, "2110", "thread starter", "no countdown");
+    assert_eq!(view(&cache).age_step(1_800_000_000_000), Some(60_000));
+}
+
+#[test]
 fn a_thread_opens_with_the_message_it_started_from() {
     let mut cache = demo::cache(&Recording::demo());
     let sam = serde_json::json!({"id": "1002", "username": "sam"});

@@ -107,6 +107,8 @@ pub(super) fn channel_view(
         .map(|messages| messages.entries().iter())
         .unwrap_or_default();
     let mut messages: Vec<MessageItem> = Vec::with_capacity(entries.len());
+    let mut relative_times = Vec::new();
+    let mut has_reply_age = false;
     let mut previous: Option<(UserId, u64)> = None;
     let mut previous_day: Option<String> = None;
     let mut divider_placed = false;
@@ -326,7 +328,7 @@ pub(super) fn channel_view(
             blocked,
         )
             .hash(&mut hasher);
-        messages.push(MessageItem {
+        let item = MessageItem {
             id: entry.message.id,
             starter,
             day,
@@ -386,7 +388,13 @@ pub(super) fn channel_view(
                 message.id
             ),
             version: hasher.finish(),
-        });
+        };
+        relative_times.extend(item.counts_from());
+        has_reply_age |= item
+            .thread
+            .as_ref()
+            .is_some_and(|thread| thread.latest.is_some());
+        messages.push(item);
     }
     let typing = typing_line(&cache.typing(channel.id, now));
     let state = cache.messages(channel.id);
@@ -428,6 +436,8 @@ pub(super) fn channel_view(
             posts: post_items(cache, channel, today),
         }),
         messages,
+        relative_times,
+        has_reply_age,
         history_loaded: state.is_some_and(|state| state.history_loaded),
         reached_start: state.is_some_and(|state| state.reached_start),
         detached: state.is_some_and(|state| state.detached),
