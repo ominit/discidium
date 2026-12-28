@@ -24,6 +24,14 @@ const fn described(status: Status) -> &'static str {
     }
 }
 
+fn status_ink(status: Status, p: &Palette) -> Color {
+    if status == Status::Connected {
+        p.online_text
+    } else {
+        p.idle
+    }
+}
+
 fn quality(call: &CallState) -> String {
     call.ping_ms().map_or_else(
         || described(call.status).to_owned(),
@@ -169,7 +177,7 @@ fn noise(on: bool, p: &Palette) -> El {
         .child(icon(&icons::NOISE, 20.0).color(ink))
 }
 
-fn notice(words: &str, ink: Color) -> El {
+fn notice(words: &str, ink: Color, most_lines: usize) -> El {
     row()
         .key(format!("call-notice-{words}"))
         .w_full()
@@ -182,13 +190,14 @@ fn notice(words: &str, ink: Color) -> El {
                 .font(TIME)
                 .color(ink)
                 .wrap_anywhere()
+                .max_lines(most_lines)
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
         )
 }
 
-fn watching(name: &str, p: &Palette) -> El {
+fn watching(name: &str, pinned: bool, p: &Palette) -> El {
     row()
         .key("watching-strip")
         .w_full()
@@ -214,6 +223,7 @@ fn watching(name: &str, p: &Palette) -> El {
                 28.0,
                 p,
             )
+            .modal_exempt(pinned)
             .on_press(|s: &mut State| s.stop_watching()),
         )
 }
@@ -239,7 +249,8 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
         &s.voice.problem,
         suppressing,
     );
-    let unsettled = (call.status != Status::Connected).then(|| described(call.status));
+    let unsettled = (!pinned && call.status != Status::Connected).then(|| described(call.status));
+    let problem = s.voice.problem.as_deref().filter(|_| !pinned);
     let build = || {
         col()
             .key("call-strip")
@@ -247,13 +258,8 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
             .padding(8.0)
             .fill(p.dock_lit)
             .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-            .children(unsettled.map(|words| notice(words, p.idle)))
-            .children(
-                s.voice
-                    .problem
-                    .as_deref()
-                    .map(|words| notice(words, p.danger_text)),
-            )
+            .children(unsettled.map(|words| notice(words, p.idle, 0)))
+            .children(problem.map(|words| notice(words, p.danger_text, 0)))
             .child(
                 row()
                     .key("call-line")
@@ -262,15 +268,16 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                     .center_y()
                     .child(signal(&call, pinned, p))
                     .child(words(s, &call, &place, p))
-                    .child(noise(suppressing, p))
+                    .child(noise(suppressing, p).modal_exempt(pinned))
                     .child(
                         super::controls::bare_button("leave-call", "Leave the call", TOOL, p)
                             .help_above()
+                            .modal_exempt(pinned)
                             .child(hung_up(20.0, p.muted).group_color(p.heading))
                             .on_press(|s: &mut State| s.leave_voice()),
                     ),
             )
-            .children(stream.as_deref().map(|name| watching(name, p)))
+            .children(stream.as_deref().map(|name| watching(name, pinned, p)))
     };
     Some(memo("call-strip", version, build))
 }

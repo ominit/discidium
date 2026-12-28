@@ -1456,8 +1456,7 @@ impl ClientScreen {
         if self.hold_ack == Some(channel) || self.is_locked() || self.hides_chat() {
             return;
         }
-        if attentive && self.at_bottom {
-            self.session.ack(channel);
+        if attentive && self.at_bottom && self.session.ack_visible(channel) {
             self.caught_up = true;
             return;
         }
@@ -1526,7 +1525,7 @@ impl ClientScreen {
         }
         self.show(channel);
         if self.composer.focused {
-            self.session.ack(channel);
+            self.session.ack_visible(channel);
         }
     }
 

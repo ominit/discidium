@@ -104,15 +104,30 @@ impl Session {
     }
 
     pub fn ack(&self, channel: ChannelId) {
+        self.acknowledge(channel, true);
+    }
+
+    pub fn ack_visible(&self, channel: ChannelId) -> bool {
+        self.acknowledge(channel, false)
+    }
+
+    fn acknowledge(&self, channel: ChannelId, explicit: bool) -> bool {
         let (message, flags) = {
             let mut cache = self.shared.cache_mut();
+            if !explicit
+                && cache
+                    .messages(channel)
+                    .is_some_and(|history| history.detached)
+            {
+                return false;
+            }
             let Some(message) = cache.mark_read(channel) else {
-                return;
+                return true;
             };
             (message, cache.changed_read_flags(channel))
         };
         if !self.capabilities().server_read_state {
-            return;
+            return true;
         }
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
@@ -144,6 +159,7 @@ impl Session {
                 Err(error) => debug!(%error, "read state not sent"),
             }
         });
+        true
     }
 
     pub fn forward(&self, source: ChannelId, message: MessageId, target: ChannelId) {

@@ -10,7 +10,7 @@ use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::{CallMark, ChannelItem, ChannelLook, Place, Platform, VoiceUser};
 use crate::state::stage::Spotted;
-use crate::state::{ClientScreen, ContextTarget, Pressed, SettingsPage, Spot, State};
+use crate::state::{ClientScreen, ContextTarget, Popover, Pressed, SettingsPage, Spot, State};
 
 pub(super) const PANEL: f32 = 56.0;
 const TOOL: f32 = 32.0;
@@ -683,6 +683,7 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                         .truncate(),
                 ),
         );
+    let pinned = s.call_screen.ping == Popover::Open;
     let sharing = s.settings.share_games;
     let game = icon_button(
         "game-activity",
@@ -712,8 +713,8 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .center_y()
         .child(me)
         .children(s.settings.game_button.then_some(game))
-        .child(super::call::microphone(s, Spotted::Panel, TOOL, p))
-        .child(super::call::headphones(s, Spotted::Panel, TOOL, p))
+        .child(super::call::microphone(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
+        .child(super::call::headphones(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
         .child(
             icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
                 .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),

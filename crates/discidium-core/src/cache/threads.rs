@@ -10,26 +10,6 @@ impl Cache {
         self.joined_threads.contains(&thread)
     }
 
-    pub fn threads_in(&self, parent: &Channel) -> Vec<&Channel> {
-        let Some(info) = parent.guild_id.and_then(|guild| self.guilds.get(&guild)) else {
-            return Vec::new();
-        };
-        let bot = self.me.as_ref().is_some_and(|me| me.bot);
-        let mut threads: Vec<&Channel> = info
-            .channels
-            .iter()
-            .filter_map(|id| self.channels.get(id))
-            .filter(|thread| {
-                thread.kind.is_thread()
-                    && thread.parent_id == Some(parent.id)
-                    && !thread.is_archived()
-                    && (bot || self.joined_threads.contains(&thread.id))
-            })
-            .collect();
-        threads.sort_by_key(|thread| thread.id);
-        threads
-    }
-
     pub fn is_listed(&self, thread: &Channel, now_ms: u64) -> bool {
         let quiet_after = thread
             .thread_metadata
@@ -94,7 +74,7 @@ impl Cache {
         let before = self
             .messages
             .get(&thread)
-            .and_then(|messages| messages.entries.last())
+            .and_then(|messages| messages.entries.back())
             .map(|entry| entry.message.clone());
         if let Some(before) = before {
             self.note_reply(&before);

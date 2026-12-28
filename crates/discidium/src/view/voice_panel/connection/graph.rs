@@ -68,8 +68,8 @@ pub(super) fn view(call: &CallState, today: &Today, compact: bool, p: &Palette) 
                 .items_end()
                 .child(tick(top.to_string()))
                 .child(el().grow(1.0))
-                .child(tick((top / 2).to_string()))
-                .child(el().grow(1.0))
+                .children((!compact).then(|| tick((top / 2).to_string())))
+                .children((!compact).then(|| el().grow(1.0)))
                 .child(tick("0".to_owned())),
         );
     let start = if span < Duration::from_secs(60) {

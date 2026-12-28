@@ -128,6 +128,46 @@ fn keeps_messages_sorted_and_deduplicated() {
 }
 
 #[test]
+fn older_pages_advance_past_capacity_without_overwriting_live_edits() {
+    let mut cache = ready_cache();
+    let channel = ChannelId::new(111);
+    let author = user("2", "friend");
+    let mut item: Message = serde_json::from_value(message("1", "111", &author, "old")).unwrap();
+    let mut page = |ids: std::ops::RangeInclusive<u64>| {
+        ids.rev()
+            .map(|id| {
+                item.id = MessageId::new(id);
+                item.clone()
+            })
+            .collect()
+    };
+    let limit = u64::try_from(MESSAGES_PER_CHANNEL).unwrap();
+    cache.merge_history(channel, page(4..=limit + 2), false);
+    cache.apply(&event(
+        "MESSAGE_UPDATE",
+        &json!({"id": "4", "channel_id": "111", "content": "edited"}),
+    ));
+    cache.merge_history(channel, page(3..=4), false);
+    cache.merge_history(channel, page(1..=2), true);
+
+    let history = cache.messages(channel).unwrap();
+    assert!(history.reached_start);
+    assert!(history.detached);
+    assert_eq!(history.oldest_sent(), Some(MessageId::new(1)));
+    assert!(
+        history
+            .entries()
+            .iter()
+            .map(|e| e.message.id.get())
+            .eq(1..=limit)
+    );
+    assert_eq!(
+        history.get(MessageId::new(4)).unwrap().message.content,
+        "edited"
+    );
+}
+
+#[test]
 fn applies_edits_and_deletes() {
     let mut cache = ready_cache();
     let author = user("2", "friend");
@@ -143,7 +183,7 @@ fn applies_edits_and_deletes() {
         .messages(ChannelId::new(111))
         .unwrap()
         .entries()
-        .first()
+        .front()
         .unwrap();
     assert_eq!(entry.message.content, "new");
     cache.apply(&event(
@@ -521,6 +561,37 @@ fn lists_joined_threads_under_their_parent() {
     let general = entries.iter().position(|name| name == "general").unwrap();
     assert_eq!(entries.get(general + 1).map(String::as_str), Some("joined"));
     assert_eq!(thread_names(&cache), vec![("joined".to_owned(), 2)]);
+}
+
+#[test]
+fn orphaned_channels_follow_categories_and_keep_their_threads_in_order() {
+    let mut cache = ready_cache();
+    cache.apply(&event(
+        "CHANNEL_DELETE",
+        &json!({"id": "110", "type": 4, "guild_id": "100"}),
+    ));
+    for id in ["121", "120"] {
+        let mut mine = thread(id, id);
+        mine["owner_id"] = json!("1");
+        cache.apply(&event("THREAD_CREATE", &mine));
+    }
+    let entries: Vec<_> = cache
+        .channel_entries(GuildId::new(100))
+        .into_iter()
+        .map(|row| (row.channel.id.get(), row.depth))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            (113, 0),
+            (115, 0),
+            (111, 0),
+            (120, 1),
+            (121, 1),
+            (114, 0),
+            (112, 0)
+        ]
+    );
 }
 
 #[test]

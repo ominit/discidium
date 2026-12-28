@@ -104,7 +104,7 @@ pub(super) fn channel_view(
     let me = cache.me().map(|me| me.id);
     let entries = cache
         .messages(channel.id)
-        .map(|messages| messages.entries())
+        .map(|messages| messages.entries().iter())
         .unwrap_or_default();
     let mut messages: Vec<MessageItem> = Vec::with_capacity(entries.len());
     let mut previous: Option<(UserId, u64)> = None;

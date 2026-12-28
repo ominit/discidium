@@ -504,6 +504,7 @@ impl State {
     pub fn choose_device(&mut self, menu: DeviceMenu) {
         self.call_screen.devices = (self.call_screen.devices != Some(menu)).then_some(menu);
         if self.call_screen.devices.is_some() {
+            self.call_screen.ping = Popover::Closed;
             self.list_devices();
         }
     }
@@ -594,7 +595,7 @@ impl ClientScreen {
         self.jump = self.unread_from.map(|_| Jump::Unread);
         self.composer.focused = true;
         self.refresh();
-        self.session.ack(channel);
+        self.session.ack_visible(channel);
         self.load_open_channel();
     }
 }

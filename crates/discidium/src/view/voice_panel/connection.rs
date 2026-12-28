@@ -2,13 +2,26 @@ use discidium_core::CallState;
 use rune::{Align, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 
 use super::super::controls::{Tone, divider, marked_button, popover, with_scroll_bar};
-use super::described;
+use super::{described, notice, status_ink};
+use crate::clock::Today;
 use crate::format::file_size;
 use crate::icons;
 use crate::palette::{DETAIL, DETAIL_STRONG, Palette, SMALL, SMALL_STRONG, TITLE};
 use crate::state::{Popover, State};
 
 mod graph;
+#[cfg(test)]
+mod tests;
+
+const PROBLEM_LINES: usize = 3;
+
+struct Shown<'a> {
+    call: &'a CallState,
+    problem: Option<&'a str>,
+    today: Today,
+    debug: bool,
+    compact: bool,
+}
 
 fn line(name: &str, value: String, p: &Palette) -> El {
     row()
@@ -57,9 +70,55 @@ fn report(call: &CallState) -> String {
     report
 }
 
+fn heading(call: &CallState, p: &Palette) -> El {
+    row()
+        .w_full()
+        .border_sides([0.0, 0.0, 2.0, 0.0], p.separator)
+        .justify_between()
+        .child(
+            el().pb(10.0)
+                .border_sides([0.0, 0.0, 2.0, 0.0], p.mention)
+                .child(text("Connection").font(TITLE).color(p.mention)),
+        )
+        .child(
+            text(described(call.status))
+                .key("connection-status")
+                .role("status")
+                .font(SMALL_STRONG)
+                .color(status_ink(call.status, p))
+                .pt(2.0),
+        )
+}
+
 pub(super) fn panel(s: &State, compact: bool, p: &Palette) -> Option<El> {
     let (client, call) = s.call()?;
-    let debug = s.call_screen.debug_connection;
+    let shown = Shown {
+        call: &call,
+        problem: s.voice.problem.as_deref(),
+        today: client.today(),
+        debug: s.call_screen.debug_connection,
+        compact,
+    };
+    Some(card(&shown, p))
+}
+
+fn card(shown: &Shown<'_>, p: &Palette) -> El {
+    let &Shown {
+        call,
+        problem,
+        ref today,
+        debug,
+        compact,
+    } = shown;
+    let gap = if compact { 8.0 } else { 12.0 };
+    let top = col()
+        .w_full()
+        .px(16.0)
+        .pt(16.0)
+        .pb(gap)
+        .gap(gap)
+        .child(heading(call, p))
+        .children(problem.map(|words| notice(words, p.danger_text, PROBLEM_LINES).pb(0.0)));
     let mut body = col()
         .key("connection-body")
         .w_full()
@@ -67,40 +126,23 @@ pub(super) fn panel(s: &State, compact: bool, p: &Palette) -> Option<El> {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .px(16.0)
-        .pt(16.0)
         .pb(12.0)
-        .gap(if compact { 8.0 } else { 12.0 })
-        .child(
-            col()
-                .w_full()
-                .border_sides([0.0, 0.0, 2.0, 0.0], p.separator)
-                .items_start()
-                .child(
-                    el().pb(10.0)
-                        .border_sides([0.0, 0.0, 2.0, 0.0], p.mention)
-                        .child(text("Connection").font(TITLE).color(p.mention)),
-                ),
-        )
-        .children((!compact || !debug).then(|| graph::view(&call, &client.today(), compact, p)));
-    let region = call
-        .region
-        .as_deref()
-        .unwrap_or_else(|| described(call.status));
-    let mut readings = col().w_full().gap(2.0).child(
-        text(region.to_owned())
-            .font(DETAIL_STRONG)
-            .color(p.heading)
-            .pb(4.0),
-    );
+        .gap(gap)
+        .children((!compact || !debug).then(|| graph::view(call, today, compact, p)));
+    if let Some(region) = &call.region {
+        body = body.child(line("Region:", region.to_string(), p));
+    }
     if let Some(stats) = call.stats {
-        readings = readings
+        let readings = col()
+            .w_full()
+            .gap(2.0)
             .child(line("Average ping:", format!("{} ms", stats.average_ms), p))
             .child(line("Last ping:", format!("{} ms", stats.ping_ms), p))
-            .child(line("Outbound packet loss rate:", loss(&call), p));
+            .child(line("Outbound packet loss rate:", loss(call), p));
+        body = body.child(readings);
     }
-    body = body.child(readings);
     if debug {
-        body = body.child(details(&call, p));
+        body = body.child(details(call, p));
     } else if !compact {
         body = body.child(
             text("Above 250 ms, audio may lag. If packet loss exceeds 10%, your voice may sound robotic. Try disconnecting and rejoining the call.")
@@ -167,14 +209,13 @@ pub(super) fn panel(s: &State, compact: bool, p: &Palette) -> Option<El> {
                 ),
         );
     }
-    Some(
-        popover("connection-panel", p)
-            .w(336.0)
-            .role("dialog")
-            .label("Voice connection")
-            .modal(true, |s: &mut State| s.call_screen.ping = Popover::Closed)
-            .anchored_fit("call-signal", Side::Top, Align::Start, 10.0)
-            .child(with_scroll_bar(body, p))
-            .child(footer),
-    )
+    popover("connection-panel", p)
+        .w(336.0)
+        .role("dialog")
+        .label("Voice connection")
+        .modal(true, |s: &mut State| s.call_screen.ping = Popover::Closed)
+        .anchored_fit("call-signal", Side::Top, Align::Start, 10.0)
+        .child(top)
+        .child(with_scroll_bar(body, p))
+        .child(footer)
 }

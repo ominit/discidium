@@ -46,7 +46,7 @@ async fn a_poll_is_sent_and_can_be_ended_early() {
     );
     let newest = || {
         let messages = session.cache().messages(GENERAL).cloned().unwrap();
-        messages.entries().last().unwrap().message.clone()
+        messages.entries().back().unwrap().message.clone()
     };
     let message = newest();
     assert_eq!(message.poll.unwrap().answers.len(), 3);

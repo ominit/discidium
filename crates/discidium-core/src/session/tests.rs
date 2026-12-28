@@ -124,7 +124,7 @@ async fn sends_a_message_and_confirms_it() {
     let channel = ChannelId::new(2101);
     let nonce = session.send_message(channel, "hello".to_owned(), None);
     let pending = session.cache().messages(channel).cloned().unwrap();
-    assert_eq!(pending.entries().last().unwrap().message.id, nonce);
+    assert_eq!(pending.entries().back().unwrap().message.id, nonce);
     wait_for(
         &mut events,
         |event| matches!(event, ClientEvent::MessageSent { nonce: sent, .. } if *sent == nonce),
@@ -139,7 +139,7 @@ async fn sends_a_message_and_confirms_it() {
     let messages = session.cache().messages(channel).cloned().unwrap();
     assert_eq!(messages.entries().len(), 1);
     assert_eq!(
-        messages.entries().first().unwrap().state,
+        messages.entries().front().unwrap().state,
         MessageState::Sent
     );
 }
@@ -161,7 +161,7 @@ async fn marks_a_rejected_message_as_failed() {
     })
     .await;
     let messages = session.cache().messages(channel).cloned().unwrap();
-    let entry = messages.entries().last().unwrap();
+    let entry = messages.entries().back().unwrap();
     assert!(
         matches!(&entry.state, MessageState::Failed(error) if error.contains("Missing Permissions")),
         "{:?}",

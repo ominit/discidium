@@ -74,102 +74,50 @@ impl Cache {
         let Some(info) = self.guilds.get(&guild) else {
             return Vec::new();
         };
-        let all: Vec<&Channel> = info
-            .channels
-            .iter()
-            .filter_map(|id| self.channels.get(id))
-            .filter(|channel| {
-                !matches!(
-                    channel.kind,
-                    ChannelKind::PublicThread
-                        | ChannelKind::PrivateThread
-                        | ChannelKind::AnnouncementThread
-                )
-            })
-            .collect();
-        let channels: Vec<&Channel> = all
-            .iter()
-            .copied()
-            .filter(|channel| {
-                if channel.kind != ChannelKind::Category {
-                    return self.can_view(channel);
+        let mut top = Vec::new();
+        let mut categories = Vec::new();
+        let mut children = BTreeMap::<ChannelId, Vec<&Channel>>::new();
+        let mut threads = BTreeMap::<ChannelId, Vec<&Channel>>::new();
+        let bot = self.me.as_ref().is_some_and(|me| me.bot);
+        for channel in info.channels.iter().filter_map(|id| self.channels.get(id)) {
+            if channel.kind.is_thread() {
+                if let Some(parent) = channel.parent_id
+                    && !channel.is_archived()
+                    && (bot || self.is_joined(channel.id))
+                {
+                    threads.entry(parent).or_default().push(channel);
                 }
-                let mut children = all
-                    .iter()
-                    .filter(|child| child.parent_id == Some(channel.id))
-                    .peekable();
-                if children.peek().is_none() {
-                    return self.can_view(channel);
+            } else if channel.kind == ChannelKind::Category {
+                categories.push(channel);
+            } else if let Some(parent) = channel.parent_id {
+                let siblings = children.entry(parent).or_default();
+                if self.can_view(channel) {
+                    siblings.push(channel);
                 }
-                children.any(|child| self.can_view(child))
-            })
-            .collect();
-        let sort_key = |channel: &&Channel| {
-            let voice_like = matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage);
-            (voice_like, channel.position.unwrap_or_default(), channel.id)
-        };
-        let mut top: Vec<&Channel> = channels
-            .iter()
-            .copied()
-            .filter(|channel| channel.kind != ChannelKind::Category && channel.parent_id.is_none())
-            .collect();
-        top.sort_by_key(sort_key);
-        let mut categories: Vec<&Channel> = channels
-            .iter()
-            .copied()
-            .filter(|channel| channel.kind == ChannelKind::Category)
-            .collect();
-        categories.sort_by_key(|channel| (channel.position.unwrap_or_default(), channel.id));
+            } else if self.can_view(channel) {
+                top.push(channel);
+            }
+        }
 
-        let mut entries: Vec<ChannelEntry<'_>> = top
-            .into_iter()
-            .map(|channel| ChannelEntry { channel, depth: 0 })
-            .collect();
+        let mut entries = Vec::with_capacity(info.channels.len());
+        append_channels(&mut entries, top, 0, &mut threads);
+        categories.sort_by_key(|channel| (channel.position.unwrap_or_default(), channel.id));
         for category in categories {
+            let group = match children.remove(&category.id) {
+                Some(group) if group.is_empty() => continue,
+                Some(group) => group,
+                None if self.can_view(category) => Vec::new(),
+                None => continue,
+            };
             entries.push(ChannelEntry {
                 channel: category,
                 depth: 0,
             });
-            let mut children: Vec<&Channel> = channels
-                .iter()
-                .copied()
-                .filter(|channel| {
-                    channel.kind != ChannelKind::Category && channel.parent_id == Some(category.id)
-                })
-                .collect();
-            children.sort_by_key(sort_key);
-            entries.extend(
-                children
-                    .into_iter()
-                    .map(|channel| ChannelEntry { channel, depth: 1 }),
-            );
+            append_channels(&mut entries, group, 1, &mut threads);
         }
-        let placed: Vec<ChannelId> = entries.iter().map(|entry| entry.channel.id).collect();
-        let mut orphans: Vec<&Channel> = channels
-            .iter()
-            .copied()
-            .filter(|channel| !placed.contains(&channel.id))
-            .collect();
-        orphans.sort_by_key(sort_key);
-        entries.extend(
-            orphans
-                .into_iter()
-                .map(|channel| ChannelEntry { channel, depth: 0 }),
-        );
-        let mut with_threads = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let threads = if entry.channel.kind == ChannelKind::Category {
-                Vec::new()
-            } else {
-                self.threads_in(entry.channel)
-            };
-            with_threads.push(entry);
-            with_threads.extend(threads.into_iter().map(|channel| ChannelEntry {
-                channel,
-                depth: entry.depth.saturating_add(1),
-            }));
-        }
-        with_threads
+        let orphans = children.into_values().flatten().collect();
+        append_channels(&mut entries, orphans, 0, &mut threads);
+        entries
     }
 
     pub fn private_channels(&self) -> Vec<&Channel> {
@@ -184,6 +132,28 @@ impl Cache {
             b_key.cmp(&a_key)
         });
         channels
+    }
+}
+
+fn append_channels<'a>(
+    entries: &mut Vec<ChannelEntry<'a>>,
+    mut channels: Vec<&'a Channel>,
+    depth: u8,
+    threads: &mut BTreeMap<ChannelId, Vec<&'a Channel>>,
+) {
+    channels.sort_by_key(|channel| {
+        let voice = matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage);
+        (voice, channel.position.unwrap_or_default(), channel.id)
+    });
+    for channel in channels {
+        entries.push(ChannelEntry { channel, depth });
+        if let Some(mut replies) = threads.remove(&channel.id) {
+            replies.sort_by_key(|thread| thread.id);
+            entries.extend(replies.into_iter().map(|channel| ChannelEntry {
+                channel,
+                depth: depth + 1,
+            }));
+        }
     }
 }
 

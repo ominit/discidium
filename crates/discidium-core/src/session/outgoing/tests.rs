@@ -21,6 +21,32 @@ async fn joining_a_server_looks_at_the_invite_first() {
 }
 
 #[tokio::test]
+async fn viewing_old_history_does_not_mark_newer_messages_read() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, _events) = connected(&fake, AccountKind::User).await;
+    {
+        let mut message: discidium_model::Message = serde_json::from_value(json!({
+            "id": "3900", "channel_id": "2101", "content": "new", "timestamp": "t",
+            "author": {"id": "1001", "username": "ada"}
+        }))
+        .unwrap();
+        let mut cache = session.shared.cache_mut();
+        cache.confirm_sent(message.clone());
+        message.id = MessageId::new(2900);
+        cache.show_around(GENERAL, vec![message]);
+    }
+    assert!(!session.ack_visible(GENERAL));
+    let unread = || {
+        let cache = session.cache();
+        cache.is_unread(cache.channel(GENERAL).unwrap())
+    };
+    assert!(unread());
+    session.ack(GENERAL);
+    wait_sent(&fake, "POST", "/channels/2101/messages/3900/ack").await;
+    assert!(!unread());
+}
+
+#[tokio::test]
 async fn an_ack_reuses_the_token_from_the_last_one() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, _events) = connected(&fake, AccountKind::User).await;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use discidium_http::CommandScope;
@@ -54,16 +54,26 @@ pub struct MessageEntry {
     pub(crate) reactors: Vec<reactions::Reactors>,
 }
 
+impl MessageEntry {
+    fn new(message: Message, state: MessageState) -> Self {
+        Self {
+            message,
+            state,
+            reactors: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Messages {
-    entries: Vec<MessageEntry>,
+    entries: VecDeque<MessageEntry>,
     pub history_loaded: bool,
     pub reached_start: bool,
     pub detached: bool,
 }
 
 impl Messages {
-    pub fn entries(&self) -> &[MessageEntry] {
+    pub fn entries(&self) -> &VecDeque<MessageEntry> {
         &self.entries
     }
 
@@ -75,8 +85,18 @@ impl Messages {
     }
 
     fn position(&self, id: MessageId) -> Result<usize, usize> {
+        if self.entries.back().is_none_or(|last| last.message.id < id) {
+            return Err(self.entries.len());
+        }
+        if self
+            .entries
+            .front()
+            .is_some_and(|first| first.message.id > id)
+        {
+            return Err(0);
+        }
         self.entries
-            .binary_search_by(|entry| entry.message.id.cmp(&id))
+            .binary_search_by_key(&id, |entry| entry.message.id)
     }
 
     fn get_mut(&mut self, id: MessageId) -> Option<&mut MessageEntry> {
@@ -97,15 +117,14 @@ impl Messages {
                     entry.state = state;
                 }
             }
-            Err(index) => self.entries.insert(
-                index,
-                MessageEntry {
-                    message,
-                    state,
-                    reactors: Vec::new(),
-                },
-            ),
+            Err(index) => self
+                .entries
+                .insert(index, MessageEntry::new(message, state)),
         }
+        self.trim();
+    }
+
+    fn trim(&mut self) {
         if self.entries.len() > MESSAGES_PER_CHANNEL {
             let excess = self.entries.len() - MESSAGES_PER_CHANNEL;
             self.entries.drain(..excess);
@@ -617,12 +636,21 @@ impl Cache {
             self.note_reply(newest);
         }
         let entry = self.messages.entry(channel).or_default();
+        let paging_back = entry.history_loaded;
         entry.history_loaded = true;
         entry.reached_start |= reached_start;
         for message in messages {
-            if entry.position(message.id).is_err() {
-                entry.upsert(message, MessageState::Sent);
+            if let Err(index) = entry.position(message.id) {
+                entry
+                    .entries
+                    .insert(index, MessageEntry::new(message, MessageState::Sent));
             }
+        }
+        if paging_back && entry.entries.len() > MESSAGES_PER_CHANNEL {
+            entry.entries.truncate(MESSAGES_PER_CHANNEL);
+            entry.detached = true;
+        } else {
+            entry.trim();
         }
     }
 
@@ -641,7 +669,7 @@ impl Cache {
             window.upsert(message, MessageState::Sent);
         }
         let latest = self.channels.get(&channel).and_then(|c| c.last_message_id);
-        let newest = window.entries.last().map(|entry| entry.message.id);
+        let newest = window.entries.back().map(|entry| entry.message.id);
         window.detached = latest.is_some_and(|latest| newest.is_none_or(|newest| newest < latest));
         self.messages.insert(channel, window);
         self.show_all_unsent(Some(channel));
@@ -1001,7 +1029,7 @@ impl Cache {
             self.take_unsent(nonce);
         }
         let messages = self.messages.entry(message.channel_id).or_default();
-        let newest = messages.entries.last().map(|entry| entry.message.id);
+        let newest = messages.entries.back().map(|entry| entry.message.id);
         if messages.detached && newest.is_some_and(|newest| message.id > newest) {
             return;
         }

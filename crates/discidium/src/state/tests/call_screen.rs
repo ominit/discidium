@@ -514,6 +514,110 @@ fn the_ping_stays_visible_for_a_screenshot() {
     h.frames_until(|rt| rt.find("connection-panel").is_none());
 }
 
+fn with_the_connection_panel_open() -> Harness {
+    let mut h = in_lounge();
+    h.frames_until(|rt| rt.state.call_here().unwrap().stats.is_some());
+    h.click("call-signal");
+    h.frames_until(|rt| rt.find("connection-panel").is_some());
+    h.rt.frame(1.0);
+    h
+}
+
+#[test]
+fn call_controls_work_on_the_first_click_with_the_connection_panel_open() {
+    let mut h = with_the_connection_panel_open();
+    let open = |h: &Harness| h.rt.find("connection-panel").is_some();
+
+    h.click("toggle-microphone");
+    assert!(h.state().settings.voice.muted);
+    assert!(open(&h));
+    h.click("toggle-headphones");
+    assert!(h.state().settings.voice.deafened);
+    assert!(open(&h));
+    h.click("toggle-noise-suppression");
+    assert!(!h.state().settings.voice.noise_suppression);
+    assert!(open(&h));
+
+    key(&mut h, Key::Escape);
+    h.frames_until(|rt| rt.find("connection-panel").is_none());
+    h.click("call-signal");
+    h.frames_until(|rt| rt.find("connection-panel").is_some());
+    h.click("leave-call");
+    assert!(h.state().call().is_none());
+    h.frames_until(|rt| rt.find("connection-panel").is_none());
+}
+
+#[test]
+fn choosing_a_device_replaces_the_connection_panel() {
+    let mut h = with_the_connection_panel_open();
+    h.click("choose-microphone");
+    h.frames_until(|rt| rt.find("device-menu").is_some());
+    h.frames_until(|rt| rt.find("connection-panel").is_none());
+}
+
+#[test]
+fn a_dialog_over_the_connection_panel_covers_the_call_controls() {
+    let mut h = with_the_connection_panel_open();
+    let (x, y) = h.point_at("leave-call");
+    h.change(State::toggle_switcher);
+    h.rt.frame(1.0);
+    h.rt.pointer_down(x, y);
+    h.rt.pointer_up(x, y);
+    h.rt.frame(0.0);
+    assert!(h.state().call().is_some());
+    assert!(h.state().client().unwrap().switcher.is_none());
+}
+
+#[test]
+fn a_press_outside_still_closes_the_connection_panel() {
+    let mut h = with_the_connection_panel_open();
+    h.rt.pointer_move(900.0, 300.0);
+    h.rt.pointer_down(900.0, 300.0);
+    h.rt.pointer_up(900.0, 300.0);
+    h.frames_until(|rt| rt.find("connection-panel").is_none());
+    assert!(h.state().call().is_some());
+}
+
+#[test]
+fn the_connection_panel_reports_a_dropped_call_and_problems() {
+    let mut h = with_the_connection_panel_open();
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    let says = |h: &Harness, wanted: &str| {
+        let words = words_in(h, "connection-panel");
+        assert!(words.iter().any(|text| text == wanted), "{words:?}");
+    };
+    says(&h, "Voice connected");
+
+    let problem = "Your microphone isn't working: the device was unplugged. ".repeat(12);
+    h.change(|state| state.voice.problem = Some(problem.clone()));
+    fake(&h).dispatch(
+        "VOICE_SERVER_UPDATE",
+        json!({"guild_id": "2000", "token": "voice", "endpoint": "ws://127.0.0.1:1/"}),
+    );
+    h.frames_until(|rt| rt.state.call_here().unwrap().status == Status::Connecting);
+    h.rt.frame(0.0);
+    says(&h, "Connecting");
+
+    h.rt.frame(1.0);
+    let elements = h.rt.elements();
+    let alerts: Vec<_> = elements
+        .iter()
+        .filter(|element| !element.exiting && element.role == "alert")
+        .collect();
+    assert_eq!(alerts.len(), 1);
+    assert!(alerts[0].path.contains("connection-panel/"));
+    let [_, alert, _, height] = alerts[0].rect;
+    let [_, signal, ..] = area(&h, "call-signal").unwrap();
+    for key in ["debug-connection", "copy-connection"] {
+        let [_, top, _, tall] = area(&h, key).unwrap();
+        assert!(alert > 0.0 && alert + height <= top);
+        assert!(top + tall <= signal);
+    }
+    h.click("debug-connection");
+    assert!(h.state().call_screen.debug_connection);
+    says(&h, "Connecting");
+}
+
 #[test]
 fn the_connection_panel_keeps_the_actions_in_reach_in_a_short_window() {
     let mut h = in_lounge();
