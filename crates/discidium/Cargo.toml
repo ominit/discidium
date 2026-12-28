@@ -7,6 +7,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [features]
+headless = []
 self-update = ["discidium-update/self-update"]
 
 [lints]

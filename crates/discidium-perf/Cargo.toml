@@ -11,5 +11,9 @@ workspace = true
 
 [dev-dependencies]
 baseline-perf = { workspace = true }
+discidium = { features = ["headless"], workspace = true }
 discidium-core = { workspace = true }
+discidium-replay = { workspace = true }
+rune = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true }

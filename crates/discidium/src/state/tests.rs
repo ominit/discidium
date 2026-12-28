@@ -1,5 +1,5 @@
 use discidium_replay::Recording;
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
 use super::*;
@@ -120,28 +120,14 @@ impl Harness {
         settings: crate::settings::Store,
         pictures: Pictures,
     ) -> Self {
-        let handle = tokio.handle().clone();
-        let mut rt = crate::window()
-            .init(move || {
-                State::new(Backend {
-                    runtime: handle,
-                    wake: Arc::new(|| {}),
-                    keychain: false,
-                    notifications: false,
-                    activity: crate::activity::Activity::default(),
-                    audio: false,
-                    pictures,
-                    settings,
-                    data_dir,
-                    replay: Some(replay),
-                    recorder: None,
-                    updates: None,
-                    web_app,
-                    plugins: PluginProcess::new(discidium_outside::on_a_thread(), None),
-                })
-            })
-            .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
-        rt.set_system_hour_cycle(rune::HourCycle::H24);
+        let rt = crate::headless::open(Backend {
+            replay: Some(replay),
+            pictures,
+            settings,
+            data_dir,
+            web_app,
+            ..crate::headless::offline(tokio.handle().clone())
+        });
         Self { rt, _tokio: tokio }
     }
 
@@ -363,27 +349,7 @@ fn login_needs_a_token() {
         .enable_all()
         .build()
         .unwrap();
-    let handle = tokio.handle().clone();
-    let mut rt = crate::window()
-        .init(move || {
-            State::new(Backend {
-                runtime: handle,
-                wake: Arc::new(|| {}),
-                keychain: false,
-                notifications: false,
-                activity: crate::activity::Activity::default(),
-                audio: false,
-                pictures: Pictures::Off,
-                settings: crate::settings::Store::default(),
-                data_dir: None,
-                replay: None,
-                recorder: None,
-                updates: None,
-                web_app: None,
-                plugins: PluginProcess::new(discidium_outside::on_a_thread(), None),
-            })
-        })
-        .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
+    let mut rt = crate::headless::open(crate::headless::offline(tokio.handle().clone()));
     rt.frame(0.0);
     let (x, y) = rt.find("login").unwrap();
     rt.pointer_down(x, y);

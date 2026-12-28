@@ -1749,8 +1749,12 @@ name = "discidium-perf"
 version = "0.1.0"
 dependencies = [
  "baseline-perf",
+ "discidium",
  "discidium-core",
+ "discidium-replay",
+ "rune",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
