@@ -15,7 +15,7 @@ struct Person {
     time: u32,
 }
 
-fn config(server: &FakeVoice, user: u64) -> Config {
+pub(super) fn config(server: &FakeVoice, user: u64) -> Config {
     Config {
         transport: Transport::bot().unwrap(),
         url: server.url(),

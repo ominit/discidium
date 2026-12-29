@@ -94,11 +94,35 @@ fn a_failed_prefetch_waits_but_opening_tries_at_once() {
     assert!(start(&mut cache, false, now));
     assert!(cache.posts_failed(LIST, now).is_empty());
     assert!(!cache.forum_loaded(FORUM));
+    assert!(!cache.forum_failed(FORUM));
     assert!(!start(&mut cache, false, now));
     assert!(start(&mut cache, true, now));
     assert_eq!(cache.posts_failed(LIST, now), [FORUM]);
-    assert!(cache.forum_loaded(FORUM));
+    assert!(!cache.forum_loaded(FORUM));
+    assert!(cache.forum_failed(FORUM));
+    assert!(!start(&mut cache, false, now));
+    let bytes = cache.offline_snapshot().unwrap().encode().unwrap();
+    let restored = Cache::from_offline(&bytes, UserId::new(1)).unwrap();
+    assert!(!restored.forum_loaded(FORUM));
     assert!(start(&mut cache, true, now));
+    assert!(!cache.forum_failed(FORUM));
+    cache.finish_posts(LIST, now, found(&[], true));
+    assert!(cache.forum_loaded(FORUM));
+    assert!(!cache.forum_failed(FORUM));
+}
+
+#[test]
+fn a_failed_refresh_keeps_posts_and_allows_an_immediate_retry() {
+    let (mut cache, now) = known(&[post(130, 230)]);
+    let later = now + FRESH_FOR;
+    assert!(start(&mut cache, true, later));
+    assert_eq!(cache.posts_failed(LIST, later), [FORUM]);
+    assert_eq!(shown(&cache), [130]);
+    assert!(cache.forum_loaded(FORUM));
+    assert!(cache.forum_failed(FORUM));
+    load(&mut cache, later, &[post(131, 231)], true);
+    assert!(!cache.forum_failed(FORUM));
+    assert_eq!(shown(&cache), [131, 130]);
 }
 
 #[test]

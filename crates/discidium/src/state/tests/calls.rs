@@ -49,6 +49,25 @@ fn rung_by_ada() -> Harness {
     h
 }
 
+fn notification_action(notice: &str, action: &str) -> Inbox {
+    notify::clicked(rune_notify::Click {
+        id: notice.to_owned(),
+        info: vec![
+            ("channel".into(), ADA.to_string()),
+            ("rune.action".into(), action.to_owned()),
+        ],
+    })
+    .unwrap()
+}
+
+fn background_ring() -> Harness {
+    let mut h = home();
+    h.change(State::add_account);
+    fake(&h).call_from("1001", "5000");
+    h.frames_until(|rt| !rt.state.voice.calls.incoming.is_empty());
+    h
+}
+
 fn stays_quiet(h: &mut Harness) {
     h.frames_until(|rt| {
         let client = rt.state.client().unwrap();
@@ -67,15 +86,18 @@ fn calling_a_friend_rings_them_until_they_answer() {
     h.click("channel-5000");
     h.click("start-call");
     h.frames_until(|rt| in_call(rt, ADA) && rt.find("stop-ringing-1001").is_some());
+    h.rt.frame(0.0);
     assert_eq!(sound(&h.rt), Some(Ring::Outgoing));
     assert!(h.rt.find("start-call").is_none());
     assert!(h.rt.find("tile-camera-1000").is_some());
     assert!(h.texts().iter().any(|text| text == "Ringing"));
 
     fake(&h).join_call("1001", "5000");
-    h.frames_until(|rt| rt.find("tile-camera-1001").is_some());
-    h.frames_until(|rt| sound(rt).is_none());
-    assert!(h.rt.find("stop-ringing-1001").is_none());
+    h.frames_until(|rt| {
+        rt.find("tile-camera-1001").is_some() && rt.find("stop-ringing-1001").is_none()
+    });
+    h.rt.frame(0.0);
+    assert!(sound(&h.rt).is_none());
 
     h.click("stage-leave");
     h.frames_until(|rt| rt.find("tile-camera-1000").is_none());
@@ -119,6 +141,92 @@ fn answering_opens_the_conversation_and_joins() {
     assert!(h.rt.find("incoming-5000").is_none());
     assert_eq!(sound(&h.rt), None);
     assert!(posts(&h).is_empty());
+}
+
+#[test]
+fn accepting_a_notification_returns_to_the_account_that_rang() {
+    let mut h = background_ring();
+    let call = h.state().voice.calls.incoming[0].clone();
+    assert_eq!(
+        notify::incoming(&call),
+        rune_notify::Notification::new(&call.notice, "Ada")
+            .body("Incoming call")
+            .info("channel", "5000")
+            .action("accept", "Accept")
+            .action("decline", "Decline")
+    );
+    h.change(|state| state.receive(notification_action(&call.notice, "accept")));
+    h.frames_until(|rt| in_call(rt, ADA));
+    let client = h.state().client().unwrap();
+    assert_eq!(client.session.id(), call.session);
+    assert_eq!(client.channel, Some(ADA));
+    assert!(posts(&h).is_empty());
+}
+
+#[test]
+fn declining_a_notification_leaves_login_open_and_consumes_the_action() {
+    let mut h = background_ring();
+    let notice = h.state().voice.calls.incoming[0].notice.clone();
+    h.change(|state| {
+        state.receive(notification_action(&notice, "decline"));
+        state.receive(notification_action(&notice, "accept"));
+        state.receive(notification_action(&notice, "decline"));
+    });
+    h.frames_until(|rt| {
+        rt.state.voice.calls.incoming.is_empty()
+            && rt
+                .state
+                .behind
+                .as_ref()
+                .is_some_and(|client| !client.session.cache().is_ringing_me(ADA))
+    });
+    assert!(matches!(h.state().screen, Screen::Login(_)));
+    assert!(h.state().call().is_none());
+    assert_eq!(
+        posts(&h),
+        [("/channels/5000/call/stop-ringing".to_owned(), json!({}))]
+    );
+}
+
+#[test]
+fn an_old_notification_cannot_answer_or_decline_a_new_ring_in_the_same_call() {
+    let mut h = rung_by_ada();
+    let notice = h.state().voice.calls.incoming[0].notice.clone();
+    fake(&h).stop_ringing("1000", "5000");
+    h.frames_until(|rt| rt.state.voice.calls.incoming.is_empty());
+    fake(&h).call_from("1001", "5000");
+    h.frames_until(|rt| !rt.state.voice.calls.incoming.is_empty());
+    h.change(|state| {
+        state.receive(notification_action(&notice, "accept"));
+        state.receive(notification_action(&notice, "decline"));
+    });
+    h.rt.frame(0.0);
+    assert!(h.state().call().is_none());
+    assert!(posts(&h).is_empty());
+    assert_eq!(sound(&h.rt), Some(Ring::Incoming));
+}
+
+#[test]
+fn a_notification_checks_the_live_call_even_before_the_next_frame() {
+    let mut h = rung_by_ada();
+    let previous = h.state().voice.calls.incoming[0].clone();
+    fake(&h).leave_call("1001", "5000");
+    fake(&h).call_from("1001", "5000");
+    h.frames_until(|rt| {
+        rt.state
+            .voice
+            .calls
+            .incoming
+            .first()
+            .is_some_and(|call| call.notice != previous.notice)
+    });
+    let click = notification_action(&previous.notice, "accept");
+    h.change(|state| {
+        state.voice.calls.incoming = vec![previous];
+        state.receive(click);
+    });
+    assert!(h.state().call().is_none());
+    assert_ne!(h.state().client().unwrap().channel, Some(ADA));
 }
 
 #[test]
@@ -232,23 +340,51 @@ fn being_alone_for_three_minutes_ends_a_direct_call() {
     h.frames_until(|rt| rt.state.voice.calls.alone.is_none());
     fake(&h).leave_call("1001", "5000");
     h.frames_until(|rt| rt.state.voice.calls.alone.is_some());
-    h.change(|state| {
-        let alone = &mut state.voice.calls.alone;
-        *alone = alone.and_then(|since| since.checked_sub(Duration::from_secs(179)));
-    });
+    h.change(|s| s.voice.calls.alone.as_mut().unwrap().1 -= Duration::from_mins(2));
     h.rt.frame(0.0);
     assert!(h.state().call().is_some());
-    h.change(|state| {
-        let alone = &mut state.voice.calls.alone;
-        *alone = alone.and_then(|since| since.checked_sub(Duration::from_secs(1)));
-    });
+    h.change(|s| s.voice.calls.alone.as_mut().unwrap().1 -= Duration::from_mins(1));
     h.frames_until(|rt| rt.state.call().is_none());
     h.frames_until(|rt| rt.find("notice").is_some());
 }
 
 #[test]
+fn switching_direct_calls_restarts_the_time_alone() {
+    let mut h = home();
+    let other = ChannelId::new(5200);
+    fake(&h).dispatch(
+        "CHANNEL_CREATE",
+        json!({
+            "id":"5200", "type":1, "recipients":[{"id":"1002","username":"grace"}]
+        }),
+    );
+    h.frames_until(|rt| rt.find("channel-5200").is_some());
+    h.change(|s| s.enter_voice(ADA));
+    h.frames_until(|rt| in_call(rt, ADA) && rt.state.voice.calls.alone.is_some());
+    let switch = Instant::now();
+    h.change(|s| {
+        s.voice.calls.alone.as_mut().unwrap().1 -= Duration::from_mins(2);
+        s.enter_voice(other);
+    });
+    h.frames_until(|rt| in_call(rt, other) && rt.state.voice.calls.alone.is_some());
+    let ((_, channel), since) = h.state().voice.calls.alone.unwrap();
+    assert_eq!(channel, other);
+    assert!(since >= switch);
+}
+
+#[test]
 fn waiting_alone_in_a_group_call_is_fine() {
     let mut h = home();
+    fake(&h).dispatch(
+        "CHANNEL_UPDATE",
+        json!({
+            "id":"5100", "type":3, "name":"Trip", "recipients":[{"id":"1002","username":"grace"}]
+        }),
+    );
+    h.frames_until(|rt| {
+        let cache = rt.state.client().unwrap().session.cache();
+        cache.recipients(cache.channel(GROUP).unwrap()).len() == 1
+    });
     h.click("channel-5100");
     h.click("start-call");
     h.frames_until(|rt| in_call(rt, GROUP));

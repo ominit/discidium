@@ -204,7 +204,7 @@ fn open_search_results_follow_the_time_format() {
     h.frames_until(|rt| rt.find("search-hit-9990").is_some());
 
     let times = |h: &Harness| {
-        let hit = &client(h).search.as_ref().unwrap().results.hits()[0];
+        let hit = &client(h).search().unwrap().results.hits()[0];
         (hit.time.clone(), hit.content.text.clone())
     };
     let expected = |hours| {

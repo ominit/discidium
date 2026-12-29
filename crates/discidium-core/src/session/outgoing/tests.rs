@@ -113,6 +113,32 @@ async fn typing_is_announced_after_a_moment_and_not_after_sending() {
 }
 
 #[tokio::test]
+async fn invalid_pins_keep_cached_messages_but_lost_access_removes_them() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let path = "/channels/2101/messages/pins?limit=50";
+    fake.respond("GET", path, 200, json!({"items": [{"message": null}]}));
+    fake.respond("GET", path, 403, json!({"message": "Missing Access"}));
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    for attempt in 0..3 {
+        session.load_pins(GENERAL);
+        wait_for(
+            &mut events,
+            |event| matches!(event, ClientEvent::PinsLoaded { channel } if *channel == GENERAL),
+        )
+        .await;
+        let cache = session.cache();
+        assert_eq!(cache.pins_failed(GENERAL), attempt != 0);
+        assert!(!cache.pins_need_refresh(GENERAL));
+        if attempt < 2 {
+            assert!(cache.pins(GENERAL).is_some_and(|pins| !pins.is_empty()));
+        } else {
+            assert!(cache.pins(GENERAL).is_none());
+        }
+        drop(cache);
+    }
+}
+
+#[tokio::test]
 async fn pins_load_and_change() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, mut events) = connected(&fake, AccountKind::User).await;

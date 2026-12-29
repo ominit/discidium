@@ -4,8 +4,8 @@ use discidium_core::model::{ChannelId, Permissions, ServerTag};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{
-    Face, face, icon_button, minimum_device_room, platform_badges_within, server_tag, side_list,
-    status_line, tag, talking_ring,
+    Face, face, icon_button, minimum_device_room, name_badges, platform_badges_within, side_list,
+    spinner, status_line, tag, talking_ring,
 };
 use super::title_bar::HEIGHT;
 use super::{avatar, badge, rail};
@@ -122,7 +122,15 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
                         }),
                     ),
             );
-        if snapshot.channels.is_empty() {
+        if snapshot.me.is_none() {
+            channels = channels.child(
+                row().w_full().py(12.0).center().child(
+                    spinner(20.0, p)
+                        .key("conversations-loading")
+                        .label("Loading direct messages"),
+                ),
+            );
+        } else if snapshot.channels.is_empty() {
             channels = channels.child(
                 text(if has_friends {
                     "Conversations you start show up here."
@@ -384,7 +392,12 @@ fn dm_title_space(
         0.0
     };
     let clock = if clock { 45.0 + DIRECT_GAP } else { 0.0 };
-    let room = width - LIST - ROW - NAME - TITLE_GAP - call - typing - mentions - clock;
+    let app = if item.bot {
+        super::controls::APP_WIDTH + TITLE_GAP
+    } else {
+        0.0
+    };
+    let room = width - LIST - ROW - NAME - TITLE_GAP - call - typing - mentions - clock - app;
     let Some(tag) = item.tag.as_ref().filter(|_| width >= 220.0) else {
         return (None, room);
     };
@@ -462,13 +475,13 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
         .gap(TITLE_GAP)
         .center_y()
         .child(label.shrink().min_w(0.0))
-        .children(platform_badges_within(
-            s.settings.platform_indicators,
-            &item.platforms,
-            room,
+        .children(name_badges(
+            item.bot,
+            platform_badges_within(s.settings.platform_indicators, &item.platforms, room, p),
+            tag,
+            images,
             p,
-        ))
-        .children(tag.map(|tag| server_tag(tag, images, p)));
+        ));
     let detail = item
         .detail
         .as_ref()

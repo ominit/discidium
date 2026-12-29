@@ -115,6 +115,7 @@ pub(super) fn channel_view(
         person: match (channel.kind, cache.recipients(channel).as_slice()) {
             (ChannelKind::Dm, [only]) => Some(ChannelPerson {
                 id: only.id,
+                bot: only.bot,
                 username: only.username.clone(),
                 initials: initials(only.display_name()),
                 avatar: only.avatar_url(AVATAR_SIZE),
@@ -140,8 +141,11 @@ pub(super) fn channel_view(
         reaction_choices: reaction_choices(cache, channel.guild_id, now_ms),
         forum: channel.kind.has_posts().then(|| Forum {
             can_post: cache.can_send(channel),
-            loaded: cache.forum_loaded(channel.id),
-            posts: post_items(cache, channel, today),
+            posts: PanelList::new(
+                post_items(cache, channel, today),
+                cache.forum_loaded(channel.id),
+                cache.forum_failed(channel.id),
+            ),
         }),
         messages,
         relative_times,

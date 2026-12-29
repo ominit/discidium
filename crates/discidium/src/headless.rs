@@ -27,9 +27,9 @@ pub(crate) fn offline(runtime: Handle) -> Backend {
 }
 
 pub(crate) fn open(backend: Backend) -> Runtime<State> {
-    let mut rt = crate::window()
+    let mut rt = crate::window(&crate::placement::Placement::default())
         .init(move || State::new(backend))
-        .headless_runtime((1200.0, 760.0), Env::new(true, 1.0));
+        .headless_runtime(crate::placement::DEFAULT_SIZE, Env::new(true, 1.0));
     rt.set_system_hour_cycle(HourCycle::H24);
     rt
 }

@@ -4,23 +4,14 @@ use super::*;
 use crate::snapshot::RailItem;
 
 impl ClientScreen {
+    pub(super) fn pins_open(&self) -> bool {
+        matches!(self.panel, Some(SidePanel::Pins))
+    }
+
     pub(super) fn open_switcher(&mut self, errand: Errand, typed: &str) {
         let mut switcher = Switcher::new(errand, typed);
         switcher.refresh(&self.session.cache());
         self.switcher = Some(switcher);
-    }
-
-    pub(super) fn entrance(&self, guild: GuildId) -> Option<ChannelId> {
-        let cache = self.session.cache();
-        self.last_channels
-            .get(&guild)
-            .copied()
-            .filter(|last| {
-                cache
-                    .channel(*last)
-                    .is_some_and(|info| info.guild_id == Some(guild) && cache.can_view(info))
-            })
-            .or_else(|| snapshot::first_channel(&cache, guild, unix_ms()))
     }
 
     pub(super) fn history_event(&mut self, event: &ClientEvent) {
@@ -64,16 +55,6 @@ impl ClientScreen {
             self.session.open_history(channel);
         }
     }
-
-    fn visit(&mut self, channel: ChannelId) {
-        let guild = self
-            .session
-            .cache()
-            .channel(channel)
-            .and_then(|channel| channel.guild_id);
-        self.place = guild.map_or(Place::Home, Place::Guild);
-        self.open(channel);
-    }
 }
 
 impl State {
@@ -87,48 +68,22 @@ impl State {
     }
 
     pub fn select_home(&mut self) {
-        if let Some(client) = self.client_mut() {
-            client.place = Place::Home;
-            client.leave_channel();
-            client.settings = None;
-            client.search = None;
-            client.refresh();
-        }
+        self.show_friends(None);
     }
 
     pub fn select_guild(&mut self, guild: GuildId) {
-        let Some(client) = self.client_mut() else {
-            return;
-        };
-        client.place = Place::Guild(guild);
-        client.leave_channel();
-        client.settings = None;
-        client.search = None;
-        if let Some(next) = client.entrance(guild) {
-            client.open(next);
-        } else {
-            client.refresh();
+        if let Some(client) = self.client_mut() {
+            client.visit_guild(guild);
         }
     }
 
     pub fn open_direct(&mut self, channel: ChannelId) {
-        if let Some(client) = self.client_mut() {
-            client.leave_channel();
-            client.place = Place::Home;
-            client.open(channel);
-        }
+        self.select_channel(channel);
     }
 
     pub fn show_friends(&mut self, tab: Option<crate::snapshot::FriendsTab>) {
         if let Some(client) = self.client_mut() {
-            client.place = Place::Home;
-            client.leave_channel();
-            client.settings = None;
-            client.search = None;
-            if let Some(tab) = tab {
-                client.friends_tab = tab;
-            }
-            client.refresh();
+            client.visit_friends(tab.unwrap_or(client.friends_tab));
         }
     }
 
@@ -166,7 +121,7 @@ impl State {
             return;
         }
         client.friend_field.clear();
-        client.friends_tab = crate::snapshot::FriendsTab::Pending;
+        client.visit_friends(crate::snapshot::FriendsTab::Pending);
         client.session.request_friend(username);
     }
 
@@ -263,6 +218,7 @@ impl State {
             return;
         };
         client.context = None;
+        client.history.forget_dm(channel);
         client.session.close_dm(channel);
         if client.channel == Some(channel) {
             client.leave_channel();
@@ -420,13 +376,35 @@ impl State {
         client.refresh();
     }
 
+    pub(crate) fn set_members_visible(&mut self, shown: bool, narrow: bool) {
+        let Some(client) = self.client_mut() else {
+            return;
+        };
+        let refresh = client.hide_profile() || client.pins_open();
+        client.panel = (shown && narrow).then_some(SidePanel::Members);
+        if refresh {
+            client.refresh();
+        }
+        if !narrow {
+            self.change_settings(|settings| settings.show_members = shown);
+        }
+    }
+
+    pub(crate) fn dismiss_narrow_members(&mut self) {
+        if let Some(client) = self.client_mut()
+            && matches!(client.panel, Some(SidePanel::Members))
+        {
+            client.panel = None;
+        }
+    }
+
     pub fn toggle_pins(&mut self) {
         let Some(client) = self.client_mut() else {
             return;
         };
-        client.pins_open = !client.pins_open;
+        client.panel = (!client.pins_open()).then_some(SidePanel::Pins);
         client.hide_profile();
-        if client.pins_open
+        if client.pins_open()
             && client.online()
             && let Some(channel) = client.channel
         {
@@ -467,8 +445,10 @@ impl State {
     }
 
     pub fn select_channel(&mut self, channel: ChannelId) {
-        if let Some(client) = self.client_mut() {
-            client.open(channel);
+        if let Some(client) = self.client_mut()
+            && let Err(problem) = client.visit(channel)
+        {
+            client.notice = Some(problem.to_owned());
         }
     }
 
@@ -479,6 +459,9 @@ impl State {
     }
 
     pub fn escape(&mut self) -> bool {
+        if self.broadcast.chooser.take().is_some() {
+            return true;
+        }
         if self.call_screen.devices.take().is_some() {
             return true;
         }
@@ -558,8 +541,7 @@ impl State {
         let Some(client) = self.client_mut() else {
             return false;
         };
-        if client.search.take().is_some() || client.pins_open {
-            client.pins_open = false;
+        if client.panel.take().is_some() {
             client.refresh();
             return true;
         }
@@ -615,6 +597,14 @@ impl State {
         }
     }
 
+    pub fn switcher_changed(&mut self) {
+        if let Some(client) = self.client_mut()
+            && let Some(switcher) = &mut client.switcher
+        {
+            switcher.refresh(&client.session.cache());
+        }
+    }
+
     pub fn switcher_field(&mut self) -> &mut TextEdit {
         match &mut self.screen {
             Screen::Client(client) => match &mut client.switcher {
@@ -663,36 +653,7 @@ impl State {
         }
     }
 
-    pub fn shortcut(&mut self, event: &rune::KeyEvent) -> bool {
-        if event.key == rune::Key::Command('k') {
-            self.toggle_switcher();
-            return true;
-        }
-        if event.mods.shift && event.key == rune::Key::Command('m') {
-            self.toggle_microphone();
-            return true;
-        }
-        if event.mods.shift && event.key == rune::Key::Command('d') {
-            self.toggle_deafen();
-            return true;
-        }
-        if event.key == rune::Key::Escape {
-            return self.escape();
-        }
-        let forward = event.key == rune::Key::Down;
-        if !event.mods.alt || !(forward || event.key == rune::Key::Up) {
-            return false;
-        }
-
-        if event.mods.ctrl {
-            self.step_guild(forward);
-        } else {
-            self.step_channel(forward, event.mods.shift);
-        }
-        true
-    }
-
-    fn step_channel(&mut self, forward: bool, unread_only: bool) {
+    pub(super) fn step_channel(&mut self, forward: bool, unread_only: bool) {
         let Some(client) = self.client() else {
             return;
         };
@@ -731,7 +692,7 @@ impl State {
         }
     }
 
-    fn step_guild(&mut self, forward: bool) {
+    pub(super) fn step_guild(&mut self, forward: bool) {
         let Some(client) = self.client() else {
             return;
         };
@@ -763,23 +724,18 @@ impl State {
         if let Some(client) = self.client_mut() {
             client.settings = page;
             client.revealed_account = false;
+            client.shortcut_capture = None;
             client.open_plugin = None;
             client.user_card = None;
         }
     }
 
     pub fn open_link(&mut self, channel: ChannelId, message: Option<MessageId>) -> bool {
-        let known = self
-            .client()
-            .is_some_and(|client| client.session.cache().channel(channel).is_some());
-        if !known {
-            return false;
-        }
         let Some(client) = self.client_mut() else {
             return false;
         };
-        if client.channel != Some(channel) {
-            client.visit(channel);
+        if client.channel != Some(channel) && client.visit(channel).is_err() {
+            return false;
         }
         if let Some(message) = message {
             client.jump_to(message);
@@ -788,23 +744,7 @@ impl State {
     }
 
     pub fn open_mentioned(&mut self, channel: ChannelId) {
-        let Some(client) = self.client_mut() else {
-            return;
-        };
-        let cache = client.session.cache();
-        let problem = match cache.channel(channel) {
-            None => Some("That channel was deleted, or you don't have access to it."),
-            Some(known) if !cache.can_view(known) => Some("You don't have access to that channel."),
-            Some(known) if !known.kind.has_text() && !known.kind.has_posts() => {
-                Some("That kind of channel can't be opened.")
-            }
-            Some(_) => None,
-        };
-        drop(cache);
-        match problem {
-            Some(problem) => client.notice = Some(problem.to_owned()),
-            None => client.visit(channel),
-        }
+        self.select_channel(channel);
     }
 
     pub fn reveal_channel(&mut self, channel: ChannelId) {
@@ -812,10 +752,7 @@ impl State {
         if !self.client().is_some_and(known) && self.behind.as_deref().is_some_and(known) {
             self.cancel_add_account();
         }
-        let Some(client) = self.client_mut() else {
-            return;
-        };
-        client.visit(channel);
+        self.select_channel(channel);
         rune_notify::bring_to_front();
     }
 }

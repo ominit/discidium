@@ -108,8 +108,7 @@ impl ClientScreen {
     pub(super) fn reconcile_landing(&mut self, arrival: Option<Arrival>) {
         if self.settings.is_some()
             || self.profile.is_some()
-            || self.pins_open
-            || self.search.is_some()
+            || self.panel.is_some()
             || self
                 .switcher
                 .as_ref()

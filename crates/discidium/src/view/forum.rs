@@ -1,10 +1,10 @@
 use discidium_core::model::ChannelId;
 use rune::{Cursor, El, ScrollSpec, col, el, icon, row, text};
 
-use super::controls::{Tone, button, empty, spinner, tag, with_scroll_bar};
+use super::controls::{Tone, button, empty, list_failure, spinner, tag, with_scroll_bar};
 use crate::icons;
 use crate::palette::{Palette, SMALL, TITLE};
-use crate::snapshot::{Forum, PostItem};
+use crate::snapshot::{Forum, ListStatus, PostItem};
 use crate::state::State;
 
 fn post(item: &PostItem, p: &Palette) -> El {
@@ -69,33 +69,43 @@ fn post(item: &PostItem, p: &Palette) -> El {
     super::prefetch(card, super::Destination::Chat(id))
 }
 
-pub fn view(channel: ChannelId, forum: &Forum, p: &Palette) -> El {
+pub fn view(channel: ChannelId, forum: &Forum, online: bool, p: &Palette) -> El {
     let start = forum.can_post.then(|| {
         row().w_full().px(16.0).pt(16.0).child(
             button("new-post", "New post", Tone::Primary, p)
                 .on_press(move |s: &mut State| s.new_post(channel)),
         )
     });
-    col()
-        .w_full()
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
-        .children(start)
-        .child(posts(forum, p))
+    let mut pane = col().w_full().grow(1.0).shrink().min_h(0.0).children(start);
+    let posts = &forum.posts;
+    if online && posts.status == ListStatus::Failed {
+        let cached = !posts.rows.is_empty();
+        pane = pane.child(list_failure(
+            "retry-forum",
+            "Forum posts didn't load",
+            cached,
+            State::reload_history,
+            p,
+        ));
+        if !cached {
+            return pane;
+        }
+    }
+    pane.child(post_list(forum, p))
 }
 
-fn posts(forum: &Forum, p: &Palette) -> El {
-    if !forum.loaded && forum.posts.is_empty() {
-        return col().w_full().grow(1.0).center().child(spinner(28.0, p));
-    }
-    if forum.posts.is_empty() {
+fn post_list(forum: &Forum, p: &Palette) -> El {
+    if forum.posts.rows.is_empty() {
+        if forum.posts.status == ListStatus::Loading {
+            return col().w_full().grow(1.0).center().child(spinner(28.0, p));
+        }
         return empty(
             &icons::FORUM,
             "No posts yet",
             "Posts in this forum show up here.",
             p,
-        );
+        )
+        .key("forum-empty");
     }
     let posts = col()
         .key("forum-posts")
@@ -106,6 +116,6 @@ fn posts(forum: &Forum, p: &Palette) -> El {
         .padding(16.0)
         .gap(8.0)
         .scroll(ScrollSpec::default())
-        .children(forum.posts.iter().map(|item| post(item, p)));
+        .children(forum.posts.rows.iter().map(|item| post(item, p)));
     with_scroll_bar(posts, p)
 }

@@ -219,14 +219,36 @@ async fn resumes_after_a_reconnect_request() {
     assert_eq!(resume["d"]["seq"], 4);
     assert_eq!(resume["d"]["token"], "token");
 
-    let mut saw_disconnect = false;
-    while let Ok(Some(event)) = timeout(Duration::from_millis(200), events.recv()).await {
-        if let GatewayEvent::Disconnected { resumable, .. } = event {
-            assert!(resumable);
-            saw_disconnect = true;
+    assert_eq!(next_dispatch(&mut events).await.0, 1);
+    assert_eq!(next_dispatch(&mut events).await.0, 4);
+    assert!(matches!(
+        next_event(&mut events).await,
+        GatewayEvent::Disconnected {
+            resumable: true,
+            ..
         }
-    }
-    assert!(saw_disconnect);
+    ));
+
+    let update = |content| json!({"channel_id":"5", "id":"9", "content":content});
+    second
+        .dispatch(
+            4,
+            "TYPING_START",
+            json!({"channel_id":"5","user_id":"6","timestamp":1}),
+        )
+        .await;
+    second.dispatch(5, "MESSAGE_UPDATE", update("latest")).await;
+    second.dispatch(3, "MESSAGE_UPDATE", update("old")).await;
+    second.dispatch(6, "RESUMED", Value::Null).await;
+    let (seq, event) = next_dispatch(&mut events).await;
+    assert_eq!(seq, 5);
+    assert!(
+        matches!(event, Event::MessageUpdate(update) if update.content.as_deref() == Some("latest"))
+    );
+    assert!(matches!(
+        next_dispatch(&mut events).await,
+        (6, Event::Resumed)
+    ));
 }
 
 #[tokio::test]

@@ -228,6 +228,57 @@ fn watching(name: &str, pinned: bool, p: &Palette) -> El {
         )
 }
 
+pub(super) fn talk_label(s: &State) -> Option<String> {
+    let (_, call) = s.call()?;
+    let voice = &s.settings.voice;
+    (voice.push_to_talk
+        && !voice.muted
+        && !voice.deafened
+        && !s.voice.testing
+        && call.status == Status::Connected)
+        .then(|| {
+            if s.talk.held() {
+                "Release to stop talking".to_owned()
+            } else if s.talk.problem.is_some() || s.talk.pending || s.talk.recording {
+                "Hold here to talk".to_owned()
+            } else {
+                format!("Hold {} to talk", s.talk_key_label())
+            }
+        })
+}
+
+pub(super) fn talk_button(s: &State, label: &str, pinned: bool, p: &Palette) -> El {
+    let held = s.talk.held();
+    let ink = if held { p.online_text } else { p.text };
+    row()
+        .key("talk-hold")
+        .h(30.0)
+        .radius(6.0)
+        .center()
+        .gap(6.0)
+        .fill(if held { p.online.alpha(0.18) } else { p.hover })
+        .role("button")
+        .label(label.to_owned())
+        .cursor(Cursor::Pointer)
+        .modal_exempt(pinned)
+        .child(icon(&icons::MICROPHONE, 15.0).color(ink))
+        .child(
+            text(label.to_owned())
+                .font(SMALL_STRONG)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .on_drag(
+            |s: &mut State, drag: &mut rune::Drag, _tx: &mut Tx| match drag.phase {
+                rune::Phase::Down => s.push_to_talk(true),
+                rune::Phase::Up => s.push_to_talk(false),
+                rune::Phase::Move => {}
+            },
+        )
+}
+
 pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
     let (client, call) = s.call()?;
     let place = client.session.cache().voice_place(call.channel);
@@ -240,7 +291,11 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
     });
     let suppressing = s.settings.voice.noise_suppression;
     let pinned = s.call_screen.ping == Popover::Open;
+    let talk = talk_label(s);
     let version = (
+        &talk,
+        s.broadcast.active(crate::state::broadcast::Kind::Camera),
+        s.broadcast.active(crate::state::broadcast::Kind::Screen),
         (call.channel, described(call.status), call.ping_ms()),
         pinned,
         s.call_here().is_some(),
@@ -277,6 +332,11 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                             .on_press(|s: &mut State| s.leave_voice()),
                     ),
             )
+            .children(
+                talk.as_deref()
+                    .map(|label| talk_button(s, label, pinned, p).w_full().mt(6.0)),
+            )
+            .children(super::broadcast::buttons(s, false, pinned, p))
             .children(stream.as_deref().map(|name| watching(name, pinned, p)))
     };
     Some(memo("call-strip", version, build))

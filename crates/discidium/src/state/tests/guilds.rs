@@ -169,3 +169,135 @@ fn a_role_moves_past_the_one_below() {
         Some(json!([{ "id": "2901", "position": 1 }, { "id": "2902", "position": 2 }]))
     );
 }
+
+fn drag_onto(h: &mut Harness, source: &str, target: &str) -> (f32, f32) {
+    let (x, y) = h.point_at(source);
+    let to = h.place(target);
+    h.rt.pointer_down(x, y);
+    h.rt.pointer_move(x, (y + to.1) / 2.0);
+    h.rt.frame(1.0 / 60.0);
+    h.rt.pointer_move(to.0, to.1);
+    h.rt.frame(1.0 / 60.0);
+    to
+}
+
+#[test]
+fn dragging_a_role_moves_it_without_losing_another_roles_draft() {
+    let mut h = on_tab(ServerTab::Roles);
+    h.click("role-2901");
+    h.change(|s| s.change_role(|editor| editor.name = TextEdit::new("Not saved")));
+    let (x, y) = drag_onto(&mut h, "role-2902", "role-2901");
+    assert!(h.place("role-insertion").1 < y);
+    assert!(asked(h.state(), "PATCH", "/guilds/2000/roles").is_empty());
+    h.rt.pointer_up(x, y);
+    h.frames_until(|rt| {
+        idle(rt)
+            && role(&rt.state, 2901).unwrap().position == 1
+            && role(&rt.state, 2902).unwrap().position == 2
+    });
+    let sent = asked(h.state(), "PATCH", "/guilds/2000/roles");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body,
+        Some(json!([{ "id": "2901", "position": 1 }, { "id": "2902", "position": 2 }]))
+    );
+    h.rt.frame(0.5);
+    assert!(h.place("role-2902").1 < h.place("role-2901").1);
+    assert!(h.rt.find("role-insertion").is_none());
+    let editor = h.state().client().unwrap().manage.role.as_ref().unwrap();
+    assert_eq!(editor.role, RoleId::new(2901));
+    assert_eq!(editor.name.text, "Not saved");
+}
+
+#[test]
+fn a_gateway_deletion_during_a_drag_invalidates_the_drop() {
+    let mut h = on_tab(ServerTab::Roles);
+    let (x, y) = drag_onto(&mut h, "role-2901", "role-2902");
+    assert!(h.place("role-insertion").1 > y);
+    fake(h.state()).dispatch(
+        "GUILD_ROLE_DELETE",
+        json!({
+            "guild_id": GUILD, "role_id": "2901"
+        }),
+    );
+    h.frames_until(|rt| rt.find("role-2901").is_none());
+    h.rt.pointer_up(x, y);
+    h.rt.frame(0.0);
+    assert!(h.rt.find("role-insertion").is_none());
+    assert!(h.state().client().unwrap().manage.busy.is_none());
+    assert!(asked(h.state(), "PATCH", "/guilds/2000/roles").is_empty());
+}
+
+#[test]
+fn a_refused_keyboard_move_keeps_the_order_and_can_be_retried() {
+    let mut h = on_tab(ServerTab::Roles);
+    let path = "/guilds/2000/roles";
+    fake(h.state()).respond(
+        "PATCH",
+        path,
+        403,
+        json!({ "message": "Missing Permissions", "code": 50013 }),
+    );
+    let mut moved = role(h.state(), 2901).unwrap();
+    let mut other = role(h.state(), 2902).unwrap();
+    moved.position = 1;
+    other.position = 2;
+    fake(h.state()).respond("PATCH", path, 200, json!([moved, other]));
+    let pending = fake(h.state()).hold_response("PATCH", path);
+    h.rt.frame(0.5);
+    h.rt.update(|_, tx| tx.focus("role-2901", true));
+    h.rt.frame(0.0);
+    let down = || KeyEvent {
+        key: Key::Down,
+        mods: Mods::SHIFT,
+    };
+    h.rt.key(down());
+    h.frames_until(|rt| !asked(&rt.state, "PATCH", path).is_empty());
+    h.rt.key(down());
+    pending.send(()).unwrap();
+    h.frames_until(|rt| rt.find("manage-error").is_some());
+    assert!(says(&h, "Missing Permissions"));
+    assert_eq!(role(h.state(), 2901).unwrap().position, 2);
+    h.rt.key(down());
+    h.frames_until(|rt| idle(rt) && asked(&rt.state, "PATCH", path).len() == 2);
+    assert!(h.rt.find("manage-error").is_none());
+    assert_eq!(role(h.state(), 2901).unwrap().position, 2);
+    for role in [other, moved] {
+        fake(h.state()).dispatch(
+            "GUILD_ROLE_UPDATE",
+            json!({ "guild_id": GUILD, "role": role }),
+        );
+    }
+    h.frames_until(|rt| role(&rt.state, 2901).unwrap().position == 1);
+    assert_eq!(asked(h.state(), "PATCH", path).len(), 2);
+}
+
+#[test]
+fn reselecting_a_role_keeps_its_draft_and_other_admins_changes() {
+    let mut h = on_tab(ServerTab::Roles);
+    h.click("role-2901");
+    h.change(|s| {
+        s.change_role(|editor| {
+            editor.name = TextEdit::new("Unsaved name");
+            editor.color = TextEdit::new("#1");
+            editor.permissions.0 |= Permissions::KICK_MEMBERS.0;
+        })
+    });
+    h.click("role-2901");
+    h.click("role-2902");
+    let mut changed = role(h.state(), 2901).unwrap();
+    changed.permissions.0 |= Permissions::BAN_MEMBERS.0;
+    changed.hoist = !changed.hoist;
+    fake(h.state()).dispatch(
+        "GUILD_ROLE_UPDATE",
+        json!({"guild_id": GUILD, "role":changed}),
+    );
+    h.frames_until(|rt| role(&rt.state, 2901).unwrap().hoist == changed.hoist);
+    h.click("role-2901");
+    let editor = h.state().client().unwrap().manage.role.as_ref().unwrap();
+    assert_eq!(editor.name.text, "Unsaved name");
+    assert_eq!(editor.color.text, "#1");
+    assert!(editor.permissions.contains(Permissions::BAN_MEMBERS));
+    assert!(editor.permissions.contains(Permissions::KICK_MEMBERS));
+    assert_eq!(editor.hoist, changed.hoist);
+}

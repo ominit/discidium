@@ -20,12 +20,14 @@ use crate::palette::{
 };
 use crate::plugins::Plugins;
 use crate::snapshot::{
-    AttachmentItem, ChannelView, Delivery, EmbedItem, LatestReply, Lightbox, MessageItem, Preview,
-    ReactionItem, ReplyItem, SystemKind, ThreadItem,
+    ChannelView, Delivery, EmbedItem, LatestReply, Lightbox, MessageItem, Preview, ReactionItem,
+    ReplyItem, SystemKind, ThreadItem,
 };
-use crate::state::listening::{Listening, Playable};
+use crate::state::listening::Listening;
 use crate::state::message_text::{Line, Page};
 use crate::state::{Pressed, Spot, State};
+
+mod attachments;
 
 const AVATAR: f32 = 40.0;
 const GUTTER: f32 = 16.0;
@@ -199,107 +201,6 @@ fn content(message: &MessageItem, words: &Rendered, view: &RowView<'_>, p: &Pale
     styled(&formatted, BODY, color, hide, look, p)
 }
 
-fn file_card(attachment: &AttachmentItem, p: &Palette) -> El {
-    row()
-        .w_full()
-        .max_w(420.0)
-        .padding(12.0)
-        .gap(12.0)
-        .center_y()
-        .radius(10.0)
-        .fill(p.card)
-        .border(1.0, p.separator)
-        .child(icon(&icons::FILE, 28.0).color(p.muted))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(
-                    text(attachment.name.as_str())
-                        .font(BODY)
-                        .color(if attachment.url.is_empty() {
-                            p.text
-                        } else {
-                            p.link
-                        })
-                        .truncate_middle(),
-                )
-                .child(text(attachment.size.as_str()).font(TIME).color(p.faint)),
-        )
-        .children((!attachment.url.is_empty()).then(|| icon(&icons::EXTERNAL, 18.0).color(p.faint)))
-}
-
-fn attachment(
-    message: &MessageItem,
-    index: usize,
-    attachment: &AttachmentItem,
-    view: &RowView<'_>,
-    p: &Palette,
-) -> El {
-    let id = message.id;
-    let key = format!("file-{id}-{index}");
-    if attachment.spoiler && !view.revealed {
-        let (width, height) = attachment
-            .preview
-            .as_ref()
-            .map_or((220.0, 64.0), |preview| {
-                (preview_size(preview.width), preview_size(preview.height))
-            });
-        return el()
-            .key(key)
-            .size(width, height)
-            .radius(10.0)
-            .fill(p.card)
-            .center()
-            .cursor(Cursor::Pointer)
-            .role("button")
-            .label("Show spoiler")
-            .on_press(move |s: &mut State| s.reveal_spoilers(id))
-            .child(
-                row()
-                    .h(28.0)
-                    .px(12.0)
-                    .center()
-                    .radius(14.0)
-                    .fill(p.scrim)
-                    .child(text("Spoiler").font(LABEL).color(Color::WHITE)),
-            );
-    }
-    if let Some(sound) = &attachment.sound {
-        let what = Playable {
-            message: id,
-            index,
-            url: attachment.url.clone(),
-            name: attachment.name.clone(),
-        };
-        return super::sound::player(&what, attachment, sound, view.sound, p);
-    }
-    let item = match &attachment.preview {
-        Some(preview) if attachment.video => media(preview, view.images, 1.0, p)
-            .center()
-            .child(play_badge(56.0, p)),
-        Some(preview) => media(preview, view.images, 1.0, p),
-        None => file_card(attachment, p),
-    };
-    if attachment.url.is_empty() {
-        return item.key(key);
-    }
-    let url = attachment.url.clone();
-    let viewable = attachment.full.is_some();
-    item.key(key)
-        .cursor(Cursor::Pointer)
-        .role("link")
-        .label(format!("Open {}", attachment.name))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            if viewable {
-                s.open_lightbox(id, index);
-            } else {
-                open_url(&url, tx);
-            }
-        })
-}
-
 fn reaction(
     id: MessageId,
     index: usize,
@@ -388,7 +289,10 @@ fn reactions(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     };
     row()
         .key(format!("reactions-{id}"))
-        .on_visible(move |s: &mut State, visible, _tx: &mut Tx| s.see_reactions(id, visible))
+        .on_visible(move |s: &mut State, visible, tx: &mut Tx| {
+            s.see_reactions(id, visible);
+            tx.live_only();
+        })
         .pt(4.0)
         .gap(4.0)
         .flex_wrap()
@@ -463,8 +367,9 @@ fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
         .role("button")
         .label(format!("Open the thread {}", thread.name))
         .on_press(move |s: &mut State| s.select_channel(id))
-        .on_visible(move |s: &mut State, visible, _tx: &mut Tx| {
+        .on_visible(move |s: &mut State, visible, tx: &mut Tx| {
             s.see_thread(id, visible);
+            tx.live_only();
         })
         .child(title)
         .children(
@@ -482,7 +387,7 @@ fn latest_reply(reply: &LatestReply, images: &Images, p: &Palette) -> El {
         .gap(6.0)
         .center_y()
         .child(avatar(&reply.initials, reply.seed, 18.0, face))
-        .children(reply.bot.then(|| super::controls::tag("APP", p.accent)))
+        .children(reply.bot.then(|| super::controls::app_tag(p)))
         .child(
             text(reply.author.as_str()).font(SMALL_STRONG).color(
                 reply
@@ -616,18 +521,18 @@ fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &
         );
     }
     if message.header && !view.compact {
-        let mut heading = row()
+        let heading = row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(author_name(message, p));
-        if message.bot {
-            heading = heading.child(super::controls::tag("APP", p.accent));
-        }
-        if let Some(tag) = &message.author_tag {
-            heading = heading.child(super::controls::server_tag(tag, view.images, p));
-        }
-        heading = heading.children(platform_badges(view.show_platforms, &message.platforms, p));
+            .child(author_name(message, p))
+            .children(super::controls::name_badges(
+                message.bot,
+                platform_badges(view.show_platforms, &message.platforms, p),
+                message.author_tag.as_ref(),
+                view.images,
+                p,
+            ));
         body = body.gap(2.0).child(heading.child(moment(&message.time, p)));
     }
     if message.forwarded {
@@ -644,6 +549,7 @@ fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &
             .w_full()
             .gap(8.0)
             .child(author_name(message, p).max_w_frac(0.35))
+            .children(message.bot.then(|| super::controls::app_tag(p).mt(2.0)))
             .children(
                 platform_badges(view.show_platforms, &message.platforms, p)
                     .map(|badges| badges.mt(3.5)),
@@ -679,13 +585,7 @@ fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &
         .children(message.poll.as_ref().map(|poll| {
             super::components::poll_card(message.id, poll, &view.voting, view.images, p)
         }))
-        .children(
-            message
-                .attachments
-                .iter()
-                .enumerate()
-                .map(|(index, item)| attachment(message, index, item, view, p)),
-        );
+        .children(attachments::items(message, view, p));
     if !message.reactions.is_empty() {
         body = body.child(reactions(message, view, p));
     }

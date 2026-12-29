@@ -5,7 +5,6 @@ use crate::cache::{FoundPosts, PostList};
 
 #[derive(Deserialize)]
 struct Posts {
-    #[serde(deserialize_with = "lenient::vec")]
     threads: Vec<Channel>,
     #[serde(default, deserialize_with = "lenient::vec")]
     members: Vec<ThreadMember>,

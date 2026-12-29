@@ -42,6 +42,7 @@ pub struct Settings {
     pub input_volume: f32,
     pub output_volume: f32,
     pub threshold: Option<f32>,
+    pub push_to_talk: Option<bool>,
     pub echo_cancellation: bool,
     pub noise_suppression: bool,
     pub automatic_gain: bool,
@@ -63,6 +64,7 @@ impl Default for Settings {
             input_volume: 1.0,
             output_volume: 1.0,
             threshold: None,
+            push_to_talk: None,
             echo_cancellation: true,
             noise_suppression: true,
             automatic_gain: true,
@@ -79,6 +81,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    fn gate(&self) -> Gate {
+        if self.muted || self.deafened || self.testing || !self.listen {
+            return Gate::Closed;
+        }
+        match self.push_to_talk {
+            None => Gate::Activity,
+            Some(false) => Gate::Closed,
+            Some(true) => Gate::Held,
+        }
+    }
+
     fn volume(&self, source: Source) -> f32 {
         let known = match source {
             Source::Voice(user) => self.volumes.get(&user),
@@ -93,7 +106,9 @@ pub enum AudioEvent {
     Talking { user: Option<UserId>, on: bool },
     Level { decibels: f32, would_send: bool },
     InputFailed(String),
+    InputRecovered,
     OutputFailed(String),
+    OutputRecovered,
     Playing(Progress),
     Recording { seconds: f64, level: u8 },
     Recorded(Recording),
@@ -201,6 +216,7 @@ impl Engine {
 struct Port<T> {
     device: Option<T>,
     retry: Instant,
+    error: Option<String>,
 }
 
 impl<T> Port<T> {
@@ -208,27 +224,43 @@ impl<T> Port<T> {
         Self {
             device: None,
             retry: Instant::now(),
+            error: None,
         }
     }
 
     fn close(&mut self) {
-        *self = Self::new();
+        self.device = None;
+        self.retry = Instant::now();
     }
 
     fn check(
         &mut self,
         is_broken: impl Fn(&T) -> bool,
         open: impl FnOnce() -> Result<T, Error>,
-    ) -> Result<(), Error> {
+        failed: fn(String) -> AudioEvent,
+        recovered: AudioEvent,
+    ) -> Option<AudioEvent> {
         if self.device.as_ref().is_some_and(is_broken) {
             self.device = None;
         }
         if self.device.is_some() || Instant::now() < self.retry {
-            return Ok(());
+            return None;
         }
         self.retry = Instant::now() + RETRY;
-        self.device = Some(open()?);
-        Ok(())
+        match open() {
+            Ok(device) => {
+                self.device = Some(device);
+                self.error.take().map(|_| recovered)
+            }
+            Err(error) => {
+                let error = error.to_string();
+                if self.error.as_ref() == Some(&error) {
+                    return None;
+                }
+                self.error = Some(error.clone());
+                Some(failed(error))
+            }
+        }
     }
 }
 
@@ -239,6 +271,7 @@ struct Worker {
     notify: Notify,
     frames: Option<UnboundedSender<Frame>>,
     processing: AudioProcessing,
+    reset_processing: bool,
     microphone: Microphone,
     speakers: BTreeMap<Source, (Speaker, bool)>,
     chimes: Vec<Playing>,
@@ -250,8 +283,6 @@ struct Worker {
     input: Port<Input>,
     output: Port<Output>,
     talking: bool,
-    input_error: Option<String>,
-    output_error: Option<String>,
     metered: Instant,
     told: Instant,
 }
@@ -291,10 +322,11 @@ impl Worker {
     fn new(settings: Settings, notify: Notify) -> opus::Result<Self> {
         Ok(Self {
             processing: processing(&settings),
+            reset_processing: false,
             rehearsal: settings
                 .testing
                 .then(|| Rehearsal::new(processing(&settings))),
-            microphone: Microphone::new(settings.bitrate)?,
+            microphone: Microphone::new(settings.bitrate, settings.gate())?,
             settings,
             notify,
             frames: None,
@@ -307,8 +339,6 @@ impl Worker {
             input: Port::new(),
             output: Port::new(),
             talking: false,
-            input_error: None,
-            output_error: None,
             metered: Instant::now(),
             told: Instant::now(),
         })
@@ -326,13 +356,22 @@ impl Worker {
             }
             self.check_devices();
             self.play();
-            self.record();
+            self.record(commands);
         }
     }
 
     fn obey(&mut self, command: Command) {
         match command {
-            Command::Send(frames) => self.frames = Some(frames),
+            Command::Send(frames) => {
+                if self
+                    .frames
+                    .as_ref()
+                    .is_none_or(|old| !old.same_channel(&frames))
+                {
+                    self.disconnect();
+                    self.frames = Some(frames);
+                }
+            }
             Command::Hear(source, heard) => self.hear(source, heard),
             Command::Leave(source) => {
                 if self.speakers.remove(&source).is_some_and(|(_, on)| on)
@@ -394,6 +433,17 @@ impl Worker {
             self.microphone.set_bitrate(settings.bitrate);
         }
         self.rehearse(&settings);
+        let gate = settings.gate();
+        if gate != self.settings.gate() {
+            self.microphone.set_gate(gate);
+            self.update_talking();
+            if gate != Gate::Closed {
+                if let Some(input) = &mut self.input.device {
+                    input.mark();
+                }
+                self.reset_processing = !self.settings.testing || gate == Gate::Held;
+            }
+        }
         self.processing.apply_config(steps(&settings));
         self.settings = settings;
     }
@@ -407,6 +457,22 @@ impl Worker {
             let call = std::mem::replace(&mut self.processing, processing(settings));
             self.rehearsal = Some(Rehearsal::new(call));
         }
+    }
+
+    fn disconnect(&mut self) {
+        self.frames = None;
+        self.speakers.retain(|source, (_, talking)| {
+            let Source::Voice(user) = source else {
+                return true;
+            };
+            if *talking {
+                (self.notify)(AudioEvent::Talking {
+                    user: Some(*user),
+                    on: false,
+                });
+            }
+            false
+        });
     }
 
     fn hear(&mut self, source: Source, heard: Heard) {
@@ -424,33 +490,30 @@ impl Worker {
     }
 
     fn check_devices(&mut self) {
-        if self.settings.listen {
-            self.check_input();
+        if self.settings.listen
+            && let Some(event) = self.input.check(
+                Input::is_broken,
+                || Input::open(self.settings.input.as_deref()),
+                AudioEvent::InputFailed,
+                AudioEvent::InputRecovered,
+            )
+        {
+            (self.notify)(event);
         }
-        let id = self.settings.output.as_deref();
-        let result = self.output.check(Output::is_broken, || Output::open(id));
-        let error = result.err().map(|error| error.to_string());
-        if error.is_some() && error != self.output_error {
-            (self.notify)(AudioEvent::OutputFailed(error.clone().unwrap_or_default()));
-        }
-        if error.is_some() || self.output.device.is_some() {
-            self.output_error = error;
-        }
-    }
-
-    fn check_input(&mut self) {
-        let id = self.settings.input.as_deref();
-        let result = self.input.check(Input::is_broken, || Input::open(id));
-        let error = result.err().map(|error| error.to_string());
-        if error.is_some() && error != self.input_error {
-            (self.notify)(AudioEvent::InputFailed(error.clone().unwrap_or_default()));
-        }
-        if error.is_some() || self.input.device.is_some() {
-            self.input_error = error;
+        if let Some(event) = self.output.check(
+            Output::is_broken,
+            || Output::open(self.settings.output.as_deref()),
+            AudioEvent::OutputFailed,
+            AudioEvent::OutputRecovered,
+        ) {
+            (self.notify)(event);
         }
     }
 
     fn play(&mut self) {
+        if self.frames.as_ref().is_some_and(UnboundedSender::is_closed) {
+            self.disconnect();
+        }
         while self.output.device.as_ref().is_some_and(Output::wants_more) {
             let block = self.speak();
             if let Some(output) = &mut self.output.device {
@@ -526,9 +589,23 @@ impl Worker {
         mixed
     }
 
-    fn record(&mut self) {
+    fn record(&mut self, commands: &Receiver<Command>) {
         while let Some(block) = self.input.device.as_mut().and_then(Input::take) {
-            self.capture(&block);
+            while let Ok(command) = commands.try_recv() {
+                self.obey(command);
+            }
+            if self
+                .input
+                .device
+                .as_ref()
+                .is_some_and(|input| input.current(&block))
+            {
+                self.capture(&block.samples);
+            } else if self.recorder.is_some() {
+                let clean = self.clean(&block.samples);
+                self.add_recording(&clean);
+                self.reset_processing = true;
+            }
         }
     }
 
@@ -547,16 +624,30 @@ impl Worker {
         clean
     }
 
-    fn capture(&mut self, block: &[f32; BLOCK]) {
-        let clean = self.clean(block);
+    fn add_recording(&mut self, clean: &[f32; BLOCK]) {
         if let Some(recorder) = &mut self.recorder
-            && let Some(level) = recorder.add(&clean)
+            && let Some(level) = recorder.add(clean)
         {
             (self.notify)(AudioEvent::Recording {
                 seconds: recorder.seconds(),
                 level,
             });
         }
+    }
+
+    fn capture(&mut self, block: &[f32; BLOCK]) {
+        if std::mem::take(&mut self.reset_processing) {
+            self.processing = processing(&self.settings);
+        }
+        let clean = if self.settings.gate() == Gate::Closed
+            && self.rehearsal.is_none()
+            && self.recorder.is_none()
+        {
+            [0.0; BLOCK]
+        } else {
+            self.clean(block)
+        };
+        self.add_recording(&clean);
         if let Some(rehearsal) = &mut self.rehearsal {
             rehearsal.add(block, &clean, self.settings.threshold);
             if self.metered.elapsed() >= METER {
@@ -567,16 +658,17 @@ impl Worker {
                 });
             }
         }
-        let gate = Gate {
-            muted: self.settings.muted || self.settings.deafened || self.rehearsal.is_some(),
-            threshold: self.settings.threshold,
-        };
         let frames = self.frames.as_ref();
-        self.microphone.process(&clean, &gate, |frame| {
-            if let Some(frames) = frames {
-                let _ = frames.send(frame);
-            }
-        });
+        self.microphone
+            .process(&clean, self.settings.threshold, |frame| {
+                if let Some(frames) = frames {
+                    let _ = frames.send(frame);
+                }
+            });
+        self.update_talking();
+    }
+
+    fn update_talking(&mut self) {
         let talking = self.microphone.is_open();
         if talking != self.talking {
             self.talking = talking;

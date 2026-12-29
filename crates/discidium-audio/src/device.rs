@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
-    SupportedBufferSize, SupportedStreamConfig,
+    StreamInstant, SupportedBufferSize, SupportedStreamConfig,
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use tracing::{info, warn};
@@ -109,9 +109,15 @@ fn failed(flag: &Arc<AtomicBool>, what: &'static str) -> impl FnMut(cpal::Error)
     }
 }
 
+pub struct Captured {
+    pub samples: [f32; BLOCK],
+    start: StreamInstant,
+}
+
 pub struct Input {
-    _stream: Stream,
-    samples: Consumer<f32>,
+    stream: Stream,
+    samples: Consumer<Captured>,
+    since: StreamInstant,
     broken: Arc<AtomicBool>,
 }
 
@@ -126,7 +132,7 @@ impl Input {
             device.supported_input_configs()?,
         );
         info!(device = %device, ?config, "opening the microphone");
-        let (producer, samples) = RingBuffer::new(RING);
+        let (producer, samples) = RingBuffer::new(RING / BLOCK);
         let broken = Arc::new(AtomicBool::new(false));
         let format = config.sample_format();
         let stream = if format == SampleFormat::F32 {
@@ -142,7 +148,8 @@ impl Input {
         }?;
         stream.play()?;
         Ok(Self {
-            _stream: stream,
+            stream,
+            since: StreamInstant::ZERO,
             samples,
             broken,
         })
@@ -152,17 +159,23 @@ impl Input {
         self.broken.load(Ordering::Relaxed)
     }
 
-    pub fn take(&mut self) -> Option<[f32; BLOCK]> {
-        let mut block = [0.0; BLOCK];
-        self.samples.pop_entire_slice(&mut block).ok()?;
-        Some(block)
+    pub fn mark(&mut self) {
+        self.since = self.stream.now();
+    }
+
+    pub fn current(&self, block: &Captured) -> bool {
+        block.start >= self.since
+    }
+
+    pub fn take(&mut self) -> Option<Captured> {
+        self.samples.pop().ok()
     }
 }
 
 fn record<T>(
     device: &Device,
     config: &SupportedStreamConfig,
-    mut samples: Producer<f32>,
+    mut samples: Producer<Captured>,
     broken: &Arc<AtomicBool>,
 ) -> Result<Stream, Error>
 where
@@ -170,20 +183,64 @@ where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels()).max(1);
-    let mut resampler = Resampler::<1>::new(config.sample_rate(), RATE);
+    let mut capture = Capture::new(config.sample_rate());
     Ok(device.build_input_stream(
         configure(config),
-        move |data: &[T], _| {
+        move |data: &[T], info| {
             for frame in data.chunks_exact(channels) {
                 let sum: f32 = frame.iter().map(|sample| f32::from_sample(*sample)).sum();
-                resampler.feed([sum / channels as f32], |[sample]| {
-                    let _ = samples.push(sample);
-                });
+                capture.feed(
+                    sum / channels as f32,
+                    info.timestamp().capture,
+                    &mut samples,
+                );
             }
         },
         failed(broken, "microphone"),
         None,
     )?)
+}
+
+struct Capture {
+    resampler: Resampler<1>,
+    history: [StreamInstant; 3],
+    block: Captured,
+    filled: usize,
+}
+
+impl Capture {
+    const fn new(rate: u32) -> Self {
+        Self {
+            resampler: Resampler::new(rate, RATE),
+            history: [StreamInstant::ZERO; 3],
+            block: Captured {
+                samples: [0.0; BLOCK],
+                start: StreamInstant::ZERO,
+            },
+            filled: 0,
+        }
+    }
+
+    fn feed(&mut self, sample: f32, time: StreamInstant, samples: &mut Producer<Captured>) {
+        let [oldest, b, c] = self.history;
+        self.history = [b, c, time];
+        self.resampler.feed([sample], |[sample]| {
+            if self.filled == 0 {
+                self.block.start = oldest;
+            }
+            if let Some(slot) = self.block.samples.get_mut(self.filled) {
+                *slot = sample;
+                self.filled += 1;
+            }
+            if self.filled == BLOCK {
+                let _ = samples.push(Captured {
+                    samples: self.block.samples,
+                    start: self.block.start,
+                });
+                self.filled = 0;
+            }
+        });
+    }
 }
 
 pub struct Output {
@@ -301,3 +358,6 @@ fn write_frame<T: Sample + FromSample<f32>>(frame: &mut [T], left: f32, right: f
         [] => {}
     }
 }
+
+#[cfg(test)]
+mod tests;

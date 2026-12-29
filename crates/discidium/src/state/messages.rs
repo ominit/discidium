@@ -363,6 +363,16 @@ impl State {
         }
     }
 
+    pub fn reload_pins(&mut self) {
+        if let Some(client) = self.client()
+            && client.online()
+            && client.pins_open()
+            && let Some(channel) = client.channel
+        {
+            client.session.load_pins(channel);
+        }
+    }
+
     pub fn retry(&mut self, message: MessageId) {
         if !self.can_submit() {
             return;

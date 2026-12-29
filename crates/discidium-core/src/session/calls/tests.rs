@@ -280,18 +280,18 @@ async fn a_new_session_rejoins_the_call() {
         .dispatches()
         .find(|dispatch| dispatch["t"] == "READY")
         .unwrap();
+    fake.hold_joins();
     fake.dispatch("READY", ready["d"].clone());
-    until(&mut events, || {
-        session
-            .call()
-            .is_some_and(|call| call.status == Status::Connecting)
-    })
-    .await;
     assert!(
         fake.wait_until(WAIT, |fake| voice_states(fake).len() == 2)
             .await
     );
     assert_eq!(voice_states(&fake)[1]["channel_id"], "5000");
+    assert_eq!(session.call().unwrap().status, Status::Connecting);
+    assert!(!*session.shared.line.in_call.borrow());
+    fake.release_joins();
+    joined(&session, &mut events).await;
+    assert!(*session.shared.line.in_call.borrow());
 }
 
 #[tokio::test]

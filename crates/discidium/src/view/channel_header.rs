@@ -2,11 +2,12 @@ use discidium_core::model::Status;
 use rune::{Cursor, El, Tx, el, icon, row, text, text_input};
 
 use super::controls::{Face, face, icon_button};
+use super::members;
 use super::sidebar::channel_icon;
 use crate::icons;
 use crate::palette::{Palette, SMALL, TITLE};
 use crate::snapshot::{ChannelLook, ChannelView};
-use crate::state::{ClientScreen, Pressed, State};
+use crate::state::{ClientScreen, Pressed, SidePanel, State};
 
 fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
     let name = text(channel.title.as_str())
@@ -19,6 +20,8 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
         let image = person.avatar.as_deref().and_then(|url| s.images.get(url));
         return super::prefetch(row(), super::Destination::Profile(id))
             .key("header-person")
+            .shrink()
+            .min_w(0.0)
             .h(36.0)
             .px(6.0)
             .gap(10.0)
@@ -41,7 +44,8 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
                 p.chat,
                 p,
             ))
-            .child(name);
+            .child(name.shrink().min_w(0.0))
+            .children(person.bot.then(|| super::controls::app_tag(p)));
     }
     let mut line = row().gap(8.0).pl(8.0).center_y().shrink().min_w(0.0);
     if let Some((parent, label)) = &channel.parent {
@@ -70,7 +74,13 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
         .child(name)
 }
 
-pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+pub(super) fn view(
+    s: &State,
+    client: &ClientScreen,
+    channel: &ChannelView,
+    width: f32,
+    p: &Palette,
+) -> El {
     let mut header = row()
         .key("chat-header")
         .w_full()
@@ -81,6 +91,13 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
         .child(title(s, channel, p));
+    if matches!(client.panel, Some(SidePanel::Members)) {
+        header = header.on_layout(|s: &mut State, [_, _, width, _]| {
+            if !members::narrow(width) {
+                s.dismiss_narrow_members();
+            }
+        });
+    }
     let detail = channel.topic.clone().or_else(|| {
         channel
             .person
@@ -88,7 +105,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
             .filter(|person| person.status != Status::Unknown)
             .map(|person| person.username.clone())
     });
-    header = match detail {
+    header = match detail.filter(|_| width >= 520.0) {
         Some(detail) => header.child(el().size(1.0, 20.0).fill(p.outline)).child(
             text(detail.replace('\n', " "))
                 .font(SMALL)
@@ -120,12 +137,12 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
             .on_press(|s: &mut State| s.toggle_pins()),
     );
     if client.snapshot.members.count() > 0 {
-        let shown =
-            s.settings.show_members && client.search.is_none() && client.snapshot.pins.is_none();
+        let narrow = members::narrow(width);
+        let shown = members::shown(s, client, width);
         header = header.child(
             icon_button(
                 "toggle-members",
-                if s.settings.show_members {
+                if shown {
                     "Hide members"
                 } else {
                     "Show members"
@@ -134,14 +151,13 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
                 32.0,
                 p,
             )
+            .checked(shown)
             .fill(if shown {
                 p.selected
             } else {
                 rune::Color::TRANSPARENT
             })
-            .on_press(|s: &mut State| {
-                s.change_settings(|settings| settings.show_members = !settings.show_members)
-            }),
+            .on_press(move |s: &mut State| s.set_members_visible(!shown, narrow)),
         );
     }
     if client.session.capabilities().search && channel.look != ChannelLook::Forum {
@@ -149,7 +165,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &
             row()
                 .key("search-box")
                 .h(30.0)
-                .w(190.0)
+                .w((width - 280.0).clamp(120.0, 190.0))
                 .px(10.0)
                 .gap(6.0)
                 .center_y()

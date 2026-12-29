@@ -31,7 +31,7 @@ struct Pins {
 
 #[derive(Deserialize)]
 struct Pin {
-    message: Value,
+    message: Message,
 }
 
 impl Session {
@@ -223,32 +223,27 @@ impl Session {
         if !first_load {
             return;
         }
+        self.shared.cache_mut().start_pins(channel);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
-            match shared.request(Endpoint::GetPins { channel }).await {
-                Ok(response) => {
-                    let pins: Vec<Message> = serde_json::from_str::<Pins>(&response.body)
-                        .map(|pins| pins.items)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(|pin| serde_json::from_value(pin.message).ok())
-                        .collect();
-                    shared.cache_mut().set_pins(channel, pins);
+            let result = shared
+                .request(Endpoint::GetPins { channel })
+                .await
+                .and_then(|response| response.json::<Pins>().map_err(Error::from));
+            match result {
+                Ok(pins) => {
+                    let messages = pins.items.into_iter().map(|pin| pin.message).collect();
+                    shared.cache_mut().set_pins(channel, messages);
                 }
                 Err(error) => {
-                    let mut cache = shared.cache_mut();
-                    if cache.pins(channel).is_none()
-                        || matches!(
-                            error,
-                            Error::Http(discidium_http::Error::Api {
-                                status: 403 | 404,
-                                ..
-                            })
-                        )
-                    {
-                        cache.set_pins(channel, Vec::new());
-                    }
-                    drop(cache);
+                    let lost_access = matches!(
+                        error,
+                        Error::Http(discidium_http::Error::Api {
+                            status: 403 | 404,
+                            ..
+                        })
+                    );
+                    shared.cache_mut().fail_pins(channel, lost_access);
                     shared.publish(&ClientEvent::RequestFailed {
                         action: "load the pinned messages".to_owned(),
                         error: error.to_string(),

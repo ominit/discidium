@@ -14,19 +14,25 @@ use crate::icons;
 use crate::images::Images;
 use crate::markdown::render_with;
 use crate::palette::{BODY, HEADLINE, Palette, SMALL_STRONG};
-use crate::snapshot::{CacheNames, ChannelLook, ChannelView};
+use crate::snapshot::{CacheNames, ChannelLook, ChannelView, ListStatus};
 use crate::state::{ClientScreen, State};
 
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let pane = pane().h_full();
     if let Some(forum) = &channel.forum {
-        if !forum.loaded && !client.online() && forum.posts.is_empty() {
+        if !client.online()
+            && forum.posts.rows.is_empty()
+            && forum.posts.status != ListStatus::Loaded
+        {
             return pane.child(offline(p));
         }
-        return pane.child(super::forum::view(channel.id, forum, p));
+        return pane.child(super::forum::view(channel.id, forum, client.online(), p));
     }
-    let pane = pane.on_layout(|s: &mut State, [_, _, width, height]| {
+    let pane = pane.on_layout_tx(|s: &mut State, [_, _, width, height], tx: &mut Tx| {
         s.measure_room(width, height);
+        if s.call_here().is_none() {
+            tx.live_only();
+        }
     });
     pane.children(super::private_call::stage(s, client, channel, p))
         .child(messages(client, channel, p))

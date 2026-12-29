@@ -14,10 +14,17 @@ fn dispatch(cache: &mut Cache, frame: &str) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn ready(mut data: Value) -> String {
+fn ready(data: Value) -> String {
+    ready_for(data, 1)
+}
+
+fn ready_for(mut data: Value, user: u64) -> String {
     if let Value::Object(fields) = &mut data {
         fields.insert("session_id".into(), json!("demo"));
-        fields.insert("user".into(), json!({"id": "1", "username": "me"}));
+        fields.insert(
+            "user".into(),
+            json!({"id": user.to_string(), "username": "me"}),
+        );
     }
     json!({"op": 0, "s": 1, "t": "READY", "d": data}).to_string()
 }
@@ -32,7 +39,7 @@ fn load_200_servers() {
     load_account(200);
 }
 
-fn account_frame(servers: u16) -> String {
+fn account_frame(servers: u16, account: u64) -> String {
     let mut guilds = Vec::new();
     let mut members = Vec::new();
     let mut reads = Vec::new();
@@ -51,7 +58,7 @@ fn account_frame(servers: u16) -> String {
             "id": id.to_string(), "properties": {"name": format!("Server {id}")},
             "channels": channels, "roles": [{"id": id.to_string(), "permissions": "1024"}]
         }));
-        members.push(json!([{"user_id": "1", "roles": []}]));
+        members.push(json!([{"user_id": account.to_string(), "roles": []}]));
         settings.push(json!({"guild_id": id.to_string(), "muted": id % 4 == 0}));
     }
     let mut users = Vec::new();
@@ -64,14 +71,17 @@ fn account_frame(servers: u16) -> String {
             "recipient_ids": [user]
         }));
     }
-    ready(json!({
-        "guilds": guilds, "merged_members": members, "users": users, "private_channels": dms,
-        "read_state": {"entries": reads}, "user_guild_settings": {"entries": settings}
-    }))
+    ready_for(
+        json!({
+            "guilds": guilds, "merged_members": members, "users": users, "private_channels": dms,
+            "read_state": {"entries": reads}, "user_guild_settings": {"entries": settings}
+        }),
+        account,
+    )
 }
 
 fn load_account(servers: u16) {
-    let frame = account_frame(servers);
+    let frame = account_frame(servers, 1);
     let mut cache = Cache::default();
     let (rail, conversations) = section(|| {
         let result = dispatch(&mut cache, &frame);
@@ -99,19 +109,78 @@ fn load_account(servers: u16) {
 }
 
 fn populated_account() -> Result<Cache, Box<dyn std::error::Error>> {
+    populated_for(1, 1)
+}
+
+fn populated_for(user: u64, per_guild: u64) -> Result<Cache, Box<dyn std::error::Error>> {
     let mut cache = Cache::default();
-    dispatch(&mut cache, &account_frame(100))?;
-    for guild in 100..200 {
-        let channel = ChannelId::new(guild * 100);
+    dispatch(&mut cache, &account_frame(100, user))?;
+    fill_history(&mut cache, user, 0..per_guild)?;
+    Ok(cache)
+}
+
+fn fill_history(
+    cache: &mut Cache,
+    user: u64,
+    offsets: std::ops::Range<u64>,
+) -> Result<(), serde_json::Error> {
+    for number in
+        (100..200).flat_map(|guild| offsets.clone().map(move |offset| guild * 100 + offset))
+    {
+        let channel = ChannelId::new(number);
         let mut page = Vec::with_capacity(50);
         for i in 0..50 {
-            let mut row: Message = serde_json::from_value(message(guild * 1000 + i))?;
+            let mut row: Message =
+                serde_json::from_value(message(user * 10_000_000 + number * 100 + i))?;
             row.channel_id = channel;
             page.push(row);
         }
         cache.merge_history(channel, page, false);
     }
-    Ok(cache)
+    Ok(())
+}
+
+#[test]
+fn retain_three_hundred_channels() {
+    let mut cache = populated_for(1, 0).unwrap();
+    section(|| fill_history(&mut cache, 1, 0..3).unwrap());
+    for guild in 100..200 {
+        for offset in 0..3 {
+            let channel = ChannelId::new(guild * 100 + offset);
+            let history = cache.messages(channel).unwrap();
+            assert_eq!(history.entries().len(), 50);
+            assert!(
+                history
+                    .entries()
+                    .iter()
+                    .all(|row| row.message.channel_id == channel)
+            );
+        }
+        assert!(cache.messages(ChannelId::new(guild * 100 + 3)).is_none());
+    }
+}
+
+#[test]
+fn switch_warm_account_caches() {
+    let mut current = populated_account().unwrap();
+    let mut parked = populated_for(2, 1).unwrap().offline_snapshot().unwrap();
+    let channel = ChannelId::new(10000);
+    section(|| {
+        for next in [2, 1, 2, 1] {
+            let old = current.offline_snapshot().unwrap();
+            current = Cache::from_snapshot(parked, UserId::new(next)).unwrap();
+            parked = old;
+            assert_eq!(current.rail().len(), 100);
+            assert_eq!(current.private_channels().len(), 300);
+            let history = current.messages(channel).unwrap();
+            assert_eq!(history.entries().len(), 50);
+            assert_eq!(
+                history.entries()[0].message.id.get(),
+                next * 10_000_000 + 1_000_000
+            );
+        }
+    });
+    assert_eq!(current.me().unwrap().id, UserId::new(1));
 }
 
 #[test]

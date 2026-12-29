@@ -89,6 +89,9 @@ fn full_screen_opens_and_escape_closes_it() {
     h.frames_until(|rt| playing(rt, Feed::Stream(GRACE)));
     h.click("full-screen-stream-1002");
     h.frames_until(|rt| rt.find("full-screen").is_some());
+    h.change(|state| state.scroll_tile(Feed::Stream(GRACE), false));
+    h.rt.frame(0.0);
+    assert!(playing(&h.rt, Feed::Stream(GRACE)));
     press(&mut h, Key::Escape);
     h.frames_until(|rt| rt.find("full-screen").is_none());
     assert!(playing(&h.rt, Feed::Stream(GRACE)));

@@ -181,6 +181,11 @@ struct ReadMark {
     flags: Option<u8>,
 }
 
+enum PinUpdate {
+    Needed,
+    Failed,
+}
+
 #[derive(Default)]
 pub struct Cache {
     me: Option<User>,
@@ -213,6 +218,7 @@ pub struct Cache {
     channel_alerts: BTreeMap<ChannelId, u8>,
     forums: forums::Forums,
     pins: BTreeMap<ChannelId, Vec<Message>>,
+    pin_updates: BTreeMap<ChannelId, PinUpdate>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
     calls: calls::Calls,
     relationships: BTreeMap<UserId, discidium_model::RelationshipKind>,
@@ -543,7 +549,8 @@ impl Cache {
             }
             Event::GuildSettingsUpdate(settings) => self.apply_guild_settings(settings),
             Event::ChannelPinsUpdate(update) => {
-                self.pins.remove(&update.channel_id);
+                self.pin_updates
+                    .insert(update.channel_id, PinUpdate::Needed);
             }
             Event::RecipientAdd(change) => {
                 self.users.insert(change.user.id, change.user.clone());
@@ -601,6 +608,7 @@ impl Cache {
             }
             Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
             Event::MessageUpdate(update) => {
+                self.record_update(update);
                 if let Some(entry) = self
                     .messages
                     .get_mut(&update.channel_id)
@@ -807,6 +815,29 @@ impl Cache {
 
     pub fn pins(&self, channel: ChannelId) -> Option<&[Message]> {
         self.pins.get(&channel).map(Vec::as_slice)
+    }
+
+    pub fn pins_need_refresh(&self, channel: ChannelId) -> bool {
+        matches!(self.pin_updates.get(&channel), Some(PinUpdate::Needed))
+    }
+
+    pub fn pins_failed(&self, channel: ChannelId) -> bool {
+        matches!(self.pin_updates.get(&channel), Some(PinUpdate::Failed))
+    }
+
+    pub(crate) fn start_pins(&mut self, channel: ChannelId) {
+        if matches!(self.pin_updates.remove(&channel), Some(PinUpdate::Failed)) {
+            self.activity_version = self.activity_version.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn fail_pins(&mut self, channel: ChannelId, lost_access: bool) {
+        self.pin_updates.insert(channel, PinUpdate::Failed);
+        if lost_access && self.pins.remove(&channel).is_some() {
+            self.version = self.version.wrapping_add(1);
+        } else {
+            self.activity_version = self.activity_version.wrapping_add(1);
+        }
     }
 
     pub fn commands(&self, channel: ChannelId) -> impl Iterator<Item = &AppCommand> {
@@ -1085,6 +1116,7 @@ impl Cache {
                 self.take_preview(channel);
                 self.messages.remove(&channel);
                 self.pins.remove(&channel);
+                self.pin_updates.remove(&channel);
                 self.forget_unsent_in(channel);
             }
         }
@@ -1127,6 +1159,7 @@ impl Cache {
         self.take_preview(id);
         self.messages.remove(&id);
         self.pins.remove(&id);
+        self.pin_updates.remove(&id);
         self.forget_unsent_in(id);
         self.joined_threads.remove(&id);
         self.clear_reply(id);
@@ -1153,6 +1186,29 @@ impl Cache {
     }
 
     fn insert_message(&mut self, message: Message) {
+        let known = self
+            .messages
+            .get(&message.channel_id)
+            .is_some_and(|history| {
+                history
+                    .entries
+                    .back()
+                    .is_some_and(|entry| entry.message.id >= message.id)
+                    && history
+                        .get(message.id)
+                        .is_some_and(|entry| entry.state == MessageState::Sent)
+            });
+        if let Some(nonce) = message.nonce_str().and_then(|nonce| nonce.parse().ok()) {
+            self.take_unsent(nonce);
+        }
+        if known
+            && self
+                .channel(message.channel_id)
+                .and_then(|channel| channel.last_message_id)
+                .is_some_and(|last| last >= message.id)
+        {
+            return;
+        }
         self.open_bot_dm(&message);
         self.remember_author(&message);
         self.note_read_state(&message);
@@ -1170,10 +1226,10 @@ impl Cache {
         if let Some(typers) = self.typing.get_mut(&message.channel_id) {
             typers.retain(|(id, _)| *id != message.author.id);
         }
-        self.note_reply(&message);
-        if let Some(nonce) = message.nonce_str().and_then(|nonce| nonce.parse().ok()) {
-            self.take_unsent(nonce);
+        if known {
+            return;
         }
+        self.note_reply(&message);
         let messages = self.messages.entry(message.channel_id).or_default();
         let newest = messages.entries.back().map(|entry| entry.message.id);
         if messages.detached && newest.is_some_and(|newest| message.id > newest) {
@@ -1233,7 +1289,7 @@ mod recent;
 mod roles;
 mod sessions;
 pub(crate) use reactions::ReactorQuery;
-pub use roles::Step;
+pub use roles::RoleMove;
 mod relationships;
 mod servers;
 pub use servers::{Bans, Listing};

@@ -6,6 +6,8 @@ use serde_json::json;
 use super::*;
 use crate::MessageState;
 
+mod network;
+
 pub const WAIT: Duration = Duration::from_secs(5);
 
 pub fn config(fake: &FakeDiscord, kind: AccountKind) -> SessionConfig {

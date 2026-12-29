@@ -202,6 +202,18 @@ impl Dave {
             .ok()
     }
 
+    pub fn encrypt_video(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+        let session = self
+            .session
+            .as_mut()
+            .filter(|session| session.can_encrypt())?;
+        session
+            .encrypt(MediaType::VIDEO, davey::Codec::VP8, frame)
+            .map(std::borrow::Cow::into_owned)
+            .inspect_err(|error| debug!(%error, "outgoing video not encrypted"))
+            .ok()
+    }
+
     pub fn decrypt(&mut self, user: UserId, frame: &[u8]) -> Option<Vec<u8>> {
         self.session
             .as_mut()?

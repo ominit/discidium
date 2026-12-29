@@ -7,14 +7,18 @@ use crate::plugins::DND_IDLE;
 
 mod accounts;
 mod bots;
+mod broadcast;
 mod call_screen;
 mod calls;
 mod channels;
 mod chat_images;
+mod gallery;
 mod game_dock;
 mod guilds;
+mod history;
 mod images;
 mod last_place;
+mod loading;
 mod login;
 mod members;
 mod mentions;
@@ -35,12 +39,15 @@ mod reading;
 mod rejoin;
 mod screens;
 mod servers;
+mod shortcuts;
 mod sound;
 mod spelling;
+mod talk;
 mod unsent;
 mod updating;
 mod user_card;
 mod video;
+mod visual;
 mod voice;
 mod votes;
 
@@ -520,11 +527,7 @@ fn the_switcher_jumps_to_a_channel() {
     h.frames_until(connected);
     h.rt.key(KeyEvent {
         key: Key::Command('k'),
-        mods: Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
+        mods: Mods::CMD,
     });
     h.rt.frame(0.0);
     assert!(h.rt.find("switcher-input").is_some());
@@ -2009,7 +2012,7 @@ fn recent_mentions_open_from_anywhere_and_jump() {
         Some(ChannelId::new(2101))
     );
     h.click("open-mentions");
-    assert!(h.state().client().unwrap().search.is_none());
+    assert!(h.state().client().unwrap().search().is_none());
 }
 
 #[test]

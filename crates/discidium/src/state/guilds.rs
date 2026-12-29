@@ -1,14 +1,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use discidium_core::Step;
+use discidium_core::RoleMove;
 use discidium_core::http::{ServerRequest, image_data};
 use discidium_core::model::{GuildId, Permissions, Role, RoleId};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use serde_json::{Map, Value, json};
 
 use super::password_login::focused;
-use super::servers::{Dialog, ServerTab, written};
+use super::servers::{Dialog, Page, ServerTab, written};
 use super::{ClientScreen, Inbox, State};
 
 pub const ICON_PT: f32 = 80.0;
@@ -73,6 +73,51 @@ pub struct RoleEditor {
     pub hoist: bool,
     pub mentionable: bool,
     pub permissions: Permissions,
+}
+
+pub(super) struct RoleDraft {
+    name: Option<String>,
+    color: Option<String>,
+    hoist: Option<bool>,
+    mentionable: Option<bool>,
+    permissions: Permissions,
+    changed_bits: u64,
+}
+
+impl RoleDraft {
+    fn take(editor: &RoleEditor, role: &Role) -> Option<Self> {
+        let name = (editor.name.text != role.name).then(|| editor.name.text.clone());
+        let color = (editor.color.text != hex(role.color)).then(|| editor.color.text.clone());
+        let hoist = (editor.hoist != role.hoist).then_some(editor.hoist);
+        let mentionable = (editor.mentionable != role.mentionable).then_some(editor.mentionable);
+        let changed_bits = editor.permissions.0 ^ role.permissions.0;
+        (name.is_some()
+            || color.is_some()
+            || hoist.is_some()
+            || mentionable.is_some()
+            || changed_bits != 0)
+            .then_some(Self {
+                name,
+                color,
+                hoist,
+                mentionable,
+                permissions: editor.permissions,
+                changed_bits,
+            })
+    }
+
+    fn restore(self, editor: &mut RoleEditor) {
+        if let Some(name) = self.name {
+            editor.name = TextEdit::new(name);
+        }
+        if let Some(color) = self.color {
+            editor.color = TextEdit::new(color);
+        }
+        editor.hoist = self.hoist.unwrap_or(editor.hoist);
+        editor.mentionable = self.mentionable.unwrap_or(editor.mentionable);
+        editor.permissions.0 =
+            (editor.permissions.0 & !self.changed_bits) | (self.permissions.0 & self.changed_bits);
+    }
 }
 
 pub fn hex(color: u32) -> String {
@@ -349,30 +394,68 @@ impl State {
         }
     }
 
-    pub fn step_role(&mut self, guild: GuildId, role: RoleId, step: Step) {
+    pub fn hover_role(&mut self, target: Option<(RoleId, RoleId)>) {
+        if let Some(client) = self.client_mut() {
+            client.manage.role_drop = target;
+        }
+    }
+
+    pub fn move_role(&mut self, guild: GuildId, role: RoleId, destination: RoleMove) {
         let Some(client) = self.client_mut() else {
             return;
         };
-        let places = client.session.cache().step_role(guild, role, step);
+        if client.manage.page != Some(Page::Server(guild, ServerTab::Roles))
+            || client.manage.dialog.is_some()
+            || client.manage.busy.is_some()
+        {
+            return;
+        }
+        let places = client
+            .session
+            .cache()
+            .role_positions(guild, role, destination);
         if !places.is_empty() {
-            client.manage.error = None;
-            client
-                .session
-                .manage(ServerRequest::ArrangeRoles { guild, places }, None);
+            client.run(ServerRequest::ArrangeRoles { guild, places }, None);
         }
     }
 }
 
 impl ClientScreen {
     pub(super) fn edit_role(&mut self, guild: GuildId, role: RoleId) {
+        let target = (guild, role);
+        if self
+            .manage
+            .role
+            .as_ref()
+            .is_some_and(|open| (open.guild, open.role) == target)
+        {
+            return;
+        }
         let cache = self.session.cache();
-        let editor = cache
+        let Some(mut editor) = cache
             .roles(guild)
             .into_iter()
             .find(|known| known.id == role)
-            .map(|known| RoleEditor::new(guild, known));
+            .map(|known| RoleEditor::new(guild, known))
+        else {
+            return;
+        };
+        if let Some(previous) = self.manage.role.take() {
+            let key = (previous.guild, previous.role);
+            if let Some(known) = cache
+                .roles(key.0)
+                .into_iter()
+                .find(|known| known.id == key.1)
+                && let Some(draft) = RoleDraft::take(&previous, known)
+            {
+                self.manage.role_drafts.insert(key, draft);
+            }
+        }
         drop(cache);
-        self.manage.role = editor;
+        if let Some(draft) = self.manage.role_drafts.remove(&target) {
+            draft.restore(&mut editor);
+        }
+        self.manage.role = Some(editor);
     }
 
     pub(super) fn open_editor(&mut self, guild: GuildId, tab: ServerTab) {

@@ -25,7 +25,7 @@ const ROLES: usize = 12;
 #[derive(Clone, Copy)]
 pub struct Around {
     pub short: bool,
-    pub members_left: Option<f32>,
+    pub members: Option<[f32; 4]>,
     pub caret: Option<[f32; 4]>,
 }
 
@@ -95,10 +95,16 @@ fn volume(s: &State, client: &ClientScreen, profile: &ProfileView) -> Option<u16
 }
 
 fn place(card: El, from: &Origin, around: Around) -> Option<El> {
-    let placed = match (from, around.members_left) {
-        (Origin::MemberList(Pressed([_, top, ..])), Some(left)) => card
-            .anchored_rect_fit([left, *top, 0.0, 0.0], Side::Left, Align::Start, GAP)
-            .anchored_flip(false),
+    let placed = match (from, around.members) {
+        (Origin::MemberList(Pressed([_, top, ..])), Some([left, _, width, _])) => {
+            let (edge, side) = if left < WIDTH + GAP {
+                (left + width, Side::Right)
+            } else {
+                (left, Side::Left)
+            };
+            card.anchored_rect_fit([edge, *top, 0.0, 0.0], side, Align::Start, GAP)
+                .anchored_flip(false)
+        }
         (Origin::Pressed(Pressed(rect)) | Origin::MemberList(Pressed(rect)), _) => {
             card.anchored_rect_fit(*rect, Side::Right, Align::Start, GAP)
         }

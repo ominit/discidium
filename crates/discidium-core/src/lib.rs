@@ -15,7 +15,7 @@ pub use cache::{
     ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, Bans, BotAccess, Cache, ChannelEntry, ChannelMove,
     ChannelPowers, FileSource, GuildInfo, KeptEmojiUses, Listing, MemberCounts, MemberPowers,
     MessageEntry, MessageState, Messages, OfflineSnapshot, OngoingCall, Outgoing, OutgoingFile,
-    RailEntry, ServerPowers, Step, Unsent, VoiceClip,
+    RailEntry, RoleMove, ServerPowers, Unsent, VoiceClip,
 };
 pub use commands::{AppCommand, CommandOption, OptionKind};
 pub use discidium_gateway as gateway;

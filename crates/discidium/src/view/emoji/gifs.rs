@@ -42,7 +42,8 @@ fn picture(
         .cursor(Cursor::Pointer)
         .role("button")
         .label(label.to_owned())
-        .on_visible(move |s: &mut State, visible, _tx| {
+        .on_visible(move |s: &mut State, visible, tx| {
+            tx.live_only();
             if visible {
                 s.images.request(&wanted, size);
             }
@@ -70,7 +71,8 @@ fn category(key: &str, name: &str, image: Option<&str>, images: &Images, p: &Pal
         .role("button")
         .label(name.to_owned())
         .focusable(true)
-        .on_visible(move |s: &mut State, visible, _tx| {
+        .on_visible(move |s: &mut State, visible, tx| {
+            tx.live_only();
             if visible && let Some(url) = &wanted {
                 s.images.request(url, GIF_WIDTH);
             }

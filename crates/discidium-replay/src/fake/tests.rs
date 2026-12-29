@@ -13,7 +13,9 @@ fn recording() -> Recording {
                 payload: json!({"op": 10, "d": {"heartbeat_interval": 1}}),
             },
             Entry::GatewayReceived {
-                payload: json!({"op": 0, "s": 7, "t": "READY", "d": {"session_id": "s"}}),
+                payload: json!({"op": 0, "s": 7, "t": "READY", "d": {
+                    "session_id": "s", "resume_gateway_url":"wss://recorded.invalid"
+                }}),
             },
             Entry::GatewayReceived {
                 payload: json!({"op": 11}),
@@ -62,6 +64,7 @@ async fn replays_dispatches_after_identify() {
         .await
         .unwrap();
     let ready = next_json(&mut socket).await;
+    assert!(ready["d"].get("resume_gateway_url").is_none());
     assert_eq!(
         (ready["t"].as_str(), ready["s"].as_u64()),
         (Some("READY"), Some(1))

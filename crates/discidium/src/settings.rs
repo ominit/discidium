@@ -19,6 +19,8 @@ pub struct VoiceSettings {
     pub input_volume: u16,
     pub output_volume: u16,
     pub sensitivity: Option<i8>,
+    pub push_to_talk: bool,
+    pub talk_key: String,
     pub echo_cancellation: bool,
     pub noise_suppression: bool,
     pub automatic_gain: bool,
@@ -39,6 +41,8 @@ impl Default for VoiceSettings {
             input_volume: 100,
             output_volume: 100,
             sensitivity: None,
+            push_to_talk: false,
+            talk_key: "f8".to_owned(),
             echo_cancellation: true,
             noise_suppression: true,
             automatic_gain: true,
@@ -72,6 +76,7 @@ impl VoiceSettings {
             noise_suppression: self.noise_suppression,
             automatic_gain: self.automatic_gain,
             muted: self.muted,
+            push_to_talk: self.push_to_talk.then_some(false),
             deafened: self.deafened,
             volumes: shares(&self.volumes),
             stream_volumes: shares(&self.stream_volumes),
@@ -126,6 +131,7 @@ pub struct Settings {
     pub game_button: bool,
     pub picker: crate::emoji::Habits,
     pub plugins: SavedPlugins,
+    pub shortcuts: crate::state::shortcuts::Shortcuts,
     pub voice: VoiceSettings,
 }
 
@@ -154,6 +160,7 @@ impl Default for Settings {
             game_button: false,
             picker: crate::emoji::Habits::default(),
             plugins: SavedPlugins::new(),
+            shortcuts: crate::state::shortcuts::Shortcuts::default(),
             voice: VoiceSettings::default(),
         }
     }

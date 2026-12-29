@@ -2,6 +2,7 @@
   perSystem = {
     baseline,
     dictionaryPath,
+    gstreamerPath,
     lib,
     pkgs,
     runtimeLibraries,
@@ -17,6 +18,7 @@
     };
     linuxWrapperArgs = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries} \
+      --prefix GST_PLUGIN_PATH_1_0 : ${gstreamerPath} \
       --suffix DICPATH : ${dictionaryPath}
     '';
     discidium =

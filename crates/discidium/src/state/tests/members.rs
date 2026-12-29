@@ -497,3 +497,73 @@ fn device_only_updates_do_not_show_an_offline_dot() {
     assert!(indicator(&h.rt, "member-1003/", "Desktop: Online").is_some());
     assert!(indicator(&h.rt, "member-1003/", "Offline").is_none());
 }
+
+fn with_app_dm() -> Harness {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let replay = h.state().backend.replay.as_ref().unwrap();
+    replay.dispatch(
+        "CHANNEL_CREATE",
+        json!({
+            "id":"5210", "type":1, "last_message_id":"6100",
+            "recipients":[{"id":"1300","username":"Helper","bot":true}]
+        }),
+    );
+    replay.dispatch(
+        "PRESENCE_UPDATE",
+        json!({
+            "user":{"id":"1001"}, "status":"dnd", "client_status":{"desktop":"dnd"}, "activities":[]
+        }),
+    );
+    h.frames_until(|rt| {
+        rt.find("channel-5210").is_some()
+            && indicator(rt, "friend-1001/", "Do not disturb").is_some()
+    });
+    h.rt.frame(0.5);
+    h
+}
+
+#[test]
+fn the_app_badge_sits_beside_a_direct_message_name() {
+    let mut h = with_app_dm();
+    for width in [248, 180] {
+        h.change(|s| s.change_settings(|settings| settings.sidebar_width = width));
+        h.rt.frame(0.5);
+        let elements = h.rt.elements();
+        let text = |value: &str| {
+            elements
+                .iter()
+                .find(|e| {
+                    !e.exiting
+                        && e.path.contains("channel-5210/")
+                        && e.text.as_deref() == Some(value)
+                })
+                .unwrap()
+        };
+        let name = text("Helper");
+        let badge = text("APP");
+        let close = area(&h, "close-dm-5210").unwrap();
+        assert!(!badge.text_cut && badge.visible[2] == badge.rect[2]);
+        assert!(name.visible[2] >= 24.0 && name.rect[0] + name.rect[2] <= badge.rect[0]);
+        assert!(badge.rect[0] + badge.rect[2] < close[0]);
+        assert!((middle(name.rect) - middle(badge.rect)).abs() <= 1.0);
+    }
+    assert!(in_dm(&h.rt, |e| e.text.as_deref() == Some("APP")).is_empty());
+    h.click("channel-5210");
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    h.rt.frame(0.5);
+    assert!(h.rt.elements().iter().any(|e| !e.exiting
+        && e.path.contains("header-person/")
+        && e.text.as_deref() == Some("APP")
+        && !e.text_cut
+        && e.visible[2] >= e.rect[2] - 0.5));
+}
+
+#[test]
+fn an_inactive_friend_keeps_the_status_dot_without_repeating_it_in_text() {
+    let h = with_app_dm();
+    assert!(indicator(&h.rt, "friend-1001/", "Do not disturb").is_some());
+    assert!(!h.rt.elements().iter().any(|e| !e.exiting
+        && e.path.contains("friend-1001/")
+        && e.text.as_deref() == Some("Do not disturb")));
+}

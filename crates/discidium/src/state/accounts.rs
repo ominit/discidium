@@ -37,6 +37,8 @@ pub struct KnownAccount {
 pub(super) struct Kept {
     warm: Option<offline::Warm>,
     place: Address,
+    friends_tab: crate::snapshot::FriendsTab,
+    history: super::history::History,
     last_channels: BTreeMap<GuildId, ChannelId>,
     open_folders: BTreeSet<i64>,
     drafts: BTreeMap<ChannelId, Unsent>,
@@ -116,6 +118,8 @@ impl ClientScreen {
             kept: Some(Kept {
                 warm,
                 place,
+                friends_tab: self.friends_tab,
+                history: self.history,
                 last_channels: self.last_channels,
                 open_folders: self.open_folders,
                 drafts: self.drafts,
@@ -156,6 +160,8 @@ impl ClientScreen {
             }
             return;
         };
+        self.friends_tab = kept.friends_tab;
+        self.history = kept.history;
         self.last_channels = kept.last_channels;
         self.open_folders = kept.open_folders;
         self.drafts = kept.drafts;

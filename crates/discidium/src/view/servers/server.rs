@@ -1,12 +1,12 @@
-use discidium_core::Step;
-use discidium_core::model::{GuildId, Role};
+use discidium_core::RoleMove;
+use discidium_core::model::GuildId;
 use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
 
 use super::{card, footer, framed, heading, input, labeled, problem};
 use crate::format::initials;
 use crate::icons;
 use crate::images::Images;
-use crate::palette::{BODY, Palette, SMALL_STRONG};
+use crate::palette::{BODY, Palette};
 use crate::permissions::PERMISSIONS;
 use crate::state::guilds::{
     DeleteServerDialog, ICON_PT, IconChange, NewServerDialog, RoleEditor, ServerEditor, hex,
@@ -17,6 +17,8 @@ use crate::view::controls::{
     Tone, button, divider, icon_button, note, section, spinner, strong, switch,
 };
 use crate::view::{avatar, discord_color};
+
+mod order;
 
 const COLORS: [u32; 20] = [
     0x1abc9c, 0x2ecc71, 0x3498db, 0x9b59b6, 0xe91e63, 0xf1c40f, 0xe67e22, 0xe74c3c, 0x95a5a6,
@@ -179,14 +181,6 @@ pub(super) fn overview(
     )
 }
 
-fn role_name(guild: GuildId, role: &Role) -> String {
-    if role.id == guild.cast() {
-        "@everyone".to_owned()
-    } else {
-        role.name.clone()
-    }
-}
-
 fn dot(color: u32, size: f32, p: &Palette) -> El {
     el().size(size, size).radius(size / 2.0).fill(
         (color != 0)
@@ -194,45 +188,6 @@ fn dot(color: u32, size: f32, p: &Palette) -> El {
             .flatten()
             .unwrap_or(p.muted),
     )
-}
-
-fn role_row(guild: GuildId, role: &Role, chosen: bool, editable: bool, p: &Palette) -> El {
-    let id = role.id;
-    let name = role_name(guild, role);
-    let entry = row()
-        .key(format!("role-{id}"))
-        .w_full()
-        .h(34.0)
-        .px(10.0)
-        .gap(8.0)
-        .center_y()
-        .radius(8.0)
-        .fill(if chosen {
-            p.selected
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(p.hover)
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(name.clone())
-        .focusable(true)
-        .on_press(move |s: &mut State| s.choose_role(guild, id))
-        .child(dot(role.color, 12.0, p))
-        .child(
-            text(name)
-                .font(SMALL_STRONG)
-                .color(p.text)
-                .truncate()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        );
-    if editable {
-        entry
-    } else {
-        entry.child(icon(&icons::LOCK, 12.0).color(p.faint))
-    }
 }
 
 fn toggle(
@@ -315,16 +270,19 @@ fn editor(client: &ClientScreen, editor: &RoleEditor, p: &Palette) -> Option<El>
         .clone();
     let editable = cache.can_manage_role(guild, &role);
     let mine = cache.guild_permissions(guild);
-    let steps = [Step::Up, Step::Down].map(|step| !cache.step_role(guild, id, step).is_empty());
+    let steps = [RoleMove::Up, RoleMove::Down].map(|step| {
+        client.manage.busy.is_none() && !cache.role_positions(guild, id, step).is_empty()
+    });
     drop(cache);
     let everyone = id == guild.cast();
     let ready = !editor.changes(&role).is_empty() && client.manage.busy.is_none();
-    let step = |key: &str, label: &str, glyph, step: Step, able: bool| {
+    let step = |key: &str, label: &str, glyph, step: RoleMove, able: bool| {
         icon_button(key, label, glyph, 32.0, p)
+            .disabled(!able)
             .opacity(if able { 1.0 } else { 0.4 })
-            .on_press(move |s: &mut State| s.step_role(guild, id, step))
+            .on_press(move |s: &mut State| s.move_role(guild, id, step))
     };
-    let mut page = col().w_full().gap(16.0);
+    let mut page = col().key(format!("role-editor-{id}")).w_full().gap(16.0);
     if !editable {
         page = page.child(note(
             "This role is at or above your highest one, so you can't change it.",
@@ -371,14 +329,14 @@ fn editor(client: &ClientScreen, editor: &RoleEditor, p: &Palette) -> Option<El>
                         "role-up",
                         "Move up",
                         &icons::ARROW_UP,
-                        Step::Up,
+                        RoleMove::Up,
                         steps[0],
                     ))
                     .child(step(
                         "role-down",
                         "Move down",
                         &icons::ARROW_DOWN,
-                        Step::Down,
+                        RoleMove::Down,
                         steps[1],
                     ))
                     .child(note("Higher roles win and can manage the ones below.", p)),
@@ -428,22 +386,7 @@ pub(super) fn roles(client: &ClientScreen, guild: GuildId, p: &Palette) -> El {
         .role
         .as_ref()
         .filter(|editor| editor.guild == guild);
-    let list: Vec<El> = {
-        let cache = client.session.cache();
-        cache
-            .roles(guild)
-            .into_iter()
-            .map(|role| {
-                role_row(
-                    guild,
-                    role,
-                    open.is_some_and(|open| open.role == role.id),
-                    cache.can_manage_role(guild, role),
-                    p,
-                )
-            })
-            .collect()
-    };
+    let list = order::list(client, guild, open.map(|editor| editor.role), p);
     let side = col()
         .w(170.0)
         .gap(1.0)
@@ -458,11 +401,13 @@ pub(super) fn roles(client: &ClientScreen, guild: GuildId, p: &Palette) -> El {
                 )
                 .children(client.manage.busy.is_some().then(|| spinner(16.0, p))),
         )
-        .children(list);
+        .children(list)
+        .child(note("Order changes take effect immediately.", p).mt(8.0));
     let detail = open
         .and_then(|open| editor(client, open, p))
         .unwrap_or_else(|| {
             col()
+                .key("no-role-selected")
                 .child(strong("Pick a role", p))
                 .child(note("Its color and permissions show up here.", p))
         });

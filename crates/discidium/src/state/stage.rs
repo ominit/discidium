@@ -284,7 +284,12 @@ impl State {
         tiles.extend(offered.map(|user| Tile::new(Feed::Stream(user.id), user, Showing::Offered)));
         for user in *people {
             let feed = Feed::Camera(user.id);
-            let filmed = video && user.camera && !Self::is_me(client, user.id);
+            let filmed = video
+                && if Self::is_me(client, user.id) {
+                    self.broadcast.active(broadcast::Kind::Camera)
+                } else {
+                    user.camera
+                };
             let showing = if filmed {
                 self.showing(client, feed)
             } else {
@@ -386,7 +391,7 @@ impl State {
             && !self.is_full_screen()
             && self
                 .client()
-                .is_some_and(|client| client.search.is_some() || client.shows_voice_chat())
+                .is_some_and(|client| client.search().is_some() || client.shows_voice_chat())
     }
 
     pub fn stir(&mut self, tx: &mut Tx) {
@@ -428,7 +433,7 @@ impl State {
         if shown.is_none() || !stage.awake {
             return false;
         }
-        if stage.is_held() {
+        if stage.is_held() || self.talk.held() {
             stage.moved = now;
             return false;
         }
@@ -573,8 +578,7 @@ impl ClientScreen {
 
     pub(super) fn uncover_voice_chat(&mut self) {
         if self.shows_voice_chat() {
-            self.search = None;
-            self.pins_open = false;
+            self.panel = None;
             self.refresh();
         }
     }
@@ -587,7 +591,7 @@ impl ClientScreen {
         let Some(channel) = self.channel.filter(|_| self.hides_chat()) else {
             return;
         };
-        self.search = None;
+        self.panel = None;
         self.voice_chats.insert(channel);
         self.pick_reading_place(channel);
         self.composer.focused = true;

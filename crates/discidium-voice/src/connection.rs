@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use discidium_model::UserId;
@@ -15,12 +16,13 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tracing::{debug, warn};
 
 use crate::dave::{Dave, Reply};
+use crate::outgoing::Outgoing;
 use crate::peer::{Answer, Peer, Step};
 use crate::signal::{self, Received, Signal};
 use crate::video::{Layer, Packet, Tracks, Wants};
-use crate::{Ask, Config, Encoded, Frame, Heard, Purpose, SILENCE, Status, VoiceEvent};
+use crate::{Ask, Config, Encoded, Frame, Heard, Purpose, SILENCE, Status, VideoFrame, VoiceEvent};
 
-const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const LONGEST_HEARTBEAT: Duration = Duration::from_secs(5);
 const MEDIA_WITHIN: Duration = Duration::from_secs(10);
 const RESUME_WITHIN: Duration = Duration::from_mins(1);
@@ -61,13 +63,21 @@ struct Media {
     local: SocketAddr,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Awaiting {
+    Ready,
+    Session,
+    Resumed,
+}
+
 struct Call<'a> {
     config: &'a Config,
     events: &'a UnboundedSender<VoiceEvent>,
     link: Option<WebSocket>,
     connecting: Option<Connecting>,
     failures: u32,
-    resumable: bool,
+    awaiting: Option<Awaiting>,
+    handshake_due: Option<Instant>,
     alive: Instant,
     sequence: Option<u16>,
     heartbeat: Duration,
@@ -78,19 +88,28 @@ struct Call<'a> {
     media: Option<Media>,
     media_due: Option<Instant>,
     connected: bool,
-    announced: bool,
+    speaking: bool,
     privacy_code: Option<String>,
     tracks: Tracks,
     wants: Option<Wants>,
+    video: &'a Outgoing,
+    vp8: bool,
+    publishing: Option<(u32, u32)>,
 }
 
-pub async fn run(config: Config, mut inputs: Inputs, events: UnboundedSender<VoiceEvent>) {
+pub async fn run(
+    config: Config,
+    mut inputs: Inputs,
+    video: Arc<Outgoing>,
+    events: UnboundedSender<VoiceEvent>,
+) {
     let mut failures = 0;
     let mut shown = BTreeMap::new();
     loop {
-        let mut call = Call::new(&config, &events);
+        let mut call = Call::new(&config, &events, &video);
         call.tracks.show(shown);
         let Err(end) = call.drive(&mut inputs).await;
+        video.available(false);
         shown = call.tracks.take_shown();
         if call.connected {
             failures = 0;
@@ -145,7 +164,7 @@ fn connect(config: &Config, delay: Duration) -> Connecting {
     let url = format!("{}?v={}", config.url, signal::VERSION);
     Box::pin(async move {
         sleep(delay).await;
-        match timeout(HELLO_TIMEOUT, transport.websocket(&url)).await {
+        match timeout(HANDSHAKE_TIMEOUT, transport.websocket(&url)).await {
             Ok(Ok(socket)) => Ok(socket),
             Ok(Err(error)) => Err(error.to_string()),
             Err(_elapsed) => Err("the voice server did not answer".to_owned()),
@@ -210,7 +229,11 @@ async fn open_media(remote: SocketAddr) -> std::io::Result<Media> {
 }
 
 impl<'a> Call<'a> {
-    fn new(config: &'a Config, events: &'a UnboundedSender<VoiceEvent>) -> Self {
+    fn new(
+        config: &'a Config,
+        events: &'a UnboundedSender<VoiceEvent>,
+        video: &'a Outgoing,
+    ) -> Self {
         let now = Instant::now();
         Self {
             config,
@@ -218,7 +241,8 @@ impl<'a> Call<'a> {
             link: None,
             connecting: Some(connect(config, Duration::ZERO)),
             failures: 0,
-            resumable: false,
+            awaiting: None,
+            handshake_due: None,
             alive: now,
             sequence: None,
             heartbeat: LONGEST_HEARTBEAT,
@@ -229,10 +253,13 @@ impl<'a> Call<'a> {
             media: None,
             media_due: None,
             connected: false,
-            announced: false,
+            speaking: false,
             privacy_code: None,
             tracks: Tracks::default(),
             wants: None,
+            video,
+            vp8: false,
+            publishing: None,
         }
     }
 
@@ -254,6 +281,9 @@ impl<'a> Call<'a> {
                     }
                 }
                 message = next_message(&mut self.link) => self.receive(message).await?,
+                () = at(self.handshake_due) => {
+                    self.relink(None, "the voice gateway handshake timed out".to_owned())?;
+                }
                 () = at(self.next_heartbeat) => self.beat().await?,
                 packet = next_packet(self.media.as_ref(), &mut buffer) => {
                     self.packet(packet, &buffer)?;
@@ -263,6 +293,10 @@ impl<'a> Call<'a> {
                 frame = inputs.frames.recv() => match frame {
                     Some(frame) => self.speak(&frame).await?,
                     None => return Err(End::Unwanted),
+                },
+                frame = self.video.next() => match frame {
+                    Some(frame) => self.publish(frame).await,
+                    None => self.stop_video().await,
                 },
                 ask = inputs.asks.recv() => match ask {
                     Some(ask) => self.obey(ask).await,
@@ -294,13 +328,11 @@ impl<'a> Call<'a> {
                     }
                 }
                 Step::Connected => {
-                    self.connected = true;
                     self.media_due = None;
-                    self.failures = 0;
-                    self.introduce().await;
-                    self.tell(VoiceEvent::Status(Status::Connected))?;
+                    self.introduce().await?;
                 }
                 Step::Disconnected => return Err(End::MediaLost),
+                Step::Keyframe => self.video.restart(),
                 Step::Stats(stats) => self.tell(VoiceEvent::Stats(stats))?,
                 Step::Heard(heard) => self.hear(heard)?,
                 Step::Video { ssrc, packet } => self.see(ssrc, packet)?,
@@ -351,6 +383,8 @@ impl<'a> Call<'a> {
             .receive(Instant::now(), source, media.local, bytes)
         {
             debug!(%error, "voice packet ignored");
+        } else if self.connected {
+            self.media_due = None;
         }
         Ok(())
     }
@@ -362,19 +396,80 @@ impl<'a> Call<'a> {
         let Some(payload) = self.dave.encrypt(&frame.opus) else {
             return Ok(());
         };
-        if !self.announced {
-            self.announced = true;
-            self.write(signal::speaking(self.peer.ssrc(), true)).await;
+        if !self.speaking {
+            self.speaking = true;
+            if self.gateway_ready() {
+                self.write(signal::speaking(
+                    self.peer.ssrc(),
+                    self.config.purpose,
+                    true,
+                ))
+                .await;
+            }
         }
         self.peer.send(Instant::now(), frame, payload);
         Ok(())
+    }
+
+    async fn publish(&mut self, frame: VideoFrame) {
+        let size = (frame.width, frame.height);
+        if self.publishing != Some(size) {
+            self.publishing = Some(size);
+            self.announce_video().await;
+        }
+        if !self.dave.is_ready() {
+            return;
+        }
+        let Some(payload) = self.dave.encrypt_video(&frame.data) else {
+            self.video.restart();
+            return;
+        };
+        if !self.video.stopping() && !self.peer.send_video(Instant::now(), frame.time, &payload) {
+            self.video.restart();
+        }
+    }
+
+    async fn stop_video(&mut self) {
+        if self.publishing.take().is_some() {
+            self.peer.stop_video();
+            self.announce_video().await;
+        }
+    }
+
+    async fn announce_video(&mut self) {
+        if !self.gateway_ready() {
+            return;
+        }
+        if self.video.stopping() && self.publishing.take().is_some() {
+            self.peer.stop_video();
+        }
+        let stream = self.peer.assignment();
+        let message = match (stream, self.publishing) {
+            (Some(stream), Some((width, height))) => {
+                signal::camera(stream, self.config.purpose, width, height)
+            }
+            _ => signal::no_camera(self.peer.ssrc()),
+        };
+        self.write(message).await;
+    }
+
+    fn update_video(&self) {
+        self.video.available(
+            self.connected && self.gateway_ready() && self.vp8 && self.peer.assignment().is_some(),
+        );
+    }
+
+    fn gateway_ready(&self) -> bool {
+        self.link.is_some() && self.handshake_due.is_none()
     }
 
     async fn greet(&mut self, link: WebSocket) -> Result<(), End> {
         self.link = Some(link);
         self.acked = true;
         self.next_heartbeat = None;
-        if self.resumable {
+        self.handshake_due = Some(Instant::now() + HANDSHAKE_TIMEOUT);
+        if self.media.is_some() {
+            self.awaiting = Some(Awaiting::Resumed);
             if self.alive.elapsed() > RESUME_WITHIN {
                 return Err(End::Closed {
                     code: None,
@@ -383,6 +478,7 @@ impl<'a> Call<'a> {
             }
             self.write(signal::resume(self.config, self.sequence)).await;
         } else {
+            self.awaiting = Some(Awaiting::Ready);
             self.write(signal::identify(self.config)).await;
             self.tell(VoiceEvent::Status(Status::Authenticating))?;
         }
@@ -391,6 +487,9 @@ impl<'a> Call<'a> {
 
     fn relink(&mut self, code: Option<u16>, reason: String) -> Result<(), End> {
         self.link = None;
+        self.awaiting = None;
+        self.handshake_due = None;
+        self.video.available(false);
         self.next_heartbeat = None;
         self.failures += 1;
         let hopeless = code.is_some_and(|code| FINAL.contains(&code));
@@ -424,23 +523,38 @@ impl<'a> Call<'a> {
         }
     }
 
-    async fn introduce(&mut self) {
+    async fn introduce(&mut self) -> Result<(), End> {
+        if !self.gateway_ready() || (!self.connected && self.media_due.is_some()) {
+            return Ok(());
+        }
+        self.failures = 0;
+        let resumed = self.connected;
+        if resumed {
+            self.media_due
+                .get_or_insert_with(|| Instant::now() + MEDIA_WITHIN);
+        }
+        self.connected = true;
         let ssrc = self.peer.ssrc();
-        if self.config.purpose == Purpose::Stream {
-            self.write(signal::speaking(ssrc, false)).await;
+        if self.speaking || self.config.purpose == Purpose::Stream {
+            self.write(signal::speaking(ssrc, self.config.purpose, self.speaking))
+                .await;
         }
-        if self.config.video {
-            self.write(signal::no_camera(ssrc)).await;
+        if self.config.video || self.publishing.is_some() {
+            self.announce_video().await;
         }
-        self.wants = None;
-        self.update_wants().await;
+        self.update_video();
+        self.update_wants(true).await;
+        if !resumed {
+            self.tell(VoiceEvent::Status(Status::Connected))?;
+        }
+        Ok(())
     }
 
     async fn obey(&mut self, ask: Ask) {
         match ask {
             Ask::Show(shown) => {
                 self.tracks.show(shown);
-                self.update_wants().await;
+                self.update_wants(false).await;
             }
             Ask::Keyframe(user) => self.tracks.restart(user),
         }
@@ -454,7 +568,7 @@ impl<'a> Call<'a> {
         for gone in self.tracks.update(user, layers) {
             self.peer.unwatch(gone.ssrc);
         }
-        self.update_wants().await;
+        self.update_wants(false).await;
         let camera = self.tracks.camera(user);
         if camera != before {
             self.tell(VoiceEvent::Camera { user, camera })?;
@@ -462,11 +576,14 @@ impl<'a> Call<'a> {
         Ok(())
     }
 
-    async fn update_wants(&mut self) {
+    async fn update_wants(&mut self, reannounce: bool) {
+        if !self.connected || !self.gateway_ready() {
+            return;
+        }
         let wants = self.tracks.wants();
         let before = self.wants.as_ref();
         let nothing_to_say = before.is_none() && wants == Wants::default();
-        if !self.connected || nothing_to_say || before == Some(&wants) {
+        if nothing_to_say || (!reannounce && before == Some(&wants)) {
             return;
         }
         self.write(signal::wants(&wants)).await;
@@ -503,7 +620,12 @@ impl<'a> Call<'a> {
         match received {
             Ok(Received { sequence, signal }) => {
                 self.sequence = sequence.or(self.sequence);
-                self.handle(signal).await
+                let ready = self.dave.is_ready();
+                self.handle(signal).await?;
+                if !ready && self.dave.is_ready() {
+                    self.video.restart();
+                }
+                Ok(())
             }
             Err(error) => {
                 warn!(%error, "voice message ignored");
@@ -518,15 +640,34 @@ impl<'a> Call<'a> {
                 self.heartbeat = Duration::from_millis(interval_ms).min(LONGEST_HEARTBEAT);
                 self.next_heartbeat = Some(Instant::now() + self.heartbeat);
             }
-            Signal::Ready { ssrc: _ } => {
+            Signal::Ready(assignment) => {
+                if self.awaiting != Some(Awaiting::Ready) {
+                    return Ok(());
+                }
+                self.awaiting = Some(Awaiting::Session);
+                self.peer.assign(assignment);
                 self.write(signal::backend_version()).await;
                 let offer = self.peer.offer();
                 self.write(signal::select_webrtc(&offer, &self.config.connection_id))
                     .await;
                 self.tell(VoiceEvent::Status(Status::OpeningMedia))?;
             }
+            Signal::VideoCodec(codec) => {
+                self.vp8 = codec.eq_ignore_ascii_case("VP8");
+                self.update_video();
+                if !self.vp8 {
+                    self.stop_video().await;
+                }
+            }
             Signal::Session(session) => {
-                self.resumable = true;
+                if self.awaiting != Some(Awaiting::Session) {
+                    return Ok(());
+                }
+                self.awaiting = None;
+                self.vp8 = session
+                    .video_codec
+                    .as_deref()
+                    .is_none_or(|codec| codec.eq_ignore_ascii_case("VP8"));
                 let answer = Answer::parse(&session.sdp)?;
                 let media = open_media(answer.address()).await?;
                 self.peer.accept(answer, media.local)?;
@@ -542,7 +683,11 @@ impl<'a> Call<'a> {
                 self.acked = true;
                 self.alive = Instant::now();
             }
-            Signal::Resumed => self.failures = 0,
+            Signal::Resumed => {
+                if self.awaiting == Some(Awaiting::Resumed) {
+                    self.awaiting = None;
+                }
+            }
             Signal::Speaking { user, ssrc, on } => {
                 if on && user != self.config.user {
                     self.peer.listen(user, ssrc);
@@ -603,6 +748,12 @@ impl<'a> Call<'a> {
             }
             Signal::Other(op) => debug!(op, "unhandled voice message"),
         }
+        if self.awaiting.is_none()
+            && self.next_heartbeat.is_some()
+            && self.handshake_due.take().is_some()
+        {
+            self.introduce().await?;
+        }
         Ok(())
     }
 
@@ -615,3 +766,6 @@ impl<'a> Call<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

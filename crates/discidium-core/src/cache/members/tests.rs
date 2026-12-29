@@ -91,6 +91,30 @@ fn games(cache: &Cache, id: u64) -> Vec<&str> {
 }
 
 #[test]
+fn shorter_sync_replaces_the_whole_range_without_shifting_other_pages() {
+    let mut cache = synced();
+    cache.apply(&event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        &json!({
+            "guild_id":"100", "id":"everyone",
+            "ops":[{"op":"SYNC","range":[1,2],"items":[member("2", "online", &json!([]))]}]
+        }),
+    ));
+    assert_eq!(
+        rows(&cache),
+        ["online 2", "user2", "?", "offline 2", "user3", "user4"]
+    );
+    cache.apply(&event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        &json!({
+            "guild_id":"100", "id":"everyone",
+            "ops":[{"op":"SYNC","range":[3,99],"items":[]}]
+        }),
+    ));
+    assert_eq!(rows(&cache), ["online 2", "user2", "?", "?", "?", "?"]);
+}
+
+#[test]
 fn group_rows_take_their_counts_from_the_group_list() {
     let mut cache = synced();
     assert_eq!(

@@ -3,8 +3,8 @@ use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text, text_inp
 
 use super::artwork;
 use super::controls::{
-    Face, Tone, button, divider, empty, face, icon_button, note, platform_badges, section,
-    server_tag, status_line, strong, with_scroll_bar,
+    Face, Tone, button, divider, empty, face, icon_button, name_badges, note, platform_badges,
+    section, spinner, status_line, strong, with_scroll_bar,
 };
 use crate::format::elapsed;
 use crate::icons;
@@ -65,14 +65,12 @@ fn friend_row(
 ) -> El {
     let id = friend.id;
     let subtitle = match friend.kind {
-        RelationshipKind::Incoming => StatusLine::Words("Wants to be your friend".to_owned()),
-        RelationshipKind::Outgoing => StatusLine::Words("Friend request sent".to_owned()),
+        RelationshipKind::Incoming => Some(StatusLine::Words("Wants to be your friend".to_owned())),
+        RelationshipKind::Outgoing => Some(StatusLine::Words("Friend request sent".to_owned())),
         RelationshipKind::Friend
         | RelationshipKind::None
         | RelationshipKind::Blocked
-        | RelationshipKind::Unknown(_) => friend.activity.clone().unwrap_or_else(|| {
-            StatusLine::Words(crate::format::status_label(friend.status).to_owned())
-        }),
+        | RelationshipKind::Unknown(_) => friend.activity.clone(),
     };
     let actions = match friend.kind {
         RelationshipKind::Incoming => row()
@@ -157,8 +155,13 @@ fn friend_row(
                                 .shrink()
                                 .min_w(0.0),
                         )
-                        .children(friend.tag.as_ref().map(|tag| server_tag(tag, images, p)))
-                        .children(platform_badges(platforms, &friend.platforms, p))
+                        .children(name_badges(
+                            false,
+                            platform_badges(platforms, &friend.platforms, p),
+                            friend.tag.as_ref(),
+                            images,
+                            p,
+                        ))
                         .child(
                             text(friend.username.as_str())
                                 .font(SMALL)
@@ -169,7 +172,11 @@ fn friend_row(
                                 .group_opacity(0.0, 1.0),
                         ),
                 )
-                .child(status_line(&subtitle, SMALL, p.muted)),
+                .children(
+                    subtitle
+                        .as_ref()
+                        .map(|line| status_line(line, SMALL, p.muted)),
+                ),
         )
         .child(actions.gap(4.0));
     col()
@@ -219,7 +226,7 @@ fn add_friend(client: &ClientScreen, p: &Palette) -> El {
         )
 }
 
-fn header(client: &ClientScreen, p: &Palette) -> El {
+fn header(client: &ClientScreen, width: f32, p: &Palette) -> El {
     let current = client.friends_tab;
     let incoming = client
         .snapshot
@@ -236,9 +243,15 @@ fn header(client: &ClientScreen, p: &Palette) -> El {
         .gap(6.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-        .child(icon(&icons::FRIENDS, 20.0).color(p.faint))
-        .child(strong("Friends", p).ml(2.0))
-        .child(el().size(1.0, 20.0).mx(6.0).fill(p.outline))
+        .children((width >= 480.0).then(|| {
+            row()
+                .key("friends-heading")
+                .gap(6.0)
+                .center_y()
+                .child(icon(&icons::FRIENDS, 20.0).color(p.faint))
+                .child(strong("Friends", p).ml(2.0))
+                .child(el().size(1.0, 20.0).mx(6.0).fill(p.outline))
+        }))
         .child(tab("Online", 0, FriendsTab::Online, current, p))
         .child(tab("All", 0, FriendsTab::All, current, p))
         .child(tab("Pending", incoming, FriendsTab::Pending, current, p))
@@ -459,13 +472,21 @@ pub fn bot_home(p: &Palette) -> El {
         ))
 }
 
-pub fn view(s: &State, client: &ClientScreen, roomy: bool, p: &Palette) -> El {
+pub fn view(s: &State, client: &ClientScreen, width: f32, roomy: bool, p: &Palette) -> El {
     let mut body = row().w_full().grow(1.0).shrink().min_h(0.0);
     body = if client.friends_tab == FriendsTab::Add {
         body.child(add_friend(client, p))
+    } else if client.snapshot.me.is_none() {
+        body.center().child(
+            spinner(28.0, p)
+                .key("friends-loading")
+                .label("Loading friends"),
+        )
     } else {
         body.child(list(client, s.settings.platform_indicators, &s.images, p))
-            .children((roomy && client.search.is_none()).then(|| active_now(client, &s.images, p)))
+            .children(
+                (roomy && client.search().is_none()).then(|| active_now(client, &s.images, p)),
+            )
     };
     col()
         .key("friends")
@@ -474,6 +495,6 @@ pub fn view(s: &State, client: &ClientScreen, roomy: bool, p: &Palette) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .child(header(client, p))
+        .child(header(client, width, p))
         .child(body)
 }

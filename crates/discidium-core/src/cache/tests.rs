@@ -319,6 +319,27 @@ fn hides_channels_you_cannot_view() {
 }
 
 #[test]
+fn history_arriving_before_the_gateway_does_not_swallow_an_unread_message() {
+    let mut cache = ready_cache();
+    let channel = ChannelId::new(200);
+    let make = |body| message("70", "200", &user("2", "friend"), body);
+    let newer = serde_json::from_value(make("edited")).unwrap();
+    cache.merge_history(channel, vec![newer], false);
+    let sent = event("MESSAGE_CREATE", &make("original"));
+    cache.apply(&sent);
+    cache.apply(&sent);
+    assert_eq!(cache.mentions(channel), 1);
+    assert!(cache.is_unread(cache.channel(channel).unwrap()));
+    assert_eq!(
+        cache.channel(channel).unwrap().last_message_id,
+        Some(MessageId::new(70))
+    );
+    let messages = cache.messages(channel).unwrap().entries();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].message.content, "edited");
+}
+
+#[test]
 fn tracks_unread_channels_and_mentions() {
     let mut cache = Cache::default();
     cache.apply(&event(

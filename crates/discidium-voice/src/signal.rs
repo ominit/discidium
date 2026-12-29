@@ -32,9 +32,8 @@ pub enum Signal {
     Hello {
         interval_ms: u64,
     },
-    Ready {
-        ssrc: u32,
-    },
+    Ready(Option<Assignment>),
+    VideoCodec(String),
     Session(SessionDescription),
     HeartbeatRequest,
     HeartbeatAck,
@@ -79,6 +78,7 @@ pub enum Signal {
 pub struct SessionDescription {
     pub sdp: String,
     pub dave_protocol_version: u16,
+    pub video_codec: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +98,37 @@ struct Hello {
 #[derive(Deserialize)]
 struct Ready {
     ssrc: u32,
+    #[serde(default)]
+    streams: Vec<VideoStream>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Assignment {
+    pub audio: u32,
+    pub video: u32,
+    pub rtx: Option<u32>,
+    pub quality: u8,
+    pub rid: String,
+}
+
+impl Ready {
+    fn assignment(self) -> Option<Assignment> {
+        let audio = self.ssrc;
+        let stream = self
+            .streams
+            .into_iter()
+            .filter(|stream| audio != 0 && stream.ssrc != 0 && stream.ssrc != audio)
+            .max_by_key(|stream| (stream.rid.as_deref() == Some("100"), stream.quality))?;
+        Some(Assignment {
+            audio,
+            video: stream.ssrc,
+            rtx: stream
+                .rtx_ssrc
+                .filter(|&rtx| rtx != 0 && rtx != audio && rtx != stream.ssrc),
+            quality: stream.quality.unwrap_or(BEST),
+            rid: stream.rid.unwrap_or_else(|| "100".to_owned()),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -119,6 +150,7 @@ struct Video {
 
 #[derive(Deserialize)]
 struct VideoStream {
+    rid: Option<String>,
     #[serde(default)]
     ssrc: u32,
     #[serde(default)]
@@ -188,9 +220,7 @@ fn read<T: DeserializeOwned>(data: Value) -> Result<T, Error> {
 pub fn parse_text(text: &str) -> Result<Received, Error> {
     let Payload { op, d, seq } = serde_json::from_str(text)?;
     let signal = match op {
-        2 => Signal::Ready {
-            ssrc: read::<Ready>(d)?.ssrc,
-        },
+        2 => Signal::Ready(read::<Ready>(d)?.assignment()),
         3 => Signal::HeartbeatRequest,
         4 => Signal::Session(read(d)?),
         5 => {
@@ -222,6 +252,12 @@ pub fn parse_text(text: &str) -> Result<Received, Error> {
             }
         }
         13 => Signal::Left(read::<User>(d)?.user_id),
+        14 => d
+            .get("video_codec")
+            .and_then(Value::as_str)
+            .map_or(Signal::Other(op), |codec| {
+                Signal::VideoCodec(codec.to_owned())
+            }),
         21 => {
             let transition: Transition = read(d)?;
             Signal::PrepareTransition {
@@ -288,11 +324,15 @@ pub fn binary(op: u8, payload: &[u8]) -> Vec<u8> {
     std::iter::once(op).chain(payload.iter().copied()).collect()
 }
 
-pub fn identify(config: &Config) -> String {
-    let kind = match config.purpose {
+const fn kind(purpose: Purpose) -> &'static str {
+    match purpose {
         Purpose::Call => "video",
         Purpose::Stream => "screen",
-    };
+    }
+}
+
+pub fn identify(config: &Config) -> String {
+    let kind = kind(config.purpose);
     message(
         0,
         &json!({
@@ -340,6 +380,8 @@ pub fn select_webrtc(offer: &str, connection_id: &str) -> String {
             "priority": priority,
             "payload_type": payload,
             "rtx_payload_type": rtx,
+            "encode": payload != H264,
+            "decode": true,
         })
     };
     message(
@@ -362,10 +404,37 @@ pub fn backend_version() -> String {
     message(16, &json!({}))
 }
 
-pub fn speaking(ssrc: u32, on: bool) -> String {
+pub fn speaking(ssrc: u32, purpose: Purpose, on: bool) -> String {
+    let flag = match purpose {
+        Purpose::Call => 1,
+        Purpose::Stream => 2,
+    };
     message(
         5,
-        &json!({ "speaking": u8::from(on), "delay": 0, "ssrc": ssrc }),
+        &json!({ "speaking": if on { flag } else { 0 }, "delay": 0, "ssrc": ssrc }),
+    )
+}
+
+pub fn camera(stream: &Assignment, purpose: Purpose, width: u32, height: u32) -> String {
+    let rtx = stream.rtx.unwrap_or_default();
+    message(
+        12,
+        &json!({
+            "audio_ssrc": stream.audio,
+            "video_ssrc": stream.video,
+            "rtx_ssrc": rtx,
+            "streams": [{
+                "type": kind(purpose),
+                "rid": stream.rid,
+                "ssrc": stream.video,
+                "rtx_ssrc": rtx,
+                "quality": stream.quality,
+                "active": true,
+                "max_bitrate": 2_000_000,
+                "max_framerate": 15,
+                "max_resolution": {"type": "fixed", "width": width, "height": height},
+            }],
+        }),
     )
 }
 

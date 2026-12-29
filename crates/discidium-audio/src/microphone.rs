@@ -19,6 +19,7 @@ const EXPECTED_LOSS: i32 = 10;
 
 pub struct Microphone {
     encoder: Encoder,
+    gate: Gate,
     ear: Ear,
     frame: Vec<f32>,
     lead: VecDeque<(u32, f32, Vec<f32>)>,
@@ -34,9 +35,11 @@ pub struct Ear {
     hold: u32,
 }
 
-pub struct Gate {
-    pub muted: bool,
-    pub threshold: Option<f32>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Closed,
+    Activity,
+    Held,
 }
 
 pub fn decibels(samples: &[f32]) -> f32 {
@@ -78,11 +81,8 @@ impl Ear {
         }
     }
 
-    pub fn end_frame(&mut self, muted: bool) -> bool {
-        let talking = std::mem::take(&mut self.heard) && !muted;
-        self.hold = if muted {
-            0
-        } else if talking {
+    pub fn end_frame(&mut self) -> bool {
+        self.hold = if std::mem::take(&mut self.heard) {
             HOLD
         } else {
             self.hold.saturating_sub(1)
@@ -92,7 +92,7 @@ impl Ear {
 }
 
 impl Microphone {
-    pub fn new(bitrate: i32) -> opus::Result<Self> {
+    pub fn new(bitrate: i32, gate: Gate) -> opus::Result<Self> {
         let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip)?;
         encoder.set_bitrate(Bitrate::Bits(bitrate))?;
         encoder.set_signal(Signal::Voice)?;
@@ -100,6 +100,7 @@ impl Microphone {
         encoder.set_packet_loss_perc(EXPECTED_LOSS)?;
         Ok(Self {
             encoder,
+            gate,
             ear: Ear::new(),
             frame: Vec::with_capacity(FRAME),
             lead: VecDeque::new(),
@@ -119,18 +120,47 @@ impl Microphone {
         }
     }
 
-    pub fn process(&mut self, block: &[f32], gate: &Gate, mut send: impl FnMut(Frame)) {
-        self.ear.listen(block, gate.threshold);
-        self.frame.extend_from_slice(block);
+    pub fn set_gate(&mut self, gate: Gate) {
+        if self.gate == gate {
+            return;
+        }
+        self.gate = gate;
+        self.frame.clear();
+        self.lead.clear();
+        self.ear = Ear::new();
+        if let Err(error) = self.encoder.reset_state() {
+            warn!(%error, "microphone encoder not reset");
+        }
+        if self.open {
+            self.open = false;
+            self.trailing = TRAILING_SILENCE;
+        }
+    }
+
+    pub fn process(
+        &mut self,
+        block: &[f32; BLOCK],
+        threshold: Option<f32>,
+        mut send: impl FnMut(Frame),
+    ) {
+        if self.gate == Gate::Activity {
+            self.ear.listen(block, threshold);
+        }
+        if self.gate == Gate::Closed {
+            self.frame.resize(self.frame.len() + BLOCK, 0.0);
+        } else {
+            self.frame.extend_from_slice(block);
+        }
         if self.frame.len() < FRAME {
             return;
         }
-        let samples = std::mem::replace(&mut self.frame, Vec::with_capacity(FRAME));
         let time = self.time;
         self.time = self.time.wrapping_add(FRAME_TIME);
-        let level = decibels(&samples);
-
-        let now_open = self.ear.end_frame(gate.muted);
+        let now_open = match self.gate {
+            Gate::Closed => false,
+            Gate::Activity => self.ear.end_frame(),
+            Gate::Held => true,
+        };
         let was_open = std::mem::replace(&mut self.open, now_open);
         if !self.open {
             if was_open {
@@ -144,14 +174,20 @@ impl Microphone {
                     level: whole(QUIETEST),
                     voice: false,
                 });
+                self.frame.clear();
+                return;
             }
-            if gate.muted {
-                self.lead.clear();
-            } else {
-                self.lead.push_back((time, level, samples));
-                if self.lead.len() > LEAD {
-                    self.lead.pop_front();
-                }
+            if self.gate == Gate::Closed {
+                self.frame.clear();
+                return;
+            }
+        }
+        let samples = std::mem::replace(&mut self.frame, Vec::with_capacity(FRAME));
+        let level = decibels(&samples);
+        if !self.open {
+            self.lead.push_back((time, level, samples));
+            if self.lead.len() > LEAD {
+                self.lead.pop_front();
             }
             return;
         }

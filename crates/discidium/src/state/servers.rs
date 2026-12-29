@@ -112,6 +112,8 @@ pub struct Manage {
     pub editor: Option<ChannelEditor>,
     pub server: Option<ServerEditor>,
     pub role: Option<RoleEditor>,
+    pub(super) role_drafts: BTreeMap<(GuildId, RoleId), super::guilds::RoleDraft>,
+    pub role_drop: Option<(RoleId, RoleId)>,
     pub(super) arriving: Option<GuildId>,
     pub drop_on: Option<ChannelId>,
     pub(super) unposted: BTreeMap<ChannelId, Box<PostDialog>>,

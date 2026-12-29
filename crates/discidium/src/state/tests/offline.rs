@@ -91,6 +91,8 @@ fn offline_restart_can_read_chats_and_dms_but_never_prefetches_or_sends() {
     h.click("channel-2103");
     assert!(h.rt.find("not-cached").is_some());
     h.click("home");
+    assert!(h.rt.find("conversations-loading").is_none());
+    assert!(h.rt.find("friends-loading").is_none());
     h.click("channel-5000");
     assert!(h.rt.elements().iter().any(|item| {
         item.key
@@ -296,6 +298,7 @@ fn offline_pins_do_not_disappear_on_a_failed_refresh() {
             .is_some_and(|notice| notice.contains("pinned messages"))
     });
     assert!(h.rt.find("pin-3003").is_some());
+    assert!(h.rt.find("retry-pins").is_some());
 }
 
 fn fresh_ready() -> Recording {

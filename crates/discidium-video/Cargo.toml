@@ -15,8 +15,8 @@ rust_h264 = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 vp8-decoder = { workspace = true }
+vp8-encoder = { workspace = true }
 
 [dev-dependencies]
 discidium-model = { workspace = true }
 discidium-replay = { workspace = true }
-vp8-encoder = { workspace = true }

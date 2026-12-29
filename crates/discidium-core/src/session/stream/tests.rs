@@ -138,6 +138,39 @@ async fn watches_a_stream_and_stops() {
 }
 
 #[tokio::test]
+async fn going_live_and_stopping_leaves_the_watched_stream_running() {
+    let mut viewer = Viewer::joined().await;
+    viewer.watch();
+    viewer.show(&[Feed::Stream(GRACE)]);
+    viewer.stage(StreamStage::Live).await;
+    assert!(viewer.session.set_broadcast(true));
+    let session = viewer.session.clone();
+    wait_for(&mut viewer.events, |_| {
+        session
+            .broadcast()
+            .is_some_and(|s| s.stage == StreamStage::Live)
+    })
+    .await;
+    viewer.sees(Feed::Stream(GRACE)).await;
+    assert!(session.set_broadcast(false));
+    assert!(session.broadcast().is_none());
+    assert!(
+        viewer
+            .fake
+            .wait_until(WAIT, |_| !viewer.asked(&[STOP]).is_empty())
+            .await
+    );
+    viewer.sees(Feed::Stream(GRACE)).await;
+    assert_eq!(session.stream().unwrap().stage, StreamStage::Live);
+    assert_eq!(
+        viewer.asked(&[STOP]),
+        [json!({
+            "op": 19, "d": {"stream_key": "guild:2000:2201:1000"}
+        })]
+    );
+}
+
+#[tokio::test]
 async fn says_why_a_stream_cannot_be_watched() {
     let mut viewer = Viewer::joined().await;
     for (reason, refusal) in [
@@ -234,4 +267,66 @@ async fn bots_never_ask_for_video() {
     session.watch_stream(GRACE, Arc::new(Silent));
     assert_eq!(session.stream(), None);
     assert_eq!(fake.call_voice().video_state(1_000), Value::Null);
+}
+
+#[tokio::test]
+async fn partial_stream_answers_expire_only_on_the_current_deadline() {
+    let viewer = Viewer::joined().await;
+    let shared = &viewer.session.shared;
+    let mut stream = Stream::new(shared, KEY.parse().unwrap(), Some(Arc::new(Silent)));
+    for event in [
+        StreamEvent::Create(
+            serde_json::from_value(json!({"stream_key":KEY, "rtc_server_id":"42"})).unwrap(),
+        ),
+        StreamEvent::Server(
+            serde_json::from_value(
+                json!({"stream_key":KEY, "token":"demo","endpoint":"localhost"}),
+            )
+            .unwrap(),
+        ),
+        StreamEvent::Server(
+            serde_json::from_value(json!({"stream_key":KEY, "token":"demo","endpoint":null}))
+                .unwrap(),
+        ),
+    ] {
+        let old = stream.turn;
+        stream.restart(shared);
+        stream.update(&event);
+        assert!(!stream.expire(old));
+        assert_eq!(stream.stage, StreamStage::Connecting);
+        assert!(stream.expire(stream.turn));
+        assert_eq!(stream.stage, StreamStage::Refused(Refusal::NoAnswer));
+        assert!(!stream.expire(stream.turn));
+    }
+}
+
+#[tokio::test]
+async fn losing_a_live_endpoint_starts_one_new_deadline() {
+    let mut viewer = Viewer::joined().await;
+    viewer.watch();
+    viewer.stage(StreamStage::Live).await;
+    let shared = &viewer.session.shared;
+    let key = KEY.parse().unwrap();
+    let first = shared
+        .with_stream(key, |stream| {
+            assert!(!stream.expire(stream.turn));
+            stream.turn
+        })
+        .unwrap();
+    let lost = StreamEvent::Server(
+        serde_json::from_value(json!({
+            "stream_key":KEY, "token":"demo","endpoint":null
+        }))
+        .unwrap(),
+    );
+    heard(shared, &lost);
+    let waiting = shared.with_stream(key, |stream| stream.turn).unwrap();
+    assert_ne!(first, waiting);
+    heard(shared, &lost);
+    shared
+        .with_stream(key, |stream| {
+            assert!(!stream.expire(first));
+            assert!(stream.expire(waiting));
+        })
+        .unwrap();
 }

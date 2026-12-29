@@ -122,6 +122,46 @@ fn a_backlog_does_not_add_lasting_delay() {
 }
 
 #[test]
+fn a_stalled_output_keeps_only_the_newest_packets() {
+    let mut speaker = Speaker::new().unwrap();
+    for sequence in 0..1_000 {
+        speaker.push(sequence, SILENCE.to_vec());
+        assert!(speaker.waiting.len() <= MAX_BACKLOG);
+    }
+    speaker.push(1, SILENCE.to_vec());
+    let oldest = 1_000 - MAX_BACKLOG as u64;
+    assert!(speaker.waiting.keys().copied().eq(oldest..1_000));
+    assert!(speaker.pull().is_some());
+    assert_eq!(speaker.next, Some(oldest + 1));
+
+    for sequence in 1_000..2_000 {
+        speaker.push(sequence, SILENCE.to_vec());
+    }
+    assert!(speaker.pull().is_some());
+    assert_eq!(speaker.next, Some(2_000 - MAX_BACKLOG as u64 + 1));
+}
+
+#[test]
+fn rejects_late_packets_but_allows_a_new_sequence_after_idle() {
+    let mut speaker = Speaker::new().unwrap();
+    speaker.push(500, SILENCE.to_vec());
+    speaker.push(501, SILENCE.to_vec());
+    drain(&mut speaker, 5);
+    speaker.push(500, SILENCE.to_vec());
+    assert!(speaker.waiting.is_empty());
+
+    drain(&mut speaker, IDLE_LIMIT);
+    let mut talker = Talker::new();
+    for _ in 0..4 {
+        let (sequence, opus) = talker.next();
+        speaker.push(sequence, opus);
+    }
+    let heard = drain(&mut speaker, 6);
+    assert!(speaker.is_talking());
+    assert!(heard.iter().any(|peak| *peak > 0.3));
+}
+
+#[test]
 fn damaged_audio_is_not_fatal() {
     let mut speaker = Speaker::new().unwrap();
     for sequence in 0..20 {

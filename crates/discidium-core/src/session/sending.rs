@@ -82,8 +82,9 @@ impl Session {
                 Ok(message) => {
                     let id = message.id;
                     let mut cache = shared.cache_mut();
-                    cache.take_unsent(nonce);
-                    cache.confirm_sent(message);
+                    if cache.take_unsent(nonce).is_some() {
+                        cache.confirm_sent(message);
+                    }
                     drop(cache);
                     shared.publish(&ClientEvent::MessageSent { channel, nonce, id });
                     Ok(())

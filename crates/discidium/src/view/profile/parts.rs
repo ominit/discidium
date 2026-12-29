@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use rune::image::Image;
 use rune::{Color, Cursor, El, SurfaceFit, col, el, icon, row, text};
 
-use super::super::controls::{platform_badges, server_tag, status_dot, tag};
+use super::super::controls::{name_badges, platform_badges, status_dot};
 use super::super::{avatar, avatar_color, discord_color};
 use crate::format::status_label;
 use crate::icons;
@@ -307,7 +307,7 @@ pub(super) fn name(
     images: &Images,
     p: &Palette,
 ) -> El {
-    let mut name = row().w_full().gap(6.0).center_y().child(
+    let name = row().w_full().gap(6.0).center_y().child(
         text(profile.name.as_str())
             .font(if stage == Stage::Card {
                 PERSON
@@ -319,13 +319,13 @@ pub(super) fn name(
             .shrink()
             .min_w(0.0),
     );
-    if profile.bot {
-        name = name.child(tag("APP", p.accent));
-    }
-    if let Some(tag) = &profile.tag {
-        name = name.child(server_tag(tag, images, p));
-    }
-    name.children(platform_badges(platforms, &profile.platforms, p))
+    name.children(name_badges(
+        profile.bot,
+        platform_badges(platforms, &profile.platforms, p),
+        profile.tag.as_ref(),
+        images,
+        p,
+    ))
 }
 
 fn dot(p: &Palette) -> El {

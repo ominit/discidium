@@ -1,5 +1,6 @@
 mod activity;
 mod captcha;
+mod capture_pixels;
 mod clock;
 mod cookies;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod notify;
 mod options;
 mod palette;
 mod permissions;
+mod placement;
 mod plugins;
 mod private_file;
 mod screens;
@@ -27,6 +29,7 @@ mod shortcodes;
 mod snapshot;
 mod spelling;
 mod state;
+mod stream_audio;
 mod submenus;
 mod switcher;
 mod unsent;
@@ -118,13 +121,16 @@ fn start() -> Result<(), String> {
 
     rune::text::add_font(include_bytes!("../assets/emoji/TwitterColorEmoji.ttf").as_slice());
     let web_app = replay.is_none().then(WebApp::default);
-    let app = window()
+    let data_dir = data_dir();
+    let placement =
+        placement::Placement::load(data_dir.as_ref().map(|dir| dir.join("window.json")));
+    let app = window(&placement)
         .app_id(APP_ID)
         .emoji_family("Twitter Color Emoji")
         .color_scheme(ColorScheme::Dark);
     let handle = app.handle();
     let wake: Wake = Arc::new(move || handle.wake());
-    let data_dir = data_dir().filter(|_| replay.is_none());
+    let data_dir = data_dir.filter(|_| replay.is_none());
     let backend = Backend {
         updates: data_dir
             .as_deref()
@@ -154,7 +160,14 @@ fn start() -> Result<(), String> {
     let app = app
         .on_focus(|state: &mut State, focused, _tx| state.window_focus(focused))
         .on_quit(|state, _tx| state.quit());
-    app.init(move || State::new(backend)).run();
+    let shortcuts = app.handle();
+    app.init(move || {
+        let mut state = State::new(backend);
+        state.placement = placement;
+        state.talk.app = Some(shortcuts);
+        state
+    })
+    .run();
     drop(runtime);
     Ok(())
 }
@@ -166,17 +179,21 @@ fn load_recording(path: &Path) -> Result<Recording, String> {
     Recording::load(path).map_err(|error| format!("could not read {}: {error}", path.display()))
 }
 
-fn window() -> App<State> {
+fn window(placement: &placement::Placement) -> App<State> {
     let mut spec = AppSpec::new(
         NAME,
-        (1200.0, 760.0),
+        placement.size(),
         || unreachable!("the state comes from App::init"),
-        view::view,
+        |state: &State, cx| {
+            state.placement.view(cx);
+            view::view(state, cx)
+        },
     );
-    spec.min_size = Some((720.0, 480.0));
+    spec.min_size = Some(placement::MIN_SIZE);
     spec.poll = Some(|state, _elapsed, tx| state.poll(tx));
-    spec.on_key = Some(|state, event, _tx| state.shortcut(event));
-    App::new(spec)
+    spec.on_key = Some(|state, event, tx| state.shortcut(event, tx));
+    placement
+        .restore(App::new(spec))
         .titlebar(view::title_bar::frame())
         .on_modifiers(|state: &mut State, mods, tx| state.hold_shift(mods.shift, tx))
         .on_field_menu(State::open_field_menu)

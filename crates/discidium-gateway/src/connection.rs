@@ -518,8 +518,11 @@ impl Connection<'_> {
         events: &UnboundedSender<GatewayEvent>,
     ) -> Flow {
         let seq = payload.s.unwrap_or_default();
-        if let Some(session) = session.as_mut() {
-            session.seq = session.seq.max(seq);
+        if let (Some(session), Some(incoming)) = (session.as_mut(), payload.s) {
+            if incoming <= session.seq {
+                return Flow::Continue;
+            }
+            session.seq = incoming;
         }
         let Some(name) = payload.t.as_deref() else {
             return Flow::Continue;

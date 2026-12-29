@@ -1,6 +1,8 @@
 mod decode;
+mod encode;
 mod player;
 
+pub use encode::Encoder;
 pub use player::Player;
 
 use discidium_voice::Turn;

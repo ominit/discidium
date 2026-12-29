@@ -488,10 +488,25 @@ fn controls(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette
     row()
         .key("stage-controls")
         .h(BOTTOM)
-        .px(12.0)
+        .px(8.0)
         .gap(8.0)
         .center_y()
-        .child(side().children(invite(client, channel, p)))
+        .child(
+            side()
+                .gap(6.0)
+                .children(invite(client, channel, p))
+                .children(
+                    s.is_full_screen()
+                        .then(|| super::voice_panel::talk_label(s))
+                        .flatten()
+                        .map(|label| {
+                            super::voice_panel::talk_button(s, &label, false, p)
+                                .w(126.0)
+                                .h(TOOL)
+                                .help(label)
+                        }),
+                ),
+        )
         .child(
             row()
                 .padding(4.0)
@@ -500,7 +515,8 @@ fn controls(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette
                 .fill(p.rail)
                 .border(1.0, p.outline)
                 .child(microphone(s, Spotted::Stage, TOOL, p))
-                .child(headphones(s, Spotted::Stage, TOOL, p)),
+                .child(headphones(s, Spotted::Stage, TOOL, p))
+                .children(super::broadcast::buttons(s, true, false, p)),
         )
         .child(
             bare_button("stage-leave", "Leave the call", TOOL, p)
@@ -592,9 +608,11 @@ pub(super) fn full_screen(s: &State, client: &ClientScreen, p: &Palette) -> Opti
     let channel = client.snapshot.channel.as_ref()?;
     let scene = s.scene()?;
     Some(
-        el().key("full-screen")
+        col()
+            .key("full-screen")
             .w_full()
             .h_full()
+            .children(super::chat::notices(client, p))
             .child(view(s, client, channel, &scene, p)),
     )
 }

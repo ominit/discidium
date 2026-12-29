@@ -6,6 +6,7 @@ use crate::images::Images;
 use crate::palette::{BODY_STRONG, Palette, SMALL, TIME, TITLE};
 use crate::snapshot::ChannelLook;
 use crate::state::State;
+use crate::state::shortcuts::SWITCHER;
 use crate::switcher::{Errand, Hit, Switcher};
 
 const ROW: f32 = 42.0;
@@ -66,7 +67,7 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
         )
 }
 
-pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) -> El {
+pub(super) fn switcher_panel(switcher: &Switcher, s: &State, p: &Palette) -> El {
     let (label, prompt) = match switcher.errand {
         Errand::Visit => ("Find a conversation", "Where would you like to go?"),
         Errand::Forward(..) => ("Forward message", "Where should this message go?"),
@@ -84,6 +85,7 @@ pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) 
         .fill(p.chat)
         .border(1.0, p.outline)
         .on_edit(|s: &mut State| s.switcher_field())
+        .on_input_change(|s: &mut State, _tx: &mut Tx| s.switcher_changed())
         .on_input_key(|s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| {
             if event.key == rune::Key::Up {
                 s.step_switcher(false, tx);
@@ -92,7 +94,7 @@ pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) 
                 s.step_switcher(true, tx);
                 true
             } else {
-                s.shortcut(event)
+                s.input_shortcut(event, tx)
             }
         })
         .on_submit(|s: &mut State, _tx| s.pick(None));
@@ -109,7 +111,7 @@ pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) 
                 .shrink_by(0.0)
                 .scroll(ScrollSpec::default())
                 .children(switcher.hits.iter().enumerate().map(|(index, hit)| {
-                    let row = hit_row(hit, index == switcher.selected, images, p);
+                    let row = hit_row(hit, index == switcher.selected, &s.images, p);
                     if switcher.errand != Errand::Visit {
                         return row;
                     }
@@ -135,9 +137,10 @@ pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) 
     }
     card = card.child(
         text(if switcher.errand == Errand::Visit {
-            "Start with @ to see only people. Ctrl+K opens this from anywhere."
+            let shortcut = s.settings.shortcuts.chord(SWITCHER).label();
+            format!("Start with @ to see only people. Press {shortcut} to open the quick switcher.")
         } else {
-            "Start with @ to see only people."
+            "Start with @ to see only people.".to_owned()
         })
         .font(TIME)
         .color(p.faint)

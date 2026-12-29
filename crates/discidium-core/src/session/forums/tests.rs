@@ -107,12 +107,16 @@ async fn a_failed_prefetch_stays_quiet_until_the_forum_opens() {
 #[tokio::test]
 async fn an_answer_without_posts_is_a_failure() {
     let busy = json!({"message": "Index not yet available", "code": 110_000});
-    let (_fake, session, mut events) = answering(202, busy).await;
-    session.load_forum(FORUM);
-    wait_for(&mut events, |event| {
-        matches!(event, ClientEvent::RequestFailed { .. })
-    })
-    .await;
+    for (status, body) in [(202, busy), (200, json!({"threads": [null]}))] {
+        let (_fake, session, mut events) = answering(status, body).await;
+        session.load_forum(FORUM);
+        wait_for(&mut events, |event| {
+            matches!(event, ClientEvent::RequestFailed { .. })
+        })
+        .await;
+        assert!(session.cache().forum_failed(FORUM));
+        assert!(!session.cache().forum_loaded(FORUM));
+    }
 }
 
 #[tokio::test]

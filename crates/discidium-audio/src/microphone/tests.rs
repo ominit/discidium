@@ -1,29 +1,33 @@
 use super::*;
 
-const ALWAYS: Gate = Gate {
-    muted: false,
-    threshold: Some(-50.0),
-};
+const THRESHOLD: Option<f32> = Some(-50.0);
 
-fn tone(start: usize, volume: f32) -> Vec<f32> {
-    (start..start + BLOCK)
-        .map(|index| (index as f32 * 300.0 * std::f32::consts::TAU / RATE as f32).sin() * volume)
-        .collect()
+fn tone(start: usize, volume: f32) -> [f32; BLOCK] {
+    std::array::from_fn(|i| {
+        ((start + i) as f32 * 300.0 * std::f32::consts::TAU / RATE as f32).sin() * volume
+    })
 }
 
-fn feed(microphone: &mut Microphone, blocks: usize, volume: f32, gate: &Gate) -> Vec<Frame> {
+fn feed(
+    microphone: &mut Microphone,
+    blocks: usize,
+    volume: f32,
+    threshold: Option<f32>,
+) -> Vec<Frame> {
     let mut sent = Vec::new();
     for block in 0..blocks {
-        microphone.process(&tone(block * BLOCK, volume), gate, |frame| sent.push(frame));
+        microphone.process(&tone(block * BLOCK, volume), threshold, |frame| {
+            sent.push(frame)
+        });
     }
     sent
 }
 
 #[test]
 fn sends_speech_with_what_came_just_before_it() {
-    let mut microphone = Microphone::new(64_000).unwrap();
-    assert!(feed(&mut microphone, 20, 0.0, &ALWAYS).is_empty());
-    let sent = feed(&mut microphone, 2, 0.5, &ALWAYS);
+    let mut microphone = Microphone::new(64_000, Gate::Activity).unwrap();
+    assert!(feed(&mut microphone, 20, 0.0, THRESHOLD).is_empty());
+    let sent = feed(&mut microphone, 2, 0.5, THRESHOLD);
     assert!(microphone.is_open());
     assert_eq!(sent.len(), LEAD + 1);
     let times: Vec<u32> = sent.iter().map(|frame| frame.time).collect();
@@ -34,9 +38,9 @@ fn sends_speech_with_what_came_just_before_it() {
 
 #[test]
 fn ends_speech_with_silence_and_then_nothing() {
-    let mut microphone = Microphone::new(64_000).unwrap();
-    feed(&mut microphone, 10, 0.5, &ALWAYS);
-    let after = feed(&mut microphone, 100, 0.0, &ALWAYS);
+    let mut microphone = Microphone::new(64_000, Gate::Activity).unwrap();
+    feed(&mut microphone, 10, 0.5, THRESHOLD);
+    let after = feed(&mut microphone, 100, 0.0, THRESHOLD);
     let silent = after.iter().filter(|frame| frame.opus == SILENCE).count();
     assert_eq!(silent, 5);
     assert!(!after.last().unwrap().voice);
@@ -45,26 +49,56 @@ fn ends_speech_with_silence_and_then_nothing() {
 }
 
 #[test]
+fn resuming_speech_never_reuses_a_silence_timestamp() {
+    for quiet in 1..=TRAILING_SILENCE as usize {
+        for gate in [Gate::Activity, Gate::Held] {
+            let mut microphone = Microphone::new(64_000, gate).unwrap();
+            let mut sent = feed(&mut microphone, 2, 0.5, THRESHOLD);
+            if gate == Gate::Held {
+                microphone.set_gate(Gate::Closed);
+            } else {
+                sent.extend(feed(
+                    &mut microphone,
+                    2 * (HOLD as usize - 1),
+                    0.0,
+                    THRESHOLD,
+                ));
+            }
+            let silence = feed(&mut microphone, 2 * quiet, 0.0, THRESHOLD);
+            assert_eq!(silence.len(), quiet);
+            assert!(
+                silence
+                    .iter()
+                    .all(|frame| !frame.voice && frame.opus == SILENCE)
+            );
+            sent.extend(silence);
+            microphone.set_gate(gate);
+            let resumed = feed(&mut microphone, 2, 0.5, THRESHOLD);
+            assert_eq!(resumed.len(), 1);
+            assert!(resumed[0].voice);
+            sent.extend(resumed);
+            for pair in sent.windows(2) {
+                assert_eq!(pair[1].time, pair[0].time + FRAME_TIME);
+            }
+        }
+    }
+}
+
+#[test]
 fn muting_stops_at_once_and_leaks_nothing_later() {
-    let mut microphone = Microphone::new(64_000).unwrap();
-    feed(&mut microphone, 10, 0.5, &ALWAYS);
-    let muted = Gate {
-        muted: true,
-        threshold: Some(-50.0),
-    };
-    let after = feed(&mut microphone, 40, 0.5, &muted);
+    let mut microphone = Microphone::new(64_000, Gate::Activity).unwrap();
+    feed(&mut microphone, 10, 0.5, THRESHOLD);
+    microphone.set_gate(Gate::Closed);
+    let after = feed(&mut microphone, 40, 0.5, THRESHOLD);
     assert!(after.iter().all(|frame| frame.opus == SILENCE));
-    assert_eq!(feed(&mut microphone, 2, 0.5, &ALWAYS).len(), 1);
+    microphone.set_gate(Gate::Activity);
+    assert_eq!(feed(&mut microphone, 2, 0.5, THRESHOLD).len(), 1);
 }
 
 #[test]
 fn a_steady_hum_is_not_speech() {
-    let mut microphone = Microphone::new(64_000).unwrap();
-    let automatic = Gate {
-        muted: false,
-        threshold: None,
-    };
-    let sent = feed(&mut microphone, 300, 0.02, &automatic);
+    let mut microphone = Microphone::new(64_000, Gate::Activity).unwrap();
+    let sent = feed(&mut microphone, 300, 0.02, None);
     assert!(sent.len() < 30, "{} frames", sent.len());
 }
 

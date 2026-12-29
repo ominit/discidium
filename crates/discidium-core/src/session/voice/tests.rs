@@ -4,6 +4,8 @@ use super::super::tests::{WAIT, config, connected, wait_for};
 use super::*;
 use crate::{Decision, Middleware};
 
+mod lifecycle;
+
 const GUILD: GuildId = GuildId::new(2_000);
 const LOUNGE: ChannelId = ChannelId::new(2_201);
 

@@ -63,6 +63,10 @@ pub enum Inbox {
     },
     Properties(Box<ClientProperties>),
     OpenChannel(ChannelId),
+    CallAction {
+        notice: String,
+        action: notify::CallAction,
+    },
     CodeLogin {
         attempt: u64,
         update: CodeUpdate,
@@ -239,6 +243,7 @@ pub enum SettingsPage {
     Messages,
     Activity,
     Voice,
+    Shortcuts,
     Notifications,
     Plugins,
 }
@@ -249,6 +254,12 @@ enum AccountSource {
     Provisional,
     Saved,
     Live,
+}
+
+pub(crate) enum SidePanel {
+    Members,
+    Pins,
+    Search(search::Search),
 }
 
 pub struct ClientScreen {
@@ -269,6 +280,7 @@ pub struct ClientScreen {
     pub at_bottom: bool,
     reading: HashMap<ChannelId, Vec<rune::ScrollAnchor>>,
     last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
+    history: history::History,
     pub draft: Draft,
     pub menu: Option<MessageId>,
     pub message_text: Option<message_text::MessageText>,
@@ -295,8 +307,7 @@ pub struct ClientScreen {
     hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
     pub search_field: TextEdit,
-    pub search: Option<search::Search>,
-    pub pins_open: bool,
+    pub(crate) panel: Option<SidePanel>,
     pub highlight: Option<MessageId>,
     jump: Option<Jump>,
     pub context: Option<ContextTarget>,
@@ -317,6 +328,7 @@ pub struct ClientScreen {
     pub group_edit: Option<group_edit::GroupEdit>,
     shown_age: u64,
     pub revealed_account: bool,
+    pub shortcut_capture: Option<shortcuts::Capture>,
     pub open_plugin: Option<String>,
     seen_reactions: std::collections::BTreeSet<MessageId>,
     seen_threads: std::collections::BTreeSet<ChannelId>,
@@ -418,6 +430,7 @@ pub struct State {
     inbox: Receiver<Inbox>,
     pub screen: Screen,
     pub settings: Settings,
+    pub(crate) placement: crate::placement::Placement,
     pub plugins: Plugins,
     open_plugin: Open,
     looking_for_plugins: bool,
@@ -444,7 +457,9 @@ pub struct State {
     opening: Option<Parked>,
     next_save: Instant,
     pub voice: voice::Desk,
+    pub talk: talk::Talk,
     viewer: video::Viewer,
+    pub broadcast: broadcast::Broadcast,
     pub call_screen: stage::CallScreen,
     pub system_hours: Cell<HourCycle>,
     pub listening: listening::Desk,
@@ -536,6 +551,7 @@ impl State {
             plugin_notice: None,
             to_copy: None,
             settings,
+            placement: crate::placement::Placement::default(),
             staged_files: 0,
             images,
             games: Games::default(),
@@ -552,7 +568,9 @@ impl State {
             shift: false,
             awaiting_properties: None,
             voice: voice::Desk::default(),
+            talk: talk::Talk::default(),
             viewer: video::Viewer::default(),
+            broadcast: broadcast::Broadcast::default(),
             call_screen: stage::CallScreen::default(),
             system_hours: Cell::new(HourCycle::H24),
             listening: listening::Desk::default(),
@@ -652,6 +670,8 @@ impl State {
         self.liveness.set_focused(focused, unix_ms());
         if focused {
             self.look_for_plugins();
+        } else {
+            self.push_to_talk(false);
         }
         self.updating.focus(focused);
     }
@@ -693,10 +713,12 @@ impl State {
         }
         self.remember_places();
         self.close_audio_when_due(tx);
+        changed |= self.sync_talk();
         changed |= self.updating.poll(tx);
         changed |= self.spelling.answered();
         self.finish_field_menu(tx);
         self.check_plugins_ahead();
+        changed |= self.poll_broadcast(tx);
         changed |= self.update_video(tx);
         changed |= self.follow_stage(tx);
         changed |= self.end_statuses(tx);
@@ -790,10 +812,10 @@ impl State {
             }
         }
         client.keep_lists();
-        if client.pins_open
+        if client.pins_open()
             && client.online()
             && let Some(channel) = client.channel
-            && client.session.cache().pins(channel).is_none()
+            && client.session.cache().pins_need_refresh(channel)
         {
             client.session.load_pins(channel);
         }
@@ -842,12 +864,11 @@ impl State {
         let pinned = snapshot
             .pins
             .iter()
-            .flatten()
-            .flatten()
+            .flat_map(|pins| &pins.rows)
             .map(|pin| &pin.content);
         let found = client
-            .search
-            .iter()
+            .search()
+            .into_iter()
             .flat_map(|search| search.results.hits())
             .map(|hit| &hit.content);
         let bio = snapshot
@@ -1026,6 +1047,7 @@ impl State {
                     self.server_captcha(url);
                 }
             }
+            Inbox::CallAction { notice, action } => self.call_action(&notice, action),
             Inbox::OpenChannel(channel) => {
                 self.reveal_channel(channel);
                 self.show_chat();
@@ -1064,6 +1086,11 @@ impl State {
             .flatten();
         self.remember_conversations(session, &event);
         self.remember_emoji_uses(session, &event);
+        if let ClientEvent::Gateway(gateway) = &event
+            && let Event::CallDelete(call) = gateway.as_ref()
+        {
+            self.end_ring(session, call.channel_id);
+        }
         self.call_event(session, &event);
         self.tell_plugins(session, &event);
         if let ClientEvent::Gateway(gateway) = &event
@@ -1190,7 +1217,7 @@ impl State {
             ConnectionState::Connected => {
                 client.pick_up(arrival);
                 client.load_open_channel();
-                if client.pins_open
+                if client.pins_open()
                     && let Some(channel) = client.channel
                 {
                     client.session.load_pins(channel);
@@ -1397,6 +1424,7 @@ impl State {
             at_bottom: true,
             reading: HashMap::new(),
             last_channels: std::collections::BTreeMap::new(),
+            history: history::History::default(),
             draft: Draft::Message,
             menu: None,
             message_text: None,
@@ -1424,8 +1452,7 @@ impl State {
             hold_ack: None,
             lightbox: None,
             search_field: TextEdit::new(""),
-            search: None,
-            pins_open: false,
+            panel: None,
             highlight: None,
             jump: None,
             context: None,
@@ -1447,6 +1474,7 @@ impl State {
             group_edit: None,
             shown_age: 0,
             revealed_account: false,
+            shortcut_capture: None,
             open_plugin: None,
             seen_reactions: std::collections::BTreeSet::new(),
             seen_threads: std::collections::BTreeSet::new(),
@@ -1485,6 +1513,8 @@ impl State {
     }
 
     pub fn quit(&mut self) {
+        self.broadcast = broadcast::Broadcast::default();
+        self.placement.save();
         self.save_unsent();
         self.save_cached();
         self.images.finish_cache();
@@ -1588,8 +1618,8 @@ impl ClientScreen {
         if let Place::Guild(guild) = self.place
             && self.session.cache().guild(guild).is_none()
         {
+            self.leave_channel();
             self.place = Place::Home;
-            self.channel = None;
         }
         let cache = self.session.cache();
         let version = cache.version();
@@ -1597,7 +1627,7 @@ impl ClientScreen {
         let focus = snapshot::Focus {
             unread_from: self.unread_from,
             profile: self.profile.as_ref().map(|open| open.user),
-            pins: self.pins_open,
+            pins: self.pins_open(),
             show_blocked: self.show_blocked,
             ..snapshot::Focus::at(self.place, self.channel)
         };
@@ -1615,6 +1645,7 @@ impl ClientScreen {
     }
 
     pub(super) fn leave_channel(&mut self) {
+        self.panel = None;
         self.message_text = None;
         self.translations.clear();
         self.keep_landing();
@@ -1659,7 +1690,6 @@ impl ClientScreen {
         self.settings = None;
         self.menu = None;
         self.confirm = None;
-        self.search = None;
         self.hide_profile();
         self.group_edit = None;
         self.history_error = None;
@@ -1669,7 +1699,6 @@ impl ClientScreen {
         }
         self.pick_reading_place(channel);
         self.highlight = None;
-        self.pins_open = false;
         self.hold_ack = None;
 
         let unsent = self.drafts.remove(&channel).unwrap_or_default();
@@ -1927,6 +1956,7 @@ pub fn unix_ms() -> u64 {
 }
 
 pub mod accounts;
+pub mod broadcast;
 pub mod calls;
 pub mod channels;
 mod chat_images;
@@ -1942,6 +1972,7 @@ mod forms;
 pub mod group_edit;
 pub mod groups;
 pub mod guilds;
+mod history;
 mod last_place;
 pub mod listening;
 pub mod message_text;
@@ -1964,7 +1995,9 @@ pub mod recording;
 mod rejoin;
 pub mod search;
 pub mod servers;
+pub mod shortcuts;
 pub mod stage;
+mod talk;
 #[cfg(test)]
 mod tests;
 mod unsent;

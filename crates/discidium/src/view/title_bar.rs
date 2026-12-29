@@ -66,16 +66,44 @@ fn inbox(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
+fn history(client: &ClientScreen, p: &Palette) -> El {
+    let button = |button: El, enabled| {
+        if enabled {
+            button
+        } else {
+            button.disabled(true).opacity(0.4)
+        }
+    };
+    row()
+        .gap(4.0)
+        .center_y()
+        .child(button(
+            icon_button("go-back", "Back", &icons::ARROW_LEFT, BUTTON, p).on_press(State::go_back),
+            client.can_go_back(),
+        ))
+        .child(button(
+            icon_button("go-forward", "Forward", &icons::ARROW_RIGHT, BUTTON, p)
+                .on_press(State::go_forward),
+            client.can_go_forward(),
+        ))
+}
+
 pub(super) fn view(s: &State, insets: ChromeInsets, p: &Palette) -> El {
+    let navigation = s.client().map(|client| history(client, p));
     let tools = row()
         .gap(6.0)
         .center_y()
         .children(super::updating::badge(s, p))
         .children(inbox(s, p));
-    bar(title(s, p), Some(tools), insets)
+    bar(navigation, title(s, p), Some(tools), insets)
 }
 
-pub(super) fn bar(title: El, trailing: Option<El>, insets: ChromeInsets) -> El {
+pub(super) fn bar(
+    leading: Option<El>,
+    title: El,
+    trailing: Option<El>,
+    insets: ChromeInsets,
+) -> El {
     let side = || row().grow(1.0).shrink_by(0.0).h_full().center_y();
     row()
         .key("title-bar")
@@ -92,7 +120,7 @@ pub(super) fn bar(title: El, trailing: Option<El>, insets: ChromeInsets) -> El {
                 .window_drag()
                 .modal_exempt(true),
         )
-        .child(side().child(el().w(insets.leading + 8.0)))
+        .child(side().child(el().w(insets.leading + 8.0)).children(leading))
         .child(title)
         .child(
             side()

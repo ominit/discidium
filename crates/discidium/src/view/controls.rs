@@ -393,12 +393,60 @@ pub(super) fn empty(glyph: &'static Icon, title: &str, detail: &str, p: &Palette
         )
 }
 
+pub(super) fn list_failure(
+    key: &str,
+    message: &str,
+    cached: bool,
+    retry: fn(&mut State),
+    p: &Palette,
+) -> El {
+    let notice = if cached {
+        row().flex_wrap()
+    } else {
+        col().grow(1.0)
+    };
+    notice
+        .w_full()
+        .padding(12.0)
+        .gap(12.0)
+        .center()
+        .child(text(message.to_owned()).font(NAME).color(p.heading).wrap())
+        .child(
+            button(key, "Try again", Tone::Secondary, p).on_press(move |s: &mut State| {
+                s.dismiss_notice();
+                retry(s);
+            }),
+        )
+}
+
 pub(super) fn spinner(size: f32, p: &Palette) -> El {
     icon(&icons::SPINNER, size)
         .color(p.muted)
         .role("progressbar")
         .label("Loading")
         .looping(rune::LoopSpec::rotation(1.0))
+}
+
+pub(super) const APP_WIDTH: f32 = 34.0;
+
+pub(super) fn app_tag(p: &Palette) -> El {
+    tag("APP", p.accent).w(APP_WIDTH).help("App")
+}
+
+pub(super) fn name_badges(
+    bot: bool,
+    devices: Option<El>,
+    server: Option<&ServerTag>,
+    images: &Images,
+    p: &Palette,
+) -> impl Iterator<Item = El> {
+    [
+        bot.then(|| app_tag(p)),
+        devices,
+        server.map(|tag| server_tag(tag, images, p)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub(super) fn tag(label: &str, fill: Color) -> El {

@@ -108,7 +108,7 @@ pub fn view(s: &Installer, cx: &mut Cx<Installer>) -> El {
         .w_full()
         .h_full()
         .fill(p.rail)
-        .child(title_bar::bar(el(), None, cx.chrome_insets()))
+        .child(title_bar::bar(None, el(), None, cx.chrome_insets()))
         .child(
             col()
                 .w_full()

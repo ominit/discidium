@@ -1,5 +1,6 @@
 mod accounts;
 mod artwork;
+mod broadcast;
 mod call;
 mod channel_header;
 mod chat;
@@ -62,7 +63,6 @@ use crate::state::{ClientScreen, Screen, State};
 pub use composer::FIELD as MESSAGE_BOX;
 
 const ROOT: &str = "client";
-const ROOM_FOR_MEMBERS: f32 = 960.0;
 const ROOM_FOR_ACTIVITY: f32 = 1080.0;
 
 fn prefetch(entry: El, destination: Destination) -> El {
@@ -122,7 +122,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 short: cx
                     .layout(ROOT)
                     .is_some_and(|[_, top, _, bottom]| bottom - top < 580.0),
-                members_left: cx.layout(members::PANEL).map(|[left, ..]| left),
+                members: if matches!(from, Some(Origin::MemberList(_))) {
+                    cx.layout(members::PANEL)
+                } else {
+                    None
+                },
                 caret: mentioned.then(|| cx.caret(composer::FIELD)).flatten(),
             };
             screen(s, client, cx, around, p)
@@ -132,17 +136,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.rail)
+        .on_button(|s: &mut State, button, _| {
+            if button == rune::PointerButton::Back {
+                s.go_back();
+            } else if button == rune::PointerButton::Forward {
+                s.go_forward();
+            } else {
+                return false;
+            }
+            true
+        })
         .children(s.client().map(|client| controls::spot(client.spot)))
         .children((!s.is_full_screen()).then(|| title_bar::view(s, cx.chrome_insets(), p)))
         .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
         .children(private_call::incoming(s, p))
         .children(devices::open(s, p))
         .children(field_menu::view(s, p))
+        .children(broadcast::view(s, p))
 }
 
 fn window_width(cx: &Cx<State>) -> f32 {
-    cx.layout(ROOT)
-        .map_or(f32::INFINITY, |[left, _, right, _]| right - left)
+    cx.layout_size(ROOT)
+        .map_or(f32::INFINITY, |[width, _]| width)
 }
 
 fn screen(
@@ -156,7 +171,6 @@ fn screen(
         return locked::view(action, updating::card(s, p), p);
     }
     let width = window_width(cx);
-    let room = width - sidebar::width(s, width) + f32::from(SIDEBAR_WIDTH);
     let root = row().key(ROOT).w_full().h_full().fill(p.rail);
     let mut root = match stage::full_screen(s, client, p) {
         Some(stage) => root.child(stage),
@@ -164,7 +178,7 @@ fn screen(
             let available = width - sidebar::width(s, width) - rail::WIDTH;
             let (left, right) = result_panels(s, client, available, p);
             root.child(sidebar::view(s, client, width, left, p))
-                .child(main_pane(s, client, room, right, p))
+                .child(main_pane(s, client, available, right, p))
                 .child(sidebar::grip(s, width, p))
                 .children(voice_panel::ping(s, cx, p))
         }
@@ -185,7 +199,7 @@ fn screen(
         client
             .switcher
             .as_ref()
-            .map(|switcher| switcher::switcher_panel(switcher, &s.images, p)),
+            .map(|switcher| switcher::switcher_panel(switcher, s, p)),
     )
     .children(
         client
@@ -242,7 +256,17 @@ fn result_panels(
     {
         return (None, None);
     }
-    let (panel, width) = if let Some(found) = &client.search {
+    if let Some(channel) = &client.snapshot.channel
+        && members::shown(s, client, available)
+    {
+        let list = members::view(s, client, channel.id, p);
+        return if members::narrow(available) {
+            (Some(list), None)
+        } else {
+            (None, Some(list))
+        };
+    }
+    let (panel, width) = if let Some(found) = client.search() {
         (search::view(found, &s.images, p), search::WIDTH)
     } else if let Some(pinned) = &client.snapshot.pins {
         (
@@ -259,7 +283,7 @@ fn result_panels(
     }
 }
 
-fn main_pane(s: &State, client: &ClientScreen, room: f32, results: Option<El>, p: &Palette) -> El {
+fn main_pane(s: &State, client: &ClientScreen, width: f32, results: Option<El>, p: &Palette) -> El {
     let pane = col()
         .key("main")
         .grow(1.0)
@@ -276,9 +300,10 @@ fn main_pane(s: &State, client: &ClientScreen, room: f32, results: Option<El>, p
         .shrink()
         .min_h(0.0);
     let Some(channel) = &client.snapshot.channel else {
+        let room = width + f32::from(SIDEBAR_WIDTH) + rail::WIDTH;
         let has_friends = client.session.capabilities().relationships;
         body = body.child(if client.place == Place::Home && has_friends {
-            friends::view(s, client, room >= ROOM_FOR_ACTIVITY, p)
+            friends::view(s, client, width, room >= ROOM_FOR_ACTIVITY, p)
         } else if client.place == Place::Home {
             friends::bot_home(p)
         } else {
@@ -287,23 +312,12 @@ fn main_pane(s: &State, client: &ClientScreen, room: f32, results: Option<El>, p
         return pane.child(body.children(results));
     };
     if channel.look == ChannelLook::Voice {
-        let width = room - f32::from(SIDEBAR_WIDTH) - rail::WIDTH;
         return pane.child(voice_channel::view(s, client, channel, width, p));
     }
-    body = body.child(chat::view(s, client, channel, p));
-    body = if let Some(results) = results {
-        body.child(results)
-    } else if room >= ROOM_FOR_MEMBERS
-        && client.search.is_none()
-        && client.snapshot.pins.is_none()
-        && s.settings.show_members
-        && client.snapshot.members.count() > 0
-    {
-        body.child(members::view(s, client, channel.id, p))
-    } else {
-        body
-    };
-    pane.child(channel_header::view(s, client, channel, p))
+    body = body
+        .child(chat::view(s, client, channel, p))
+        .children(results);
+    pane.child(channel_header::view(s, client, channel, width, p))
         .child(body)
 }
 

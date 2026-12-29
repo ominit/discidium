@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use baseline_perf::section;
 use discidium::State;
@@ -14,7 +14,7 @@ const GENERAL: ChannelId = ChannelId::new(2101);
 const PAGE: usize = 50;
 const PAGES: usize = 8;
 
-fn history() -> Recording {
+pub fn history() -> Recording {
     let mut recording = Recording::demo();
     recording.entries.retain(|entry| {
         !matches!(entry,
@@ -57,14 +57,25 @@ fn history() -> Recording {
 pub struct Chat {
     pub ui: Runtime<State>,
     server: tokio::runtime::Runtime,
+    _dictionary: rune::spell::TestOverrideGuard,
 }
 
 impl Chat {
     pub fn open() -> Result<Self, Box<dyn Error>> {
+        Self::with_history(&history())
+    }
+
+    pub fn with_history(recording: &Recording) -> Result<Self, Box<dyn Error>> {
         let server = Builder::new_current_thread().enable_all().build()?;
-        let replay = server.block_on(FakeDiscord::start(&history()))?;
-        let ui = discidium::replay(server.handle().clone(), replay);
-        let mut chat = Self { ui, server };
+        let replay = server.block_on(FakeDiscord::start(recording))?;
+        let dictionary = rune::spell::with_test_misspelled(|_| Vec::new());
+        let mut ui = discidium::replay(server.handle().clone(), replay);
+        ui.check_live_only(false);
+        let mut chat = Self {
+            ui,
+            server,
+            _dictionary: dictionary,
+        };
         chat.until("server list", |ui| ui.find("guild-2000").is_some())?;
         chat.click("guild-2000")?;
         for page in 1..=PAGES {
@@ -85,6 +96,17 @@ impl Chat {
     }
 
     pub fn measure(&mut self, budget: u64, action: impl FnOnce(&mut Self)) {
+        self.measure_frames(budget, action);
+        let rows = self.rows();
+        assert!(
+            !rows.is_empty() && rows.len() <= 64,
+            "mounted message rows: {rows:?}"
+        );
+    }
+
+    pub fn measure_frames(&mut self, budget: u64, action: impl FnOnce(&mut Self)) {
+        self.ui
+            .set_wall_time(UNIX_EPOCH + Duration::from_secs(1_742_000_000));
         let before = self.ui.present_view_commits();
         section(|| action(self));
         let commits = self.ui.present_view_commits() - before;
@@ -96,10 +118,6 @@ impl Chat {
         assert!(
             commits <= budget,
             "built the root view {commits} times, budget is {budget}"
-        );
-        assert!(
-            !rows.is_empty() && rows.len() <= 64,
-            "mounted message rows: {rows:?}"
         );
     }
 
@@ -147,6 +165,20 @@ impl Chat {
             mods: Mods::default(),
         });
         self.ui.frame(FRAME);
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.press(Key::Text(c.to_string()));
+        }
+    }
+
+    pub fn scroll_down(&mut self, (x, y): (f32, f32)) {
+        for _ in 0..32 {
+            self.ui.wheel(x, y, -160.0);
+            self.ui.frame(FRAME);
+        }
+        self.settle();
     }
 
     pub fn rows(&self) -> Vec<u64> {

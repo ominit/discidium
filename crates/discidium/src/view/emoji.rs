@@ -111,7 +111,7 @@ fn search(panel: &Panel, p: &Palette) -> El {
                 .on_edit(|s: &mut State| s.emoji_field())
                 .on_input_change(|s: &mut State, tx: &mut Tx| s.picker_typed(tx))
                 .on_input_key(|s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| {
-                    s.picker_key(event, tx) || s.shortcut(event)
+                    s.picker_key(event, tx) || s.input_shortcut(event, tx)
                 })
                 .on_submit(move |s: &mut State, _tx| match tab {
                     Tab::Emoji => s.pick_emoji(None),

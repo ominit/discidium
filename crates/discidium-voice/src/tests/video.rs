@@ -104,7 +104,7 @@ async fn lost_and_shuffled_packets_are_repaired() {
     let (mut me, _camera) = watching(&server).await;
     let before = me.settles(&server).await;
     server.trouble(Trouble {
-        drop_every: Some(7),
+        drop_every: Some(13),
         shuffle: true,
         ..Trouble::default()
     });

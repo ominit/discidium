@@ -167,11 +167,16 @@ struct Shared {
 
 impl Shared {
     fn publish(&self, event: &ClientEvent) {
+        if let ClientEvent::Connection(connection) = event {
+            let offline = *connection != ConnectionState::Connected;
+            self.cached_only.store(offline, Ordering::Release);
+            if offline {
+                self.stop_publishing();
+            }
+        }
         let mut audience = self.audience.lock().unwrap_or_else(PoisonError::into_inner);
         if let ClientEvent::Connection(connection) = event {
             audience.connection.clone_from(connection);
-            self.cached_only
-                .store(*connection != ConnectionState::Connected, Ordering::Release);
         }
         audience
             .subscribers

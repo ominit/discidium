@@ -62,6 +62,22 @@ fn a_test_sends_nothing_and_plays_your_voice_back() {
 }
 
 #[test]
+fn microphone_test_plays_back_regardless_of_the_push_to_talk_key() {
+    for held in [false, true] {
+        let mut worker = worker(Settings {
+            push_to_talk: Some(held),
+            ..testing(true)
+        });
+        let (frames, sent) = unbounded_channel();
+        worker.obey(Command::Send(frames));
+        let played = talk(&mut worker, &voice(1, -20.0), 0.0);
+        assert!(decibels(&played) > -30.0);
+        assert!(!worker.talking);
+        assert!(sent.is_empty());
+    }
+}
+
+#[test]
 fn you_can_test_while_muted() {
     let mut worker = worker(Settings {
         muted: true,

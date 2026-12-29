@@ -29,6 +29,8 @@ icons! {
     CHEVRON_DOWN = "chevron-down",
     CHEVRON_RIGHT = "chevron-right",
     CAR = "car",
+    CAMERA = "camera",
+    PRESENT = "present",
     CLOCK = "clock",
     CLOSE = "x",
     COPY = "copy",

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use discidium_core::model::{Channel, ChannelId, MessageId, UserId};
@@ -137,7 +138,14 @@ fn rank(names: &[&str], query: &str) -> Option<u8> {
     names
         .iter()
         .filter_map(|name| {
-            let name = name.to_lowercase();
+            let name = if name
+                .bytes()
+                .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+            {
+                Cow::Borrowed(*name)
+            } else {
+                Cow::Owned(name.to_lowercase())
+            };
             if name == query {
                 Some(0)
             } else if name.starts_with(query) {
@@ -153,10 +161,10 @@ fn rank(names: &[&str], query: &str) -> Option<u8> {
 
 type Ranked = (u8, usize, u32, Hit);
 
-fn conversations(cache: &Cache, query: &str) -> Vec<Ranked> {
-    cache
-        .private_channels()
-        .into_iter()
+fn conversations(cache: &Cache, private: &[&Channel], query: &str) -> Vec<Ranked> {
+    private
+        .iter()
+        .copied()
         .enumerate()
         .filter_map(|(order, channel)| {
             let label = cache.channel_label(channel);
@@ -180,10 +188,10 @@ fn conversations(cache: &Cache, query: &str) -> Vec<Ranked> {
         .collect()
 }
 
-fn people(cache: &Cache, query: &str, most: usize) -> Vec<Ranked> {
-    let talking: BTreeSet<UserId> = cache
-        .private_channels()
-        .into_iter()
+fn people(cache: &Cache, private: &[&Channel], query: &str, most: usize) -> Vec<Ranked> {
+    let talking: BTreeSet<UserId> = private
+        .iter()
+        .copied()
         .filter_map(|channel| match cache.recipients(channel).as_slice() {
             [only] => Some(only.id),
             _ => None,
@@ -260,13 +268,14 @@ pub fn search(cache: &Cache, query: &str, scope: Scope) -> Vec<Hit> {
     let only_people = query.trim().starts_with('@');
     let query = name_in(query).to_lowercase();
     let limit = if only_people { MOST_LISTED } else { LIMIT };
-    let mut ranked = conversations(cache, &query);
-    if !only_people {
+    let private = cache.private_channels();
+    let mut ranked = conversations(cache, &private, &query);
+    if !only_people && (!query.is_empty() || ranked.len() < limit) {
         ranked.extend(channels(cache, &query));
     }
     let people = match scope {
-        Scope::Everything if only_people => people(cache, &query, limit),
-        Scope::Everything if !query.is_empty() => people(cache, &query, MOST_PEOPLE),
+        Scope::Everything if only_people => people(cache, &private, &query, limit),
+        Scope::Everything if !query.is_empty() => people(cache, &private, &query, MOST_PEOPLE),
         Scope::Everything | Scope::ExistingConversations => Vec::new(),
     };
     sort(&mut ranked);

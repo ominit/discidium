@@ -112,6 +112,7 @@ fn volume(key: &str, label: &str, value: u16, set: fn(&mut VoiceSettings, u16), 
 
 fn meter(s: &State, p: &Palette) -> El {
     let testing = s.voice.testing;
+    let sharing = s.broadcast.sharing_audio();
     let level = s.voice.level.unwrap_or(QUIET);
     let filled = ((level - QUIET) / -QUIET).clamp(0.0, 1.0) * METER;
     let advice = match (&s.voice.problem, testing, s.voice.level) {
@@ -120,7 +121,10 @@ fn meter(s: &State, p: &Palette) -> El {
         (_, true, Some(_)) => {
             "Talk normally. The bar is green when others would hear you. Use headphones, or you'll hear an echo."
         }
-        (_, false, _) => "Plays your voice back to you. Nobody else can hear the test.",
+        (_, false, _) if sharing => {
+            "Stop sharing system audio before testing. Viewers could hear your microphone."
+        }
+        (_, false, _) => "Plays your voice back to you without sending it to the call.",
     };
     let in_call = testing && s.call().is_some();
     row()
@@ -163,6 +167,8 @@ fn meter(s: &State, p: &Palette) -> El {
                 Tone::Secondary,
                 p,
             )
+            .disabled(sharing && !testing)
+            .opacity(if sharing && !testing { 0.5 } else { 1.0 })
             .on_press(|s: &mut State| s.test_microphone()),
         )
 }
@@ -223,6 +229,74 @@ fn sensitivity(s: &State, p: &Palette) -> El {
     block
 }
 
+fn input_mode(s: &State, p: &Palette) -> El {
+    let mut block = col().w_full().child(toggle(
+        s,
+        &Toggle {
+            key: "push-to-talk",
+            title: "Push to talk",
+            detail: "Hold a shortcut to speak, even when you're in another app.",
+            field: |settings| &mut settings.voice.push_to_talk,
+        },
+        p,
+    ));
+    if !s.settings.voice.push_to_talk {
+        return block.child(divider(p)).child(sensitivity(s, p));
+    }
+
+    let label = if s.talk.recording {
+        "Press a shortcut…".to_owned()
+    } else {
+        s.talk_key_label()
+    };
+    let caption = if s.talk.recording {
+        "Press a function key or a key combination. Escape cancels."
+    } else if s.talk.pending {
+        "Waiting for your desktop to register the shortcut…"
+    } else {
+        "Click the shortcut to change it. During calls, other apps can't use this shortcut."
+    };
+    block = block.child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(12.0)
+            .pb(16.0)
+            .child(note(caption, p).grow(1.0).shrink().min_w(0.0))
+            .child(
+                button(
+                    "talk-key",
+                    &label,
+                    if s.talk.recording {
+                        Tone::Primary
+                    } else {
+                        Tone::Secondary
+                    },
+                    p,
+                )
+                .on_press(State::record_talk_key)
+                .on_key_preview(State::capture_talk_key)
+                .on_focus_change(|s: &mut State, focused, _tx: &mut rune::Tx| {
+                    if !focused {
+                        s.talk.recording = false;
+                    }
+                }),
+            ),
+    );
+    if let Some(problem) = &s.talk.problem {
+        block = block.child(
+            text(problem.as_str())
+                .key("talk-error")
+                .role("alert")
+                .font(SMALL)
+                .color(p.danger_text)
+                .wrap()
+                .pb(12.0),
+        );
+    }
+    block
+}
+
 pub(super) fn view(s: &State, p: &Palette) -> El {
     let voice = &s.settings.voice;
     let list = &s.voice.devices;
@@ -262,7 +336,7 @@ pub(super) fn view(s: &State, p: &Palette) -> El {
         .child(divider(p))
         .child(meter(s, p))
         .child(divider(p))
-        .child(sensitivity(s, p));
+        .child(input_mode(s, p));
     for item in &PROCESSING {
         page = page.child(divider(p)).child(toggle(s, item, p));
     }

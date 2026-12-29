@@ -4,18 +4,31 @@ use discidium_core::MemberCounts;
 use discidium_core::model::{ChannelId, Status};
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, text};
 
-use super::controls::{self, Face, face, server_tag};
+use super::controls::{self, Face, face, name_badges};
 use super::palette;
 use crate::icons;
 use crate::images::{AVATAR_PT, Images};
 use crate::palette::{CHANNEL, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::settings::Settings;
 use crate::snapshot::MemberRow;
-use crate::state::{ClientScreen, Spot, State};
+use crate::state::{ClientScreen, SidePanel, Spot, State};
 
 pub(super) const PANEL: &str = "members";
 const LIST: &str = "member-rows";
 const ROW: f32 = 45.0;
+
+pub(super) fn narrow(width: f32) -> bool {
+    width < 640.0
+}
+
+pub(super) fn shown(s: &State, client: &ClientScreen, width: f32) -> bool {
+    client.snapshot.members.count() > 0
+        && if narrow(width) {
+            matches!(client.panel, Some(SidePanel::Members))
+        } else {
+            matches!(client.panel, None | Some(SidePanel::Members)) && s.settings.show_members
+        }
+}
 
 fn loading(index: usize, p: &Palette) -> El {
     let width = [96.0, 128.0, 80.0, 112.0]
@@ -84,17 +97,13 @@ fn member(member: &MemberRow, settings: &Settings, images: &Images, p: &Palette)
                 .shrink()
                 .min_w(0.0),
         )
-        .children(controls::platform_badges(
-            settings.platform_indicators,
-            platforms,
+        .children(name_badges(
+            bot,
+            controls::platform_badges(settings.platform_indicators, platforms, p),
+            tag.as_ref(),
+            images,
             p,
         ));
-    if bot {
-        heading = heading.child(controls::tag("APP", p.accent));
-    }
-    if let Some(tag) = tag {
-        heading = heading.child(server_tag(tag, images, p));
-    }
     if owner {
         heading = heading.child(icon(&icons::CROWN, 13.0).color(p.idle).help("Server owner"));
     }
@@ -104,7 +113,8 @@ fn member(member: &MemberRow, settings: &Settings, images: &Images, p: &Palette)
         .chain(tag.as_ref().and_then(|tag| tag.badge.clone()))
         .collect();
     super::prefetch(row(), super::Destination::Profile(id))
-        .on_visible(move |s: &mut State, visible, _tx| {
+        .on_visible(move |s: &mut State, visible, tx| {
+            tx.live_only();
             if visible {
                 for url in &pictures {
                     s.images.request(url, AVATAR_PT);

@@ -373,10 +373,10 @@ fn input(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -
             |s: &mut State, content: &rune::ClipboardContent, _tx: &mut Tx| s.paste(content),
         )
         .on_input_selection(|s: &mut State, _tx: &mut Tx| s.composer_changed())
-        .on_input_key(|s: &mut State, event: &rune::KeyEvent, _tx: &mut Tx| {
+        .on_input_key(|s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| {
             s.completion_key(&event.key)
                 || (event.key == rune::Key::Up && !event.mods.alt && s.edit_last())
-                || s.shortcut(event)
+                || s.input_shortcut(event, tx)
         })
         .on_submit(|s: &mut State, _tx| s.send())
         .on_hover_offset(|s: &mut State, at, tx: &mut Tx| {

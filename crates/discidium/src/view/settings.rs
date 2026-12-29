@@ -2,6 +2,7 @@ use rune::{Cursor, El, Icon, col, el, icon, row, text};
 
 mod plugins;
 mod profile;
+mod shortcuts;
 mod startup;
 mod voice;
 
@@ -14,7 +15,7 @@ use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::settings::Settings;
 use crate::state::{ClientScreen, SettingsPage, State, unix_ms};
 
-const PAGES: [(SettingsPage, &str, &str, &Icon); 9] = [
+const PAGES: [(SettingsPage, &str, &str, &Icon); 10] = [
     (
         SettingsPage::Account,
         "settings-account",
@@ -50,6 +51,12 @@ const PAGES: [(SettingsPage, &str, &str, &Icon); 9] = [
         "settings-voice",
         "Voice",
         &icons::MICROPHONE,
+    ),
+    (
+        SettingsPage::Shortcuts,
+        "settings-shortcuts",
+        "Keyboard shortcuts",
+        &icons::KEYBOARD,
     ),
     (
         SettingsPage::Activity,
@@ -106,7 +113,8 @@ fn whoami(s: &State, client: &ClientScreen, p: &Palette) -> Option<El> {
 }
 
 fn navigation(s: &State, client: &ClientScreen, current: SettingsPage, p: &Palette) -> El {
-    window::navigation(p)
+    let list = window::navigation(p)
+        .scroll(rune::ScrollSpec::default())
         .children(whoami(s, client, p))
         .children(PAGES.map(|(page, key, label, glyph)| {
             tab(key, label, glyph, page == current, p)
@@ -142,7 +150,8 @@ fn navigation(s: &State, client: &ClientScreen, current: SettingsPage, p: &Palet
             .font(TIME)
             .color(p.faint)
             .px(10.0),
-        )
+        );
+    super::controls::side_list(list, p)
 }
 
 struct Toggle {
@@ -415,6 +424,7 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         SettingsPage::Startup => startup::view(s, client, p),
         SettingsPage::Messages => messages(s, p),
         SettingsPage::Voice => voice::view(s, p),
+        SettingsPage::Shortcuts => shortcuts::view(s, client, p),
         SettingsPage::Activity => toggles(s, &ACTIVITY, p),
         SettingsPage::Notifications => toggles(s, &NOTIFICATIONS, p),
         SettingsPage::Plugins => plugins::view(s, client, p),

@@ -3,11 +3,13 @@ use std::time::Duration;
 use discidium_model::{StreamCreate, StreamDelete, StreamEvent, StreamKey};
 use discidium_voice::{Ask, Camera, Config, Encoded, Purpose, Status, Voice, VoiceEvent};
 use serde_json::json;
-use tokio::task::JoinHandle;
+use tokio::task;
 
-use super::voice::server_url;
+use super::voice::{Link, server_url};
 use super::*;
 use crate::identity::random_uuid;
+
+mod publish;
 
 const STOP: u8 = 19;
 const WATCH: u8 = 20;
@@ -52,21 +54,10 @@ pub struct StreamState {
     pub viewers: usize,
 }
 
-struct Link {
-    voice: Voice,
-    events: JoinHandle<()>,
-}
-
-impl Drop for Link {
-    fn drop(&mut self) {
-        self.events.abort();
-    }
-}
-
-struct Watching {
+pub(super) struct Stream {
     turn: u64,
     key: StreamKey,
-    audio: Arc<dyn CallAudio>,
+    audio: Option<Arc<dyn CallAudio>>,
     stage: StreamStage,
     paused: bool,
     viewers: usize,
@@ -76,9 +67,11 @@ struct Watching {
     link: Option<Link>,
 }
 
-impl Drop for Watching {
+impl Drop for Stream {
     fn drop(&mut self) {
-        self.audio.leave(self.key.owner);
+        if let Some(audio) = &self.audio {
+            audio.leave(self.key.owner);
+        }
     }
 }
 
@@ -91,7 +84,7 @@ struct Shown {
 #[derive(Default)]
 pub(super) struct Theater {
     screens: Mutex<Option<Arc<dyn CallVideo>>>,
-    watching: Mutex<Option<Watching>>,
+    watching: Mutex<Option<Stream>>,
     cameras: Mutex<BTreeMap<UserId, Camera>>,
     shown: Mutex<Shown>,
     turns: AtomicU64,
@@ -114,13 +107,32 @@ impl StreamStage {
     }
 }
 
-impl Watching {
-    fn restart(&mut self) {
-        self.link = None;
-        self.server = None;
-        self.place = None;
-        self.asked = false;
-        self.stage = StreamStage::Asking;
+impl Stream {
+    fn new(shared: &Shared, key: StreamKey, audio: Option<Arc<dyn CallAudio>>) -> Self {
+        Self {
+            turn: shared.theater.turns.fetch_add(1, Ordering::Relaxed),
+            key,
+            audio,
+            stage: StreamStage::Asking,
+            paused: false,
+            viewers: 0,
+            asked: false,
+            place: None,
+            server: None,
+            link: None,
+        }
+    }
+
+    fn restart(&mut self, shared: &Shared) {
+        *self = Self::new(shared, self.key, self.audio.take());
+    }
+
+    fn expire(&mut self, turn: u64) -> bool {
+        if self.turn != turn || self.stage.is_over() || self.link.is_some() {
+            return false;
+        }
+        self.finish(StreamStage::Refused(Refusal::NoAnswer));
+        true
     }
 
     fn finish(&mut self, stage: StreamStage) {
@@ -148,10 +160,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Theater {
-    pub fn wants_video(&self) -> bool {
-        lock(&self.screens).is_some()
-    }
-
     pub fn see(&self, feed: Feed, frame: Encoded) {
         let screens = lock(&self.screens).clone();
         if let Some(screens) = screens {
@@ -175,12 +183,22 @@ impl Theater {
         let pixels = lock(&self.shown).stream;
         Ask::Show(pixels.into_iter().map(|pixels| (owner, pixels)).collect())
     }
+}
 
-    fn with<T>(&self, key: StreamKey, act: impl FnOnce(&mut Watching) -> T) -> Option<T> {
-        lock(&self.watching)
-            .as_mut()
-            .filter(|watching| watching.key == key)
-            .map(act)
+impl Shared {
+    fn with_stream<T>(&self, key: StreamKey, act: impl FnOnce(&mut Stream) -> T) -> Option<T> {
+        if let Some(stream) = lock(&self.theater.watching).as_mut()
+            && stream.key == key
+        {
+            return Some(act(stream));
+        }
+        self.with_call(|call| {
+            call.as_mut()?
+                .broadcast
+                .as_mut()
+                .filter(|stream| stream.key == key)
+                .map(act)
+        })
     }
 }
 
@@ -189,20 +207,41 @@ pub(super) fn observe(shared: &Arc<Shared>, event: &Event) {
         if let Some(watching) = lock(&shared.theater.watching).as_mut()
             && !watching.stage.is_over()
         {
-            watching.restart();
+            watching.restart(shared);
         }
     } else if let Event::Stream(event) = event {
         heard(shared, event);
-        connect(shared);
     }
     ask(shared);
 }
 
 fn heard(shared: &Arc<Shared>, event: &StreamEvent) {
-    let known = shared.theater.with(event.key(), |watching| {
-        if watching.stage.is_over() {
-            return;
+    let user = shared.cache().me().map(|me| me.id);
+    let session = shared.call_session();
+    let known = shared.with_stream(event.key(), |stream| {
+        if stream.stage.is_over() {
+            return false;
         }
+        let linked = stream.link.is_some();
+        stream.update(event);
+        if let (Some(user), Some(session)) = (user, session)
+            && !stream.stage.is_over()
+        {
+            stream.connect(shared, user, session);
+        }
+        if linked && stream.link.is_none() && !stream.stage.is_over() {
+            stream.turn = shared.theater.turns.fetch_add(1, Ordering::Relaxed);
+            check_answer(shared, stream.key, stream.turn);
+        }
+        true
+    });
+    if known == Some(true) {
+        shared.publish(&ClientEvent::CallChanged);
+    }
+}
+
+impl Stream {
+    fn update(&mut self, event: &StreamEvent) {
         match event {
             StreamEvent::Create(StreamCreate {
                 rtc_server_id,
@@ -211,38 +250,39 @@ fn heard(shared: &Arc<Shared>, event: &StreamEvent) {
                 paused,
                 ..
             }) => {
-                let channel = rtc_channel_id.unwrap_or(watching.key.channel);
-                watching.place = Some((rtc_server_id.get(), channel));
-                watching.viewers = viewer_ids.len();
-                watching.paused = *paused;
-                watching.stage = StreamStage::Connecting;
+                let channel = rtc_channel_id.unwrap_or(self.key.channel);
+                let place = (rtc_server_id.get(), channel);
+                if self.place != Some(place) {
+                    self.link = None;
+                    self.place = Some(place);
+                    self.stage = StreamStage::Connecting;
+                }
+                self.viewers = viewer_ids.len();
+                self.paused = *paused;
             }
             StreamEvent::Server(server) => {
-                watching.link = None;
-                watching.stage = StreamStage::Connecting;
-                watching.server = server
+                self.link = None;
+                self.stage = StreamStage::Connecting;
+                self.server = server
                     .endpoint
                     .as_deref()
                     .map(|endpoint| (server_url(endpoint), server.token.clone()));
             }
             StreamEvent::Update(update) => {
-                watching.paused = update.paused.unwrap_or(watching.paused);
+                self.paused = update.paused.unwrap_or(self.paused);
                 if let Some(viewers) = &update.viewer_ids {
-                    watching.viewers = viewers.len();
+                    self.viewers = viewers.len();
                 }
             }
             StreamEvent::Delete(StreamDelete {
                 unavailable: true, ..
             }) => {
-                watching.link = None;
-                watching.server = None;
-                watching.stage = StreamStage::Connecting;
+                self.link = None;
+                self.server = None;
+                self.stage = StreamStage::Connecting;
             }
-            StreamEvent::Delete(delete) => watching.finish(refusal(delete.reason.as_deref())),
+            StreamEvent::Delete(delete) => self.finish(refusal(delete.reason.as_deref())),
         }
-    });
-    if known.is_some() {
-        shared.publish(&ClientEvent::CallChanged);
     }
 }
 
@@ -269,38 +309,25 @@ fn ask(shared: &Arc<Shared>) {
     let (key, turn) = (current.key, current.turn);
     drop(watching);
     shared.send_raw(WATCH, json!({ "stream_key": key }));
+    check_answer(shared, key, turn);
+}
+
+fn check_answer(shared: &Arc<Shared>, key: StreamKey, turn: u64) {
     let waiting = Arc::downgrade(shared);
     shared.line.runtime.spawn(async move {
         tokio::time::sleep(ANSWER_WITHIN).await;
         let Some(shared) = waiting.upgrade() else {
             return;
         };
-        let unanswered = shared.theater.with(key, |watching| {
-            let unanswered = watching.turn == turn && watching.stage == StreamStage::Asking;
-            if unanswered {
-                watching.finish(StreamStage::Refused(Refusal::NoAnswer));
-            }
-            unanswered
-        });
+        let unanswered = shared.with_stream(key, |stream| stream.expire(turn));
         if unanswered == Some(true) {
+            shared.send_raw(STOP, json!({ "stream_key": key }));
             shared.publish(&ClientEvent::CallChanged);
         }
     });
 }
 
-fn connect(shared: &Arc<Shared>) {
-    let user = shared.cache().me().map(|me| me.id);
-    let (Some(user), Some(session)) = (user, shared.call_session()) else {
-        return;
-    };
-    if let Some(current) = lock(&shared.theater.watching).as_mut()
-        && !current.stage.is_over()
-    {
-        current.connect(shared, user, session);
-    }
-}
-
-impl Watching {
+impl Stream {
     fn connect(&mut self, shared: &Arc<Shared>, user: UserId, session: String) {
         let (Some((server, channel)), Some((url, token)), None) =
             (self.place, &self.server, &self.link)
@@ -320,13 +347,10 @@ impl Watching {
             video: true,
         };
         let (voice, events) = Voice::connect(&shared.line.runtime, config);
-        voice.ask(shared.theater.stream_shown(self.key.owner));
-        let relay = relay(
-            Arc::downgrade(shared),
-            self.key,
-            Arc::clone(&self.audio),
-            events,
-        );
+        if self.audio.is_some() {
+            voice.ask(shared.theater.stream_shown(self.key.owner));
+        }
+        let relay = relay(Arc::downgrade(shared), self.key, self.audio.clone(), events);
         self.link = Some(Link {
             voice,
             events: shared.line.runtime.spawn(relay),
@@ -337,7 +361,7 @@ impl Watching {
 async fn relay(
     shared: std::sync::Weak<Shared>,
     key: StreamKey,
-    audio: Arc<dyn CallAudio>,
+    audio: Option<Arc<dyn CallAudio>>,
     mut events: UnboundedReceiver<VoiceEvent>,
 ) {
     let owner = key.owner;
@@ -347,13 +371,15 @@ async fn relay(
         };
         let stage = match event {
             VoiceEvent::Seen(frame) => {
-                if frame.user == owner {
+                if audio.is_some() && frame.user == owner {
                     shared.theater.see(Feed::Stream(owner), frame);
                 }
                 continue;
             }
             VoiceEvent::Heard(heard) => {
-                if heard.user == owner {
+                if let Some(audio) = &audio
+                    && heard.user == owner
+                {
                     audio.hear(heard);
                 }
                 continue;
@@ -366,21 +392,27 @@ async fn relay(
             VoiceEvent::Status(_) => StreamStage::Connecting,
             VoiceEvent::Lost { code, reason } => {
                 tracing::warn!(?code, reason, "stream lost");
-                shared.send_raw(STOP, json!({ "stream_key": key }));
-                let runtime = shared.line.runtime.clone();
-                runtime.spawn(async move {
-                    shared
-                        .theater
-                        .with(key, |watching| watching.finish(StreamStage::Lost));
-                    shared.publish(&ClientEvent::CallChanged);
-                });
-                return;
+                StreamStage::Lost
             }
         };
-        let changed = shared.theater.with(key, |watching| {
-            std::mem::replace(&mut watching.stage, stage) != stage
+        let changed = shared.with_stream(key, |stream| {
+            if stream
+                .link
+                .as_ref()
+                .is_none_or(|link| link.events.id() != task::id())
+            {
+                return false;
+            }
+            if stage.is_over() {
+                stream.finish(stage);
+                return true;
+            }
+            std::mem::replace(&mut stream.stage, stage) != stage
         });
         if changed == Some(true) {
+            if stage.is_over() {
+                shared.send_raw(STOP, json!({ "stream_key": key }));
+            }
             shared.publish(&ClientEvent::CallChanged);
         }
     }
@@ -420,33 +452,23 @@ impl Session {
     pub fn stream(&self) -> Option<StreamState> {
         lock(&self.shared.theater.watching)
             .as_ref()
-            .map(Watching::state)
+            .map(Stream::state)
     }
 
     pub fn watch_stream(&self, owner: UserId, audio: Arc<dyn CallAudio>) {
         let Some((guild, channel, _)) = self.shared.call_place() else {
             return;
         };
-        if !self.capabilities().video {
+        if !self.capabilities().video || self.cache().me().is_none_or(|me| me.id == owner) {
             return;
         }
         self.end_stream();
-        *lock(&self.shared.theater.watching) = Some(Watching {
-            turn: self.shared.theater.turns.fetch_add(1, Ordering::Relaxed),
-            key: StreamKey {
-                guild,
-                channel,
-                owner,
-            },
-            audio,
-            stage: StreamStage::Asking,
-            paused: false,
-            viewers: 0,
-            asked: false,
-            place: None,
-            server: None,
-            link: None,
-        });
+        let key = StreamKey {
+            guild,
+            channel,
+            owner,
+        };
+        *lock(&self.shared.theater.watching) = Some(Stream::new(&self.shared, key, Some(audio)));
         ask(&self.shared);
         self.shared.publish(&ClientEvent::CallChanged);
     }

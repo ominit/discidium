@@ -1,11 +1,11 @@
 use rune::{Cursor, El, ScrollSpec, col};
 
-use super::controls::{byline, empty, panel_header, spinner, with_scroll_bar};
+use super::controls::{byline, empty, list_failure, panel_header, spinner, with_scroll_bar};
 use super::message::small_rendered;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::Palette;
-use crate::snapshot::PinItem;
+use crate::snapshot::{ListStatus, PanelList, PinItem};
 use crate::state::State;
 
 fn pin(item: &PinItem, images: &Images, p: &Palette) -> El {
@@ -29,8 +29,8 @@ fn pin(item: &PinItem, images: &Images, p: &Palette) -> El {
 
 pub(super) const WIDTH: f32 = 340.0;
 
-pub fn view(pins: Option<&[PinItem]>, online: bool, images: &Images, p: &Palette) -> El {
-    let panel = col()
+pub fn view(pins: PanelList<&[PinItem]>, online: bool, images: &Images, p: &Palette) -> El {
+    let mut panel = col()
         .key("pins")
         .w(WIDTH)
         .h_full()
@@ -44,21 +44,35 @@ pub fn view(pins: Option<&[PinItem]>, online: bool, images: &Images, p: &Palette
             p,
             |s: &mut State| s.toggle_pins(),
         ));
-    panel.child(match pins {
-        None if !online => empty(
+    if online && pins.status == ListStatus::Failed {
+        let cached = !pins.rows.is_empty();
+        panel = panel.child(list_failure(
+            "retry-pins",
+            "Pinned messages didn't load",
+            cached,
+            State::reload_pins,
+            p,
+        ));
+        if !cached {
+            return panel;
+        }
+    }
+    panel.child(match pins.rows {
+        [] if pins.status == ListStatus::Loaded => empty(
+            &icons::PIN,
+            "Nothing pinned",
+            "This channel doesn't have any pinned messages yet.",
+            p,
+        )
+        .key("pins-empty"),
+        [] if !online => empty(
             &icons::PIN,
             "Not available offline",
             "Connect to Discord to load pinned messages.",
             p,
         ),
-        None => col().w_full().grow(1.0).center().child(spinner(24.0, p)),
-        Some([]) => empty(
-            &icons::PIN,
-            "Nothing pinned",
-            "This channel doesn't have any pinned messages yet.",
-            p,
-        ),
-        Some(items) => with_scroll_bar(
+        [] => col().w_full().grow(1.0).center().child(spinner(24.0, p)),
+        items => with_scroll_bar(
             col()
                 .key("pins-list")
                 .w_full()

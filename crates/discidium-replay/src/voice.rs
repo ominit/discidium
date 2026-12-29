@@ -84,6 +84,7 @@ type Mailbox = UnboundedSender<(ClientId, Incoming)>;
 struct Notes {
     wants: BTreeMap<u64, Value>,
     videos: BTreeMap<u64, Value>,
+    frames: BTreeMap<u64, usize>,
     keyframes: u64,
 }
 
@@ -164,6 +165,10 @@ impl FakeVoice {
         self.notes().wants.get(&user).cloned().unwrap_or_default()
     }
 
+    pub fn video_frames(&self, user: u64) -> usize {
+        self.notes().frames.get(&user).copied().unwrap_or_default()
+    }
+
     pub fn video_state(&self, user: u64) -> Value {
         self.notes().videos.get(&user).cloned().unwrap_or_default()
     }
@@ -231,6 +236,7 @@ struct Client {
     user: u64,
     group: u64,
     ssrc: Option<u32>,
+    assigned: u32,
     wants: Value,
     media: Option<Media>,
 }
@@ -246,6 +252,7 @@ impl Client {
             user: 0,
             group: 0,
             ssrc: None,
+            assigned: 0,
             wants: Value::Null,
             media: None,
         }
@@ -323,6 +330,7 @@ struct Room {
     signer: SignatureKeyPair,
     external_sender: Vec<u8>,
     clients: BTreeMap<ClientId, Client>,
+    next_audio: u32,
     group: Option<Group>,
     waiting: VecDeque<(ClientId, KeyPackage)>,
     pending: Option<Change>,
@@ -366,6 +374,7 @@ impl Room {
             signer,
             external_sender,
             clients: BTreeMap::new(),
+            next_audio: 1,
             group: None,
             waiting: VecDeque::new(),
             pending: None,
@@ -640,6 +649,9 @@ impl Room {
             .collect();
         if let Some(client) = self.clients.get_mut(&id) {
             client.user = user;
+            let audio = self.next_audio;
+            self.next_audio += 3;
+            client.assigned = audio;
             let stream = data.pointer("/streams/0/type").and_then(Value::as_str);
             client.group = if stream == Some("screen") {
                 number(data, "server_id").saturating_sub(1)
@@ -649,8 +661,8 @@ impl Room {
             client.send(
                 2,
                 &json!({
-                    "ssrc": 1, "ip": "127.0.0.1", "port": 1, "modes": [],
-                    "experiments": [], "streams": [],
+                    "ssrc": audio, "ip": "127.0.0.1", "port": 1, "modes": [],
+                    "experiments": [], "streams": [{"ssrc": audio + 1,"rtx_ssrc": audio + 2, "quality": 100, "rid":"100", "type":stream}],
                 }),
             );
             if !here.is_empty() {
@@ -705,6 +717,11 @@ impl Room {
         let reader = tokio::spawn(read(id, Arc::clone(&socket), self.mailbox.clone()));
         let external_sender = self.external_sender.clone();
         if let Some(client) = self.clients.get_mut(&id) {
+            let video = client.assigned + 1;
+            let mid = video_mid(video);
+            let mut api = rtc.direct_api();
+            api.declare_media(mid, MediaKind::Video);
+            api.expect_stream_rx(video.into(), Some((video + 1).into()), mid, None);
             client.media = Some(Media {
                 rtc,
                 socket,
@@ -714,7 +731,7 @@ impl Room {
             client.send(
                 4,
                 &json!({
-                    "audio_codec": "opus", "video_codec": "H264", "sdp": answer,
+                    "audio_codec": "opus", "video_codec": "VP8", "sdp": answer,
                     "media_session_id": "fake", "dave_protocol_version": 1,
                 }),
             );
@@ -994,6 +1011,14 @@ impl Room {
 
     fn forward(&mut self, from: ClientId, packet: &RtpPacket) {
         let ssrc = *packet.header.ssrc;
+        if let Some(client) = self.clients.get(&from)
+            && ssrc == client.assigned + 1
+        {
+            if packet.header.marker && packet.header.payload_type == Pt::from(VP8) {
+                self.note(|notes| *notes.frames.entry(client.user).or_default() += 1);
+            }
+            return;
+        }
         for media in self
             .others(from)
             .filter(|client| client.wants(ssrc))

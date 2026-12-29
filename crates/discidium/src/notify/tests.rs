@@ -22,8 +22,12 @@ fn alerts_for_direct_messages() {
         &today(),
     )
     .unwrap();
-    assert_eq!(alert.title, "Ada");
-    assert_eq!(alert.body, "ping @You");
+    assert_eq!(
+        alert,
+        Notification::new("9000", "Ada")
+            .body("ping @You")
+            .info("channel", "5000")
+    );
 }
 
 #[test]
@@ -37,8 +41,10 @@ fn guild_messages_need_a_mention() {
         json!({"id": "9002", "channel_id": "2101", "author": {"id": "1001", "username": "ada"}, "content": "hi <@1000>", "timestamp": "", "mentions": [{"id": "1000", "username": "you"}]}),
     );
     assert_eq!(
-        alert_for(&cache, &mention, &today()).unwrap().title,
-        "Ada in general"
+        alert_for(&cache, &mention, &today()).unwrap(),
+        Notification::new("9002", "Ada in general")
+            .body("hi @You")
+            .info("channel", "2101")
     );
 }
 
@@ -59,4 +65,18 @@ fn a_call_message_is_not_announced_twice() {
         "author": {"id": "1001", "username": "ada"},
     }));
     assert_eq!(alert_for(&cache, &call, &today()), None);
+}
+
+#[test]
+fn only_a_body_click_opens_the_channel() {
+    let mut click = Click {
+        id: "call-1".into(),
+        info: vec![("channel".into(), "5000".into())],
+    };
+    assert!(matches!(
+        clicked(click.clone()),
+        Some(Inbox::OpenChannel(id)) if id.get() == 5000
+    ));
+    click.info.push(("rune.action".into(), "unknown".into()));
+    assert!(clicked(click).is_none());
 }

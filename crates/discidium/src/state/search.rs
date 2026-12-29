@@ -91,6 +91,29 @@ fn hit(cache: &Cache, message: &Message, today: &Today) -> SearchHit {
 }
 
 impl ClientScreen {
+    pub fn search(&self) -> Option<&Search> {
+        match &self.panel {
+            Some(SidePanel::Search(search)) => Some(search),
+            _ => None,
+        }
+    }
+
+    fn take_search(&mut self) -> Option<SidePanel> {
+        self.panel
+            .take_if(|panel| matches!(panel, SidePanel::Search(_)))
+    }
+
+    fn start_search(&mut self, scope: SearchScope, query: String) {
+        self.hide_profile();
+        self.panel = Some(SidePanel::Search(Search {
+            scope,
+            query: query.clone(),
+            results: SearchResults::Loading,
+        }));
+        self.session.search(scope, query);
+        self.refresh();
+    }
+
     pub(super) fn search_scope(&self) -> Option<SearchScope> {
         match self.place {
             Place::Guild(guild) => Some(SearchScope::Guild(guild)),
@@ -100,10 +123,10 @@ impl ClientScreen {
 
     pub(super) fn refresh_search(&mut self) {
         let today = self.today();
-        let Some(Search {
+        let Some(SidePanel::Search(Search {
             results: SearchResults::Found { hits, .. },
             ..
-        }) = &mut self.search
+        })) = &mut self.panel
         else {
             return;
         };
@@ -117,7 +140,7 @@ impl ClientScreen {
 
     pub(super) fn receive_search(&mut self, event: &ClientEvent) {
         let today = self.today();
-        let Some(search) = self.search.as_mut() else {
+        let Some(SidePanel::Search(search)) = &mut self.panel else {
             return;
         };
         match event {
@@ -200,14 +223,7 @@ impl State {
         if query.is_empty() || !client.session.capabilities().search {
             return;
         }
-        client.hide_profile();
-        client.search = Some(Search {
-            scope,
-            query: query.clone(),
-            results: SearchResults::Loading,
-        });
-        client.session.search(scope, query);
-        client.refresh();
+        client.start_search(scope, query);
     }
 
     pub fn open_mentions(&mut self) {
@@ -215,34 +231,29 @@ impl State {
             return;
         };
         if client
-            .search
-            .take_if(|search| search.scope == SearchScope::Mentions)
-            .is_some()
+            .search()
+            .is_some_and(|search| search.scope == SearchScope::Mentions)
         {
+            client.panel = None;
             return;
         }
         client.settings = None;
-        client.hide_profile();
-        client.search = Some(Search {
-            scope: SearchScope::Mentions,
-            query: String::new(),
-            results: SearchResults::Loading,
-        });
-        client.session.search(SearchScope::Mentions, String::new());
-        client.refresh();
+        client.start_search(SearchScope::Mentions, String::new());
     }
 
     pub fn close_search(&mut self) {
         if let Some(client) = self.client_mut() {
-            client.search = None;
+            client.take_search();
         }
     }
 
     pub fn open_search_hit(&mut self, channel: ChannelId, message: MessageId) {
-        let search = self.client_mut().and_then(|client| client.search.take());
+        let Some(search) = self.client_mut().and_then(ClientScreen::take_search) else {
+            return;
+        };
         self.open_link(channel, Some(message));
         if let Some(client) = self.client_mut() {
-            client.search = search;
+            client.panel = Some(search);
         }
     }
 }

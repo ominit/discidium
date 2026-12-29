@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn announces_the_negotiated_video_stream() {
+    let ready = parse_text(
+        r#"{"op":2,"d":{"ssrc":41,"streams":[
+        {"ssrc":77,"rtx_ssrc":78,"quality":50,"rid":"50"},
+        {"ssrc":1007,"rtx_ssrc":2048,"quality":100,"rid":"100"}
+    ]}}"#,
+    )
+    .unwrap();
+    let Signal::Ready(Some(stream)) = ready.signal else {
+        unreachable!()
+    };
+    for (purpose, kind, speaking_flag) in
+        [(Purpose::Call, "video", 1), (Purpose::Stream, "screen", 2)]
+    {
+        let sent: Value = serde_json::from_str(&camera(&stream, purpose, 640, 360)).unwrap();
+        assert_eq!(
+            sent,
+            json!({"op":12,"d":{
+                "audio_ssrc":41, "video_ssrc":1007, "rtx_ssrc":2048,
+                "streams":[{"ssrc":1007,"rtx_ssrc":2048,"quality":100,"rid":"100",
+                    "type":kind,"active":true,"max_bitrate":2_000_000,"max_framerate":15,
+                    "max_resolution":{"type":"fixed","width":640,"height":360}
+                }]
+            }})
+        );
+        let audio: Value = serde_json::from_str(&speaking(stream.audio, purpose, true)).unwrap();
+        assert_eq!(audio["d"]["speaking"], speaking_flag);
+    }
+    let off: Value = serde_json::from_str(&no_camera(stream.audio)).unwrap();
+    assert_eq!(
+        off,
+        json!({"op":12,"d":{"audio_ssrc":41,"video_ssrc":0,"rtx_ssrc":0,"streams":[]}})
+    );
+}
+
+#[test]
+fn never_guesses_a_send_ssrc() {
+    for streams in [json!([]), json!([{"ssrc":0}]), json!([{"ssrc":7}])] {
+        let message = json!({"op":2,"d":{"ssrc":7,"streams":streams}});
+        assert_eq!(
+            parse_text(&message.to_string()).unwrap().signal,
+            Signal::Ready(None)
+        );
+    }
+}
+
+#[test]
 fn reads_the_messages_a_call_needs() {
     let signal = |text: &str| parse_text(text).unwrap().signal;
     assert_eq!(
@@ -91,6 +138,19 @@ fn asks_for_a_connection_the_way_the_web_client_does() {
     assert_eq!(sent["d"]["data"], sent["d"]["sdp"]);
     assert_eq!(sent["d"]["codecs"][0]["payload_type"], 111);
     assert_eq!(sent["d"]["codecs"][0]["rtx_payload_type"], Value::Null);
+    let video = |name: &str| {
+        sent["d"]["codecs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|codec| codec["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(video("VP8")["encode"], true);
+    assert_eq!(video("VP8")["payload_type"], VP8);
+    assert_eq!(video("VP8")["rtx_payload_type"], VP8_RTX);
+    assert_eq!(video("H264")["encode"], false);
+    assert_eq!(video("H264")["decode"], true);
     let beat: Value = serde_json::from_str(&heartbeat(5, None)).unwrap();
     assert_eq!(beat["d"]["seq_ack"], -1);
 }

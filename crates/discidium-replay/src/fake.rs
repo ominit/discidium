@@ -5,20 +5,22 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout_at};
 
 use crate::{Entry, FakeCamera, FakeVoice, Recording};
 
+mod gateway;
 mod streams;
+
+use gateway::gateway;
 
 mod people;
 mod pictures;
@@ -39,7 +41,15 @@ struct Route {
     body: Value,
 }
 
+struct HeldResponse {
+    method: String,
+    path: String,
+    release: oneshot::Receiver<()>,
+}
+
 struct Shared {
+    disconnect: broadcast::Sender<u16>,
+    held_responses: Mutex<VecDeque<HeldResponse>>,
     addr: SocketAddr,
     dispatches: Vec<Value>,
     heartbeat_interval: u64,
@@ -272,6 +282,8 @@ impl FakeDiscord {
         let addr = listener.local_addr()?;
         let shared = Arc::new(Shared {
             addr,
+            disconnect: broadcast::channel(1).0,
+            held_responses: Mutex::default(),
             dispatches: recording.dispatches().cloned().collect(),
             heartbeat_interval: 41_250,
             routes: Mutex::new(routes),
@@ -319,6 +331,16 @@ impl FakeDiscord {
         format!("http://{}/pictures", self.addr)
     }
 
+    pub fn hold_response(&self, method: &str, path: &str) -> oneshot::Sender<()> {
+        let (release, wait) = oneshot::channel();
+        Shared::lock(&self.shared.held_responses).push_back(HeldResponse {
+            method: method.to_owned(),
+            path: path.to_owned(),
+            release: wait,
+        });
+        release
+    }
+
     pub fn respond(&self, method: &str, path: &str, status: u16, body: Value) {
         Shared::lock(&self.shared.routes).push_back(Route {
             method: method.to_owned(),
@@ -356,6 +378,10 @@ impl FakeDiscord {
 
     pub fn refuse_streams(&self, reason: Option<&str>) {
         self.shared.streams.refuse(reason);
+    }
+
+    pub fn published_frames(&self, user: u64) -> usize {
+        self.shared.streams.published_frames(user)
     }
 
     pub fn stream_voice(&self) -> &FakeVoice {
@@ -421,6 +447,13 @@ async fn rest(
                 .or_else(|| multipart_payload(&body))
         })
         .flatten();
+    let held = {
+        let mut pending = Shared::lock(&shared.held_responses);
+        pending
+            .iter()
+            .position(|held| held.method == method.as_str() && held.path == path)
+            .and_then(|index| pending.remove(index))
+    };
     Shared::lock(&shared.requests).push(ReceivedRequest {
         method: method.as_str().to_owned(),
         path: path.clone(),
@@ -451,9 +484,11 @@ async fn rest(
                 .map(|route| (route.status, route.body)),
         }
     };
-    let Some((status, body)) =
-        route.or_else(|| fallback(&shared, &method, &path, body.as_ref(), &headers))
-    else {
+    let response = route.or_else(|| fallback(&shared, &method, &path, body.as_ref(), &headers));
+    if let Some(held) = held {
+        let _ = held.release.await;
+    }
+    let Some((status, body)) = response else {
         return (
             StatusCode::NOT_FOUND,
             json!({"message": "no recorded response", "code": 0}).to_string(),
@@ -484,100 +519,6 @@ fn strip_version(full: &str) -> String {
 
 async fn picture(Path(path): Path<String>) -> Response {
     ([("content-type", "image/svg+xml")], pictures::draw(&path)).into_response()
-}
-
-async fn gateway(State(shared): State<Arc<Shared>>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade
-        .max_message_size(64 << 20)
-        .on_upgrade(move |socket| session(socket, shared))
-}
-
-async fn session(mut socket: WebSocket, shared: Arc<Shared>) {
-    let mut live = shared.live.subscribe();
-    let mut seq: u64 = 0;
-    let hello = json!({"op": 10, "d": {"heartbeat_interval": shared.heartbeat_interval}});
-    if send(&mut socket, &hello).await.is_err() {
-        return;
-    }
-    loop {
-        tokio::select! {
-            message = socket.recv() => {
-                let Some(Ok(message)) = message else { return };
-                let WsMessage::Text(text) = message else { continue };
-                let Ok(payload) = serde_json::from_str::<Value>(text.as_str()) else { continue };
-                let op = payload.get("op").and_then(Value::as_u64);
-                let data = payload.get("d").cloned().unwrap_or_default();
-                Shared::lock(&shared.sent).push(payload);
-                shared.changed.notify_waiters();
-                let replies: Vec<Value> = match op {
-                    Some(1 | 40) => vec![json!({"op": 11})],
-                    Some(2) => shared.dispatches.iter()
-                        .map(|dispatch| greeting(dispatch, data.get("intents").is_some()))
-                        .chain(shared.ongoing_calls(None))
-                        .map(|dispatch| {
-                        seq += 1;
-                        with_seq(dispatch, seq)
-                    }).collect(),
-                    Some(13) => shared.ongoing_calls(data.get("channel_id").and_then(Value::as_str)).into_iter().map(|event| {
-                        seq += 1;
-                        with_seq(event, seq)
-                    }).collect(),
-                    Some(4) => shared.change_voice(&data).into_iter().map(|event| {
-                        seq += 1;
-                        with_seq(event, seq)
-                    }).collect(),
-                    Some(op @ (19 | 20)) => {
-                        shared.streams.answer(op, &data).into_iter().map(|event| {
-                            seq += 1;
-                            with_seq(event, seq)
-                        }).collect()
-                    }
-                    Some(6) => {
-                        seq += 1;
-                        vec![json!({"op": 0, "s": seq, "t": "RESUMED", "d": null})]
-                    }
-                    _ => Vec::new(),
-                };
-                for reply in &replies {
-                    if send(&mut socket, reply).await.is_err() {
-                        return;
-                    }
-                }
-            }
-            pushed = live.recv() => {
-                let Ok(pushed) = pushed else { continue };
-                seq += 1;
-                let pushed = with_seq(pushed, seq);
-                if send(&mut socket, &pushed).await.is_err() {
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn greeting(dispatch: &Value, bot: bool) -> Value {
-    let mut dispatch = dispatch.clone();
-    if bot
-        && dispatch.get("t").and_then(Value::as_str) == Some("READY")
-        && let Some(user) = dispatch
-            .pointer_mut("/d/user")
-            .and_then(Value::as_object_mut)
-    {
-        user.insert("bot".to_owned(), json!(true));
-    }
-    dispatch
-}
-
-fn with_seq(mut payload: Value, seq: u64) -> Value {
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("s".to_owned(), json!(seq));
-    }
-    payload
-}
-
-async fn send(socket: &mut WebSocket, value: &Value) -> Result<(), axum::Error> {
-    socket.send(WsMessage::Text(value.to_string().into())).await
 }
 
 mod calls;

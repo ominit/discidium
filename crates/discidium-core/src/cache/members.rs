@@ -20,6 +20,13 @@ pub(super) struct MemberList {
 }
 
 impl MemberList {
+    fn invalidate(&mut self, [start, end]: [usize; 2]) {
+        let until = end.saturating_add(1).min(self.items.len());
+        if let Some(rows) = self.items.get_mut(start..until) {
+            rows.fill(None);
+        }
+    }
+
     pub(super) fn scoped_to(&self, channel: ChannelId) -> bool {
         self.id != "everyone" && self.channel == Some(channel)
     }
@@ -140,7 +147,8 @@ impl Cache {
         for op in &update.ops {
             match op {
                 ListOp::Sync { range, items } => {
-                    let [start, _] = *range;
+                    let [start, end] = *range;
+                    list.invalidate([start.saturating_add(items.len()), end]);
                     for (offset, item) in items.iter().enumerate() {
                         set(&mut list.items, start + offset, item.clone());
                     }
@@ -160,17 +168,7 @@ impl Cache {
                         list.items.remove(*index);
                     }
                 }
-                ListOp::Invalidate { range } => {
-                    let [start, end] = *range;
-                    for slot in list
-                        .items
-                        .iter_mut()
-                        .skip(start)
-                        .take(end.saturating_sub(start) + 1)
-                    {
-                        *slot = None;
-                    }
-                }
+                ListOp::Invalidate { range } => list.invalidate(*range),
             }
         }
         if let Some(groups) = &update.groups {

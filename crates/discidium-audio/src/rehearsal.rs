@@ -57,7 +57,7 @@ impl Rehearsal {
         self.ear.listen(clean, threshold);
         self.blocks += 1;
         if self.blocks.is_multiple_of(2) {
-            self.would_send = self.ear.end_frame(false);
+            self.would_send = self.ear.end_frame();
         }
         if self.silent_for > 0 {
             self.silent_for -= 1;

@@ -89,6 +89,9 @@ codegen-units = 1
 opt-level = 3
 strip = true
 
+[profile.release.package.discidium-perf]
+strip = "debuginfo"
+
 [profile.release.package.gleam-core]
 opt-level = "z"
 

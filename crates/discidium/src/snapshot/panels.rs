@@ -46,6 +46,39 @@ impl FriendItem {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListStatus {
+    Loading,
+    Loaded,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelList<T> {
+    pub rows: T,
+    pub status: ListStatus,
+}
+
+impl<T> PanelList<Vec<T>> {
+    pub(super) const fn new(rows: Vec<T>, loaded: bool, failed: bool) -> Self {
+        let status = if failed {
+            ListStatus::Failed
+        } else if loaded {
+            ListStatus::Loaded
+        } else {
+            ListStatus::Loading
+        };
+        Self { rows, status }
+    }
+
+    pub fn as_deref(&self) -> PanelList<&[T]> {
+        PanelList {
+            rows: &self.rows,
+            status: self.status,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinItem {
     pub id: MessageId,
@@ -55,13 +88,18 @@ pub struct PinItem {
     pub content: Rendered,
 }
 
-pub(super) fn pin_items(cache: &Cache, channel: ChannelId, today: &Today) -> Option<Vec<PinItem>> {
+pub(super) fn pin_items(
+    cache: &Cache,
+    channel: ChannelId,
+    today: &Today,
+) -> PanelList<Vec<PinItem>> {
     let guild = cache.channel(channel).and_then(|channel| channel.guild_id);
     let lookup = CacheNames::new(cache, guild).with_times(today);
     let names = lookup.names();
-    let pins = cache.pins(channel)?;
-    Some(
-        pins.iter()
+    let pins = cache.pins(channel);
+    PanelList::new(
+        pins.unwrap_or_default()
+            .iter()
             .map(|message| {
                 let author = guild
                     .and_then(|guild| cache.nickname(guild, message.author.id))
@@ -78,14 +116,15 @@ pub(super) fn pin_items(cache: &Cache, channel: ChannelId, today: &Today) -> Opt
                 }
             })
             .collect(),
+        pins.is_some(),
+        cache.pins_failed(channel),
     )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Forum {
     pub can_post: bool,
-    pub loaded: bool,
-    pub posts: Vec<PostItem>,
+    pub posts: PanelList<Vec<PostItem>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

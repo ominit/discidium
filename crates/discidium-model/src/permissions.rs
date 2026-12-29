@@ -15,6 +15,7 @@ impl Permissions {
     pub const ADMINISTRATOR: Self = Self(1 << 3);
     pub const MANAGE_CHANNELS: Self = Self(1 << 4);
     pub const MANAGE_GUILD: Self = Self(1 << 5);
+    pub const STREAM: Self = Self(1 << 9);
     pub const VIEW_CHANNEL: Self = Self(1 << 10);
     pub const ATTACH_FILES: Self = Self(1 << 15);
     pub const SEND_MESSAGES: Self = Self(1 << 11);

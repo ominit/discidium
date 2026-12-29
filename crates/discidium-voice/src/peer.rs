@@ -10,9 +10,11 @@ use str0m::net::{Protocol, Receive};
 use str0m::rtp::{
     Extension, ExtensionMap, ExtensionValues, RtpPacket, RtpWrite, SeqNo, Ssrc, VideoOrientation,
 };
+use str0m::unversioned::{Packetizer, Vp8Packetizer};
 use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
 use tracing::debug;
 
+use crate::signal::Assignment;
 use crate::video::{Layer, Packet};
 use crate::{Codec, Frame, Heard, Purpose, Stats, Turn};
 
@@ -23,6 +25,7 @@ pub const H264: u8 = 102;
 pub const H264_RTX: u8 = 103;
 
 const UFRAG: usize = 4;
+const VIDEO_PAYLOAD: usize = 1_100;
 const FIRST_SEQUENCE: u16 = 1 << 15;
 const AUDIO_LEVEL: u8 = 1;
 const TRANSPORT_SEQUENCE: u8 = 3;
@@ -103,16 +106,24 @@ pub enum Step {
     Send(Vec<u8>),
     Connected,
     Disconnected,
+    Keyframe,
     Stats(Stats),
     Heard(Heard),
     Video { ssrc: u32, packet: Packet },
     Wait(Instant),
 }
 
+struct Publisher {
+    stream: Assignment,
+    mid: Mid,
+    sequence: SeqNo,
+}
+
 pub struct Peer {
     rtc: Rtc,
     ssrc: Ssrc,
     sequence: SeqNo,
+    publisher: Option<Publisher>,
     listeners: u32,
     users: BTreeMap<u32, (UserId, Mid)>,
     videos: BTreeMap<u32, Mid>,
@@ -197,6 +208,7 @@ impl Peer {
             rtc,
             ssrc,
             sequence: u64::from(fastrand::u16(..FIRST_SEQUENCE)).into(),
+            publisher: None,
             listeners: 0,
             users: BTreeMap::new(),
             videos: BTreeMap::new(),
@@ -206,6 +218,34 @@ impl Peer {
     fn next_mid(&mut self) -> Mid {
         self.listeners += 1;
         Mid::from(self.listeners.to_string().as_str())
+    }
+
+    pub fn assign(&mut self, stream: Option<Assignment>) {
+        if self.assignment() == stream.as_ref() {
+            return;
+        }
+        if let Some(previous) = self.publisher.take() {
+            self.rtc.direct_api().remove_media(previous.mid);
+        }
+        let Some(stream) = stream else {
+            return;
+        };
+        let mid = self.next_mid();
+        let mut api = self.rtc.direct_api();
+        api.remove_stream_tx(self.ssrc);
+        self.ssrc = stream.audio.into();
+        api.declare_stream_tx(self.ssrc, None, Mid::from("0"), None);
+        api.declare_media(mid, MediaKind::Video);
+        api.declare_stream_tx(stream.video.into(), stream.rtx.map(Ssrc::from), mid, None);
+        self.publisher = Some(Publisher {
+            stream,
+            mid,
+            sequence: u64::from(fastrand::u16(..FIRST_SEQUENCE)).into(),
+        });
+    }
+
+    pub fn assignment(&self) -> Option<&Assignment> {
+        Some(&self.publisher.as_ref()?.stream)
     }
 
     pub fn watch(&mut self, layer: Layer) {
@@ -299,6 +339,40 @@ impl Peer {
         );
     }
 
+    pub fn send_video(&mut self, now: Instant, time: u32, payload: &[u8]) -> bool {
+        let Some(publisher) = &mut self.publisher else {
+            return false;
+        };
+        let mut api = self.rtc.direct_api();
+        let Some(stream) = api.stream_tx(&publisher.stream.video.into()) else {
+            return false;
+        };
+        let Ok(packets) = Vp8Packetizer::default().packetize(VIDEO_PAYLOAD, payload) else {
+            return false;
+        };
+        let count = packets.len();
+        for (index, packet) in packets.into_iter().enumerate() {
+            let sequence = publisher.sequence.inc();
+            stream.write_rtp(
+                RtpWrite::new(Pt::from(VP8), sequence, time, now, packet)
+                    .marker(index + 1 == count)
+                    .nackable(publisher.stream.rtx.is_some()),
+            );
+        }
+        count > 0
+    }
+
+    pub fn stop_video(&mut self) {
+        if let Some(publisher) = &self.publisher
+            && let Some(stream) = self
+                .rtc
+                .direct_api()
+                .stream_tx(&publisher.stream.video.into())
+        {
+            stream.set_rtx_cache(1_000, Duration::from_secs(3), Some(0.15));
+        }
+    }
+
     pub fn receive(
         &mut self,
         now: Instant,
@@ -328,6 +402,14 @@ impl Peer {
             }
             if let Event::IceConnectionStateChange(IceConnectionState::Disconnected) = event {
                 return Ok(Step::Disconnected);
+            }
+            if let Event::KeyframeRequest(request) = &event
+                && self
+                    .publisher
+                    .as_ref()
+                    .is_some_and(|publisher| publisher.mid == request.mid)
+            {
+                return Ok(Step::Keyframe);
             }
             if let Event::PeerStats(stats) = event {
                 if let Some(sample) = sample(stats) {

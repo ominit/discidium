@@ -1,4 +1,8 @@
+mod calls;
 mod chat;
+mod navigation;
+mod pickers;
+mod spelling;
 
 use rune::Key;
 

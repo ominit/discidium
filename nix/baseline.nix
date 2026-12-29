@@ -52,6 +52,7 @@
 
   perSystem = {
     dictionaryPath,
+    gstreamerPath,
     lib,
     pkgs,
     runtimeLibraries,
@@ -60,6 +61,10 @@
     _module.args.runtimeLibraries = lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [
       alsa-lib
       fontconfig
+      gst_all_1.gstreamer
+      gst_all_1.gst-plugins-base
+      libopus
+      libpulseaudio
       libx11
       libxcb
       libxcursor
@@ -70,6 +75,13 @@
       wayland
     ]);
 
+    _module.args.gstreamerPath = lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" [
+      pkgs.gst_all_1.gstreamer
+      pkgs.gst_all_1.gst-plugins-base
+      pkgs.gst_all_1.gst-plugins-good
+      pkgs.pipewire
+    ];
+
     _module.args.dictionaryPath = lib.makeSearchPath "share/hunspell" [
       pkgs.hunspellDicts.en_US
       pkgs.hunspellDicts.en_GB-ise
@@ -77,6 +89,7 @@
 
     baseline.devShell.env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
       DICPATH = dictionaryPath;
+      GST_PLUGIN_PATH_1_0 = gstreamerPath;
       LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibraries;
     };
 

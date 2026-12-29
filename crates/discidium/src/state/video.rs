@@ -116,6 +116,11 @@ impl State {
     }
 
     pub fn picture(&self, feed: Feed) -> Option<NativeSurface> {
+        if let Feed::Camera(user) = feed
+            && let Some(picture) = self.broadcast.local(user)
+        {
+            return Some(picture);
+        }
         self.viewer.wall.picture(feed)
     }
 
@@ -130,6 +135,9 @@ impl State {
             return BTreeMap::new();
         };
         let wanted = |tile: &Tile| {
+            if matches!(tile.feed, Feed::Camera(user) if self.broadcast.local(user).is_some()) {
+                return None;
+            }
             let size = self.viewer.measured.get(&tile.feed).unwrap_or(&tile.size);
             tile.showing
                 .is_video()
@@ -138,8 +146,12 @@ impl State {
         scene
             .focused
             .iter()
-            .chain(&scene.tiles)
-            .filter(|tile| !self.viewer.scrolled_away.contains(&tile.feed))
+            .chain(
+                scene
+                    .tiles
+                    .iter()
+                    .filter(|tile| !self.viewer.scrolled_away.contains(&tile.feed)),
+            )
             .filter_map(wanted)
             .collect()
     }
@@ -202,6 +214,7 @@ impl State {
     }
 
     pub fn toggle_full_screen(&mut self) {
+        self.push_to_talk(false);
         self.viewer.measured.clear();
         self.viewer.scrolled_away.clear();
         self.viewer.full_screen = !self.viewer.full_screen;
@@ -217,8 +230,11 @@ impl State {
     }
 
     pub(super) fn leave_full_screen(&mut self) -> bool {
-        self.viewer.measured.clear();
-        std::mem::take(&mut self.viewer.full_screen)
+        if self.viewer.full_screen {
+            self.toggle_full_screen();
+            return true;
+        }
+        false
     }
 
     pub fn watch_stream(&mut self, channel: ChannelId, user: UserId) {
@@ -247,6 +263,7 @@ impl State {
     }
 
     pub(super) fn close_video(&mut self) {
+        self.broadcast = Default::default();
         self.viewer.focused = None;
         self.viewer.full_screen = false;
         self.viewer.measured.clear();

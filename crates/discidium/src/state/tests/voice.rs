@@ -141,6 +141,27 @@ fn being_kicked_ends_the_call_and_says_so() {
 }
 
 #[test]
+fn each_audio_device_clears_only_its_own_warning() {
+    let mut h = Harness::demo();
+    h.change(|state| {
+        state.audio_event(AudioEvent::OutputFailed("unplugged".to_owned()));
+        let output = state.voice.problem.clone().unwrap();
+        state.audio_event(AudioEvent::InputFailed("missing".to_owned()));
+        let input = state.voice.problem.clone().unwrap();
+        assert!(input.contains("missing"));
+        assert!(output.contains("unplugged"));
+
+        state.audio_event(AudioEvent::InputRecovered);
+        assert_eq!(state.voice.problem.as_ref(), Some(&output));
+        state.audio_event(AudioEvent::InputFailed("missing".to_owned()));
+        state.audio_event(AudioEvent::OutputRecovered);
+        assert_eq!(state.voice.problem.as_ref(), Some(&input));
+        state.audio_event(AudioEvent::InputRecovered);
+        assert!(state.voice.problem.is_none());
+    });
+}
+
+#[test]
 fn shows_who_is_talking() {
     let mut h = in_lounge();
     let talk = |on| AudioEvent::Talking {

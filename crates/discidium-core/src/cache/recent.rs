@@ -79,12 +79,39 @@ pub(super) struct Restoring {
     pending: BTreeSet<ChannelId>,
 }
 
-pub(super) struct Load {
+pub(crate) struct Load {
     token: Arc<()>,
     deleted: BTreeSet<MessageId>,
+    updates: BTreeMap<MessageId, Vec<discidium_model::MessageUpdate>>,
+}
+
+impl Load {
+    pub(crate) fn reconcile(mut self, messages: &mut Vec<Message>) -> BTreeSet<MessageId> {
+        messages.retain_mut(|message| {
+            if self.deleted.contains(&message.id) {
+                return false;
+            }
+            if let Some(updates) = self.updates.remove(&message.id) {
+                for update in updates {
+                    update.apply(message);
+                }
+            }
+            true
+        });
+        self.deleted
+    }
 }
 
 impl Cache {
+    pub(super) fn record_update(&mut self, update: &discidium_model::MessageUpdate) {
+        if let Some(load) = self.loading_history.get_mut(&update.channel_id) {
+            load.updates
+                .entry(update.id)
+                .or_default()
+                .push(update.clone());
+        }
+    }
+
     pub(super) fn deleted(&mut self, channel: ChannelId, message: MessageId) {
         if let Some(load) = self.loading_history.get_mut(&channel) {
             load.deleted.insert(message);
@@ -127,6 +154,7 @@ impl Cache {
             Load {
                 token: Arc::clone(&token),
                 deleted: BTreeSet::new(),
+                updates: BTreeMap::new(),
             },
         );
         if preview {
@@ -135,17 +163,11 @@ impl Cache {
         Some(token)
     }
 
-    pub(crate) fn finish_history(
-        &mut self,
-        channel: ChannelId,
-        token: &Arc<()>,
-    ) -> Option<BTreeSet<MessageId>> {
+    pub(crate) fn finish_history(&mut self, channel: ChannelId, token: &Arc<()>) -> Option<Load> {
         if !Arc::ptr_eq(&self.loading_history.get(&channel)?.token, token) {
             return None;
         }
-        self.loading_history
-            .remove(&channel)
-            .map(|load| load.deleted)
+        self.loading_history.remove(&channel)
     }
 
     pub fn history_stale(&self, channel: ChannelId) -> bool {

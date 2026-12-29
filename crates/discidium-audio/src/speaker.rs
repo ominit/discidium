@@ -10,6 +10,8 @@ const LONGEST_FRAME: usize = 5_760;
 const USUAL_FRAME: usize = 960;
 const SHORTEST_DELAY: usize = 2;
 const LONGEST_DELAY: usize = 10;
+const MAX_BACKLOG: usize = LONGEST_DELAY * 2;
+const IDLE_LIMIT: usize = LONGEST_DELAY * USUAL_FRAME / BLOCK;
 const MOST_CONCEALED: usize = 5;
 const CALM: u32 = 500;
 const CROWDED: u32 = 50;
@@ -52,19 +54,32 @@ impl Speaker {
     }
 
     pub fn push(&mut self, sequence: u64, opus: Vec<u8>) {
-        let late = match (self.next, self.ended_at) {
-            (Some(next), _) => sequence < next,
-            (None, Some(ended)) => sequence < ended,
-            (None, None) => false,
-        };
-        let expected = self.next.or(self.ended_at) == Some(sequence);
+        let cursor = self.next.or(self.ended_at);
+        let late = cursor.is_some_and(|next| sequence < next);
+        let expected = cursor == Some(sequence);
         let ran_dry = expected && self.concealed > 0 && !self.quiet;
         if late || ran_dry {
             self.delay = (self.delay + 1).min(LONGEST_DELAY);
             self.calm = 0;
         }
-        if !late {
-            self.waiting.insert(sequence, opus);
+        if late {
+            return;
+        }
+        if self.waiting.is_empty() {
+            self.idle_blocks = 0;
+        }
+        self.waiting.insert(sequence, opus);
+        if self.waiting.len() > MAX_BACKLOG {
+            self.pcm.clear();
+            self.skip_oldest();
+        }
+    }
+
+    fn skip_oldest(&mut self) {
+        if let Some((sequence, _)) = self.waiting.pop_first()
+            && self.next.is_some()
+        {
+            self.next = Some(sequence + 1);
         }
     }
 
@@ -123,7 +138,18 @@ impl Speaker {
     }
 
     fn begin(&mut self) -> Option<u64> {
-        let first = *self.waiting.first_key_value()?.0;
+        let Some((&first, _)) = self.waiting.first_key_value() else {
+            self.ended_at?;
+            self.idle_blocks += 1;
+            if self.idle_blocks >= IDLE_LIMIT {
+                self.ended_at = None;
+                self.frame = USUAL_FRAME;
+                if let Err(error) = self.decoder.reset_state() {
+                    debug!(%error, "audio decoder not reset");
+                }
+            }
+            return None;
+        };
         self.idle_blocks += 1;
         let waited = self.idle_blocks * BLOCK >= self.delay * USUAL_FRAME;
         if self.waiting.len() < self.delay && !waited {
@@ -158,11 +184,9 @@ impl Speaker {
         } else {
             0
         };
-        if self.crowded >= CROWDED || self.waiting.len() > LONGEST_DELAY * 2 {
+        if self.crowded >= CROWDED {
             self.crowded = 0;
-            if let Some((sequence, _)) = self.waiting.pop_first() {
-                self.next = Some(sequence + 1);
-            }
+            self.skip_oldest();
         }
     }
 

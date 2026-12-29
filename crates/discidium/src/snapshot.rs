@@ -136,6 +136,7 @@ pub struct ChannelItem {
     pub seed: u64,
     pub label: String,
     pub look: ChannelLook,
+    pub bot: bool,
     pub depth: u8,
     pub selected: bool,
     pub openable: bool,
@@ -322,6 +323,7 @@ pub struct ChannelView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelPerson {
     pub id: UserId,
+    pub bot: bool,
     pub username: String,
     pub initials: String,
     pub avatar: Option<String>,
@@ -338,7 +340,7 @@ pub struct Snapshot {
     pub rail: Vec<RailItem>,
     pub direct: Vec<DirectItem>,
     pub profile: Option<ProfileView>,
-    pub pins: Option<Option<Vec<PinItem>>>,
+    pub pins: Option<PanelList<Vec<PinItem>>>,
     pub friends: Vec<FriendItem>,
     pub custom_status: Option<String>,
     pub required_action: Option<String>,
@@ -737,6 +739,7 @@ fn dm_item(
         } else {
             ChannelLook::Person
         },
+        bot: channel.kind == ChannelKind::Dm && matches!(recipients.as_slice(), [only] if only.bot),
         depth: 0,
         selected: selected == Some(channel.id),
         openable: true,
@@ -779,6 +782,7 @@ fn guild_item(
         seed: channel.id.get(),
         label: channel.name.clone().unwrap_or_default(),
         look: channel_look(channel),
+        bot: false,
         depth,
         selected: selected == Some(channel.id),
         openable: channel.kind.has_text() || channel.kind.has_posts(),
@@ -846,7 +850,9 @@ use members::member_rows;
 pub use members::{MemberRow, MemberRows};
 pub use messages::ReactionChoice;
 use messages::{author_name, channel_view, person_name};
-pub use panels::{Forum, FriendItem, FriendsTab, PinItem, PostItem, tag_label};
+pub use panels::{
+    Forum, FriendItem, FriendsTab, ListStatus, PanelList, PinItem, PostItem, tag_label,
+};
 use panels::{friend_items, pin_items, post_items};
 mod profile;
 pub use profile::ProfileView;

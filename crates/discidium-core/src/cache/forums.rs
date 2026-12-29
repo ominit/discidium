@@ -160,6 +160,14 @@ impl Cache {
     }
 
     pub fn forum_loaded(&self, forum: ChannelId) -> bool {
+        self.forum_matches(forum, |known| known.loaded)
+    }
+
+    pub fn forum_failed(&self, forum: ChannelId) -> bool {
+        self.forum_matches(forum, |known| known.opened && known.failed)
+    }
+
+    fn forum_matches(&self, forum: ChannelId, matches: impl Fn(&Known) -> bool) -> bool {
         let Some(guild) = self
             .channels
             .get(&forum)
@@ -171,7 +179,7 @@ impl Cache {
         [PostList::Forum(forum), PostList::Guild(guild)]
             .into_iter()
             .filter_map(|list| self.forums.0.get(&list))
-            .any(|known| known.loaded && known.guild == guild)
+            .any(|known| known.guild == guild && matches(known))
     }
 
     pub(crate) fn start_posts(
@@ -203,6 +211,10 @@ impl Cache {
             .map(|post| (post.id, post.clone()))
             .collect();
         if let Some(known) = self.forums.0.get_mut(&list) {
+            if known.failed && known.opened {
+                self.activity_version = self.activity_version.wrapping_add(1);
+            }
+            known.failed = false;
             known.asked = Some(now);
             known.loading = true;
             known.opened = opening;
@@ -222,7 +234,6 @@ impl Cache {
             return Vec::new();
         };
         known.loaded = true;
-        known.failed = false;
         let waiting = known.finish();
         let guild = known.guild;
         let before = std::mem::take(&mut known.before);
@@ -291,8 +302,7 @@ impl Cache {
         if !known.opened {
             return Vec::new();
         }
-        known.loaded = true;
-        self.version = self.version.wrapping_add(1);
+        self.activity_version = self.activity_version.wrapping_add(1);
         waiting
     }
 

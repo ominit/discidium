@@ -1,8 +1,11 @@
 mod connection;
 mod dave;
+mod outgoing;
 mod peer;
 mod signal;
 mod video;
+
+use std::sync::Arc;
 
 use discidium_model::{ChannelId, UserId};
 use discidium_net::Transport;
@@ -53,6 +56,15 @@ pub struct Frame {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub time: u32,
+    pub keyframe: bool,
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heard {
     pub user: UserId,
     pub sequence: u64,
@@ -96,6 +108,7 @@ pub enum VoiceEvent {
 pub struct Voice {
     frames: UnboundedSender<Frame>,
     asks: UnboundedSender<Ask>,
+    video: Arc<outgoing::Outgoing>,
     task: JoinHandle<()>,
 }
 
@@ -108,12 +121,33 @@ impl Voice {
             frames: outgoing,
             asks: asked,
         };
-        let task = runtime.spawn(connection::run(config, inputs, events));
-        (Self { frames, asks, task }, received)
+        let video = Arc::default();
+        let task = runtime.spawn(connection::run(config, inputs, Arc::clone(&video), events));
+        (
+            Self {
+                frames,
+                asks,
+                video,
+                task,
+            },
+            received,
+        )
     }
 
     pub fn sender(&self) -> UnboundedSender<Frame> {
         self.frames.clone()
+    }
+
+    pub fn video_available(&self) -> bool {
+        self.video.is_available()
+    }
+
+    pub fn send_video(&self, frame: VideoFrame) -> bool {
+        self.video.send(frame)
+    }
+
+    pub fn stop_video(&self) {
+        self.video.stop();
     }
 
     pub fn ask(&self, ask: Ask) {

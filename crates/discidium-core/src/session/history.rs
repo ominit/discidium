@@ -69,12 +69,12 @@ impl Session {
                 Err(error) => Err(error),
             };
             let mut cache = shared.cache_mut();
-            let Some(deleted) = cache.finish_history(channel, &token) else {
+            let Some(load) = cache.finish_history(channel, &token) else {
                 return;
             };
             match loaded {
                 Ok((mut messages, reached_start)) => {
-                    messages.retain(|message| !deleted.contains(&message.id));
+                    let deleted = load.reconcile(&mut messages);
                     if matches!(page, Page::Preview) {
                         if !cache.can_preview(channel) {
                             let unused = cache.take_preview(channel);

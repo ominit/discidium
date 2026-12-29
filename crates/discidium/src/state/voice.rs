@@ -24,6 +24,8 @@ pub struct Desk {
     pub devices: Devices,
     pub level: Option<f32>,
     pub would_send: bool,
+    input_error: Option<String>,
+    output_error: Option<String>,
     pub problem: Option<String>,
     pub testing: bool,
     pub calls: calls::Ringing,
@@ -81,12 +83,16 @@ impl State {
         }
     }
 
-    fn audio_settings(&self) -> discidium_audio::Settings {
-        self.settings.voice.audio(
+    pub(super) fn audio_settings(&self) -> discidium_audio::Settings {
+        let mut settings = self.settings.voice.audio(
             self.voice.bitrate.unwrap_or(USUAL_BITRATE),
             self.voice.testing,
             self.wants_microphone(),
-        )
+        );
+        if let Some(open) = &mut settings.push_to_talk {
+            *open = self.talk.held();
+        }
+        settings
     }
 
     pub(super) fn ring(&mut self, ring: Option<Ring>) {
@@ -146,6 +152,8 @@ impl State {
         }
         self.voice.closing = None;
         self.voice.engine = None;
+        self.voice.input_error = None;
+        self.voice.output_error = None;
         self.voice.problem = None;
     }
 
@@ -184,7 +192,9 @@ impl State {
             return;
         };
         self.forget_test();
+        self.voice.calls.alone = None;
         self.voice.bitrate = bitrate;
+        self.talk.release();
         self.voice.session = Some(session.id());
         self.start_engine();
         self.voice.status = None;
@@ -219,7 +229,9 @@ impl State {
     }
 
     fn end_call(&mut self) {
+        self.voice.calls.alone = None;
         self.forget_test();
+        self.talk.release();
         self.voice.session = None;
         self.voice.status = None;
         self.voice.talking.clear();
@@ -245,6 +257,14 @@ impl State {
     }
 
     pub(super) fn voice_settings_changed(&mut self, before: &VoiceSettings) {
+        let now = &self.settings.voice;
+        if before.push_to_talk != now.push_to_talk
+            || before.talk_key != now.talk_key
+            || now.muted
+            || now.deafened
+        {
+            self.talk.release();
+        }
         self.refresh_audio();
         let now = &self.settings.voice;
         let chime = match (
@@ -297,6 +317,10 @@ impl State {
             self.stop_test();
             return;
         }
+        if self.broadcast.sharing_audio() {
+            return;
+        }
+        self.talk.release();
         self.voice.testing = true;
         self.start_engine();
         self.refresh_audio();
@@ -341,11 +365,21 @@ impl State {
                 }
             }
             AudioEvent::InputFailed(error) => {
-                self.voice.problem = Some(format!("Your microphone isn't working: {error}"));
+                self.voice.input_error = Some(format!("Your microphone isn't working: {error}"));
+                self.voice.problem.clone_from(&self.voice.input_error);
                 self.recording_failed();
             }
+            AudioEvent::InputRecovered => {
+                self.voice.input_error = None;
+                self.voice.problem.clone_from(&self.voice.output_error);
+            }
             AudioEvent::OutputFailed(error) => {
-                self.voice.problem = Some(format!("Your speakers aren't working: {error}"));
+                self.voice.output_error = Some(format!("Your speakers aren't working: {error}"));
+                self.voice.problem.clone_from(&self.voice.output_error);
+            }
+            AudioEvent::OutputRecovered => {
+                self.voice.output_error = None;
+                self.voice.problem.clone_from(&self.voice.input_error);
             }
             AudioEvent::Playing(progress) => self.sound_progress(progress),
             AudioEvent::Recording { seconds, level } => self.recording_grew(seconds, level),
@@ -359,6 +393,12 @@ impl State {
             return;
         }
         if self.voice.session != Some(session) {
+            return;
+        }
+        if let ClientEvent::Connection(connection) = event
+            && *connection != ConnectionState::Connected
+        {
+            self.disconnect_capture();
             return;
         }
         if let ClientEvent::CallEnded(why) = event {
@@ -388,6 +428,10 @@ impl State {
         };
         let was_in = self.voice.status == Some(Status::Connected);
         let is_in = status == Status::Connected;
+        if !is_in && self.talk.held() {
+            self.talk.release();
+            self.refresh_audio();
+        }
         if is_in && self.voice.status.is_none() {
             self.sound(Chime::Joined);
         } else if was_in && is_in && !self.voice.testing {

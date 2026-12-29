@@ -204,7 +204,7 @@ pub(super) fn view(
     p: &Palette,
 ) -> El {
     let narrow = width < ROOM_FOR_BOTH;
-    let side = if let Some(found) = &client.search {
+    let side = if let Some(found) = client.search() {
         Some(super::search::view(found, &s.images, p))
     } else {
         client
