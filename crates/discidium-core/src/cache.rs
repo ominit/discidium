@@ -164,7 +164,7 @@ pub struct Cache {
     messages: BTreeMap<ChannelId, Messages>,
     previews: VecDeque<(ChannelId, Vec<MessageId>)>,
     recent_chats: VecDeque<ChannelId>,
-    pub(crate) loading_history: BTreeMap<ChannelId, Instant>,
+    loading_history: BTreeMap<ChannelId, recent::Load>,
     unsent: BTreeMap<MessageId, Unsent>,
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
     read: BTreeMap<ChannelId, ReadMark>,
@@ -298,9 +298,14 @@ impl Cache {
 
     pub fn messages(&self, channel: ChannelId) -> Option<&Messages> {
         let history = self.messages.get(&channel)?;
-        if (history.needs_refresh() || self.previews.iter().any(|(id, _)| *id == channel))
-            && !self.can_preview(channel)
+        if history.needs_refresh()
+            && self
+                .channel(channel)
+                .is_none_or(|info| !info.kind.is_private() && !self.can_view(info))
         {
+            return None;
+        }
+        if self.previews.iter().any(|(id, _)| *id == channel) && !self.can_preview(channel) {
             return None;
         }
         Some(history)
@@ -612,11 +617,11 @@ impl Cache {
                 mark.last_read = Some(ack.message_id);
                 mark.mentions = ack.mention_count.unwrap_or_default();
             }
-            Event::MessageDelete(delete) => {
-                if let Some(messages) = self.messages.get_mut(&delete.channel_id) {
-                    messages.remove(delete.id);
+            Event::MessageDelete(delete) => self.deleted(delete.channel_id, delete.id),
+            Event::MessageDeleteBulk(delete) => {
+                for id in &delete.ids {
+                    self.deleted(delete.channel_id, *id);
                 }
-                self.forget_reply(delete.channel_id, delete.id);
             }
             Event::TypingStart(typing) => {
                 if self.me.as_ref().is_some_and(|me| me.id == typing.user_id) {
@@ -731,10 +736,8 @@ impl Cache {
     }
 
     pub fn remove_message(&mut self, channel: ChannelId, message: MessageId) {
-        if let Some(messages) = self.messages.get_mut(&channel) {
-            messages.remove(message);
-            self.version = self.version.wrapping_add(1);
-        }
+        self.deleted(channel, message);
+        self.version = self.version.wrapping_add(1);
     }
 
     pub fn pins(&self, channel: ChannelId) -> Option<&[Message]> {
@@ -984,6 +987,11 @@ impl Cache {
             if channel.member.is_some() {
                 self.joined_threads.insert(channel.id);
             }
+            if let Some(last) = channel.last_message_id
+                && !self.messages.is_empty()
+            {
+                self.check_latest(channel.id, last);
+            }
             self.channels.insert(channel.id, channel);
         }
         self.reset_voice(guild);
@@ -1005,6 +1013,8 @@ impl Cache {
         if let Some(info) = self.guilds.remove(&id) {
             for channel in info.channels {
                 self.channels.remove(&channel);
+                self.loading_history.remove(&channel);
+                self.take_preview(channel);
                 self.messages.remove(&channel);
                 self.forget_unsent_in(channel);
             }

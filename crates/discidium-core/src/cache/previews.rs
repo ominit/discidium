@@ -4,6 +4,12 @@ const KEEP: usize = 6;
 
 impl Cache {
     pub fn can_preview(&self, id: ChannelId) -> bool {
+        self.channel(id)
+            .is_some_and(|channel| !matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage))
+            && self.can_restore_chat(id)
+    }
+
+    pub(super) fn can_restore_chat(&self, id: ChannelId) -> bool {
         let Some(channel) = self.channel(id) else {
             return false;
         };
@@ -13,8 +19,7 @@ impl Cache {
         if channel.kind.is_private() {
             return true;
         }
-        if matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage)
-            || !(channel.kind.has_text() || channel.kind.has_posts())
+        if !(channel.kind.has_text() || channel.kind.has_posts())
             || channel
                 .guild_id
                 .and_then(|guild| self.guild(guild))
@@ -26,6 +31,8 @@ impl Cache {
         let allowed = self.allowed_in(channel);
         allowed.contains(Permissions::VIEW_CHANNEL)
             && allowed.contains(Permissions::READ_MESSAGE_HISTORY)
+            && (!matches!(channel.kind, ChannelKind::Voice | ChannelKind::Stage)
+                || allowed.contains(Permissions::CONNECT))
             && (channel.kind != ChannelKind::PrivateThread
                 || self.is_joined(id)
                 || allowed.contains(Permissions::MANAGE_THREADS))
@@ -48,10 +55,10 @@ impl Cache {
             messages
                 .entries
                 .retain(|entry| !ids.contains(&entry.message.id));
-            messages.history_loaded = false;
-            messages.reached_start = false;
             if messages.entries.is_empty() {
                 self.messages.remove(&channel);
+            } else {
+                messages.invalidate();
             }
         }
     }

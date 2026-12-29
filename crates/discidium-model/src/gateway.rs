@@ -3,8 +3,8 @@ mod event;
 pub use event::{
     ChannelUnread, DebouncedReaction, Event, GuildBan, GuildEmojisUpdate, GuildMemberRemove,
     GuildMemberUpdate, GuildMembersChunk, GuildRole, GuildRoleDelete, GuildStickersUpdate,
-    InviteDelete, MessageDelete, PassiveUpdate, ReactionAddMany, ReactionChange, Ready,
-    SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate, TypingStart,
+    InviteDelete, MessageDelete, MessageDeleteBulk, PassiveUpdate, ReactionAddMany, ReactionChange,
+    Ready, SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate, TypingStart,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;

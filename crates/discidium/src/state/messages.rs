@@ -489,9 +489,10 @@ impl State {
     }
 
     pub fn load_older(&mut self) {
-        if let Some(client) = self.client()
+        if let Some(client) = self.client_mut()
             && let Some(channel) = client.channel
         {
+            client.history_error = None;
             client.session.load_history(channel);
         }
     }

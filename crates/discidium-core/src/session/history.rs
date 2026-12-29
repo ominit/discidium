@@ -14,7 +14,7 @@ impl Session {
     }
 
     pub fn history_loading(&self, channel: ChannelId) -> bool {
-        self.cache().loading_history.contains_key(&channel)
+        self.cache().history_loading(channel)
     }
 
     pub fn prefetch_history(&self, channel: ChannelId) -> bool {
@@ -39,11 +39,6 @@ impl Session {
         } else {
             cache.visit_chat(channel);
         }
-        if (preview && !cache.loading_history.is_empty())
-            || cache.loading_history.contains_key(&channel)
-        {
-            return false;
-        }
         let endpoint = match page {
             Page::Around(around) => Endpoint::GetMessagesAround {
                 channel,
@@ -62,36 +57,35 @@ impl Session {
                 }
             }
         };
-        let asked = Instant::now();
-        cache.loading_history.insert(channel, asked);
-        if preview {
-            cache.begin_preview(channel);
-        }
+        let previous = cache.channel(channel).and_then(|info| info.last_message_id);
+        let Some(token) = cache.start_history(channel, preview) else {
+            return false;
+        };
         drop(cache);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             let loaded = match shared.request(endpoint).await {
-                Ok(response) => serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
-                    .map(|items| {
-                        items
-                            .into_iter()
-                            .filter_map(|item| serde_json::from_value::<Message>(item).ok())
-                            .collect::<Vec<_>>()
-                    })
-                    .map_err(|error| Error::Http(discidium_http::Error::Decode(error))),
+                Ok(response) => parse_page(&response.body),
                 Err(error) => Err(error),
             };
             let mut cache = shared.cache_mut();
-            if cache.loading_history.get(&channel) != Some(&asked) {
+            let Some(deleted) = cache.finish_history(channel, &token) else {
                 return;
-            }
-            cache.loading_history.remove(&channel);
+            };
             match loaded {
-                Ok(messages) => {
-                    let reached_start = messages.len() < usize::from(HISTORY_PAGE);
+                Ok((mut messages, reached_start)) => {
+                    messages.retain(|message| !deleted.contains(&message.id));
                     if matches!(page, Page::Preview) {
                         if !cache.can_preview(channel) {
-                            cache.take_preview(channel);
+                            let unused = cache.take_preview(channel);
+                            cache.forget_stale(channel);
+                            drop(cache);
+                            if !unused {
+                                shared.publish(&ClientEvent::HistoryFailed {
+                                    channel,
+                                    error: "You no longer have access to this channel.".to_owned(),
+                                });
+                            }
                             return;
                         }
                         cache.remember_preview(channel, &messages);
@@ -100,6 +94,13 @@ impl Session {
                         cache.show_around(channel, messages);
                     } else {
                         cache.merge_history(channel, messages, reached_start);
+                        if let Some(last) =
+                            cache.channel(channel).and_then(|info| info.last_message_id)
+                            && Some(last) > previous
+                            && !deleted.contains(&last)
+                        {
+                            cache.check_latest(channel, last);
+                        }
                     }
                     drop(cache);
                     shared.publish(&ClientEvent::HistoryLoaded { channel });
@@ -128,6 +129,26 @@ impl Session {
         });
         true
     }
+}
+
+fn parse_page(body: &str) -> Result<(Vec<Message>, bool), Error> {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(body).map_err(discidium_http::Error::Decode)?;
+    let reached_start = rows.len() < usize::from(HISTORY_PAGE);
+    let mut messages = Vec::with_capacity(rows.len());
+    let mut failed = None;
+    for row in rows {
+        match serde_json::from_value(row) {
+            Ok(message) => messages.push(message),
+            Err(error) => failed = Some(error),
+        }
+    }
+    if messages.is_empty()
+        && let Some(error) = failed
+    {
+        return Err(discidium_http::Error::Decode(error).into());
+    }
+    Ok((messages, reached_start))
 }
 
 #[cfg(test)]

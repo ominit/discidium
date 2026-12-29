@@ -88,6 +88,14 @@ pub struct MessageDelete {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MessageDeleteBulk {
+    pub ids: Vec<MessageId>,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TypingStart {
     pub channel_id: ChannelId,
     pub user_id: UserId,
@@ -318,6 +326,7 @@ pub enum Event {
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
+    MessageDeleteBulk(MessageDeleteBulk),
     MessageAck(MessageAck),
     MemberListUpdate(Box<MemberListUpdate>),
     ReactionAdd(ReactionChange),
@@ -395,6 +404,7 @@ impl Event {
             "MESSAGE_CREATE" => Self::MessageCreate(serde_json::from_str(json)?),
             "MESSAGE_UPDATE" => Self::MessageUpdate(serde_json::from_str(json)?),
             "MESSAGE_DELETE" => Self::MessageDelete(serde_json::from_str(json)?),
+            "MESSAGE_DELETE_BULK" => Self::MessageDeleteBulk(serde_json::from_str(json)?),
             "MESSAGE_POLL_VOTE_ADD" => Self::PollVote {
                 vote: serde_json::from_str(json)?,
                 added: true,
@@ -479,6 +489,7 @@ impl Event {
             Self::MessageCreate(_) => "MESSAGE_CREATE",
             Self::MessageUpdate(_) => "MESSAGE_UPDATE",
             Self::MessageDelete(_) => "MESSAGE_DELETE",
+            Self::MessageDeleteBulk(_) => "MESSAGE_DELETE_BULK",
             Self::MessageAck(_) => "MESSAGE_ACK",
             Self::MemberListUpdate(_) => "GUILD_MEMBER_LIST_UPDATE",
             Self::PollVote { added: true, .. } => "MESSAGE_POLL_VOTE_ADD",

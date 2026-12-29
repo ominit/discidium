@@ -10,11 +10,11 @@ pub struct SendFailure {
 }
 
 impl Session {
-    pub fn load_profile(&self, user: UserId, guild: Option<GuildId>) {
+    pub fn load_profile(&self, user: UserId, guild: Option<GuildId>) -> bool {
         let asked = Instant::now();
         let wanted = self.shared.cache_mut().start_profile(user, guild, asked);
         if !wanted {
-            return;
+            return false;
         }
         let kind = self.kind();
         let shared = Arc::clone(&self.shared);
@@ -35,6 +35,7 @@ impl Session {
                 }
             }
         });
+        true
     }
 
     pub fn message_person(&self, user: UserId, content: String) {

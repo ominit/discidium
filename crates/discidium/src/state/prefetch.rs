@@ -57,8 +57,9 @@ impl State {
                     Place::Guild(guild) => Some(guild),
                     Place::Home => None,
                 };
-                client.prefetch.next = now + PACE.as_secs_f64();
-                client.session.load_profile(id, guild);
+                if client.session.load_profile(id, guild) {
+                    client.prefetch.next = now + PACE.as_secs_f64();
+                }
                 self.warm_profile_images(id);
                 return;
             }
@@ -76,12 +77,16 @@ impl State {
         let loaded = cache
             .messages(channel)
             .is_some_and(|messages| messages.history_loaded);
+        if !forum && !loaded && cache.preview_waiting(channel) {
+            tx.defer_hover_enter(Duration::from_millis(120));
+            return;
+        }
         drop(cache);
         if forum {
-            client.prefetch.next = now + PACE.as_secs_f64();
-            client.session.prefetch_forum(channel);
+            if client.session.prefetch_forum(channel) {
+                client.prefetch.next = now + PACE.as_secs_f64();
+            }
         } else if loaded {
-            client.prefetch.next = now + PACE.as_secs_f64();
             self.warm_chat_images(channel);
         } else {
             client.prefetch.chat = Some(channel);

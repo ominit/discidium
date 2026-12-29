@@ -95,3 +95,68 @@ fn refreshing_a_gap_keeps_older_pages_only_when_the_histories_overlap() {
         );
     }
 }
+
+#[test]
+fn live_messages_do_not_bridge_a_gap_after_reconnect() {
+    let mut cache = known();
+    cache.apply(&ready());
+    let author = user("2", "friend");
+    let row = |id: u64| message(&id.to_string(), "200", &author, "live");
+    for id in 130..=200 {
+        cache.apply(&event("MESSAGE_CREATE", &row(id)));
+    }
+    let page = (151..=200)
+        .rev()
+        .map(|id| serde_json::from_value(row(id)).unwrap())
+        .collect();
+    cache.merge_history(DM, page, false);
+    let history = cache.messages(DM).unwrap();
+    assert_eq!(history.oldest_sent(), Some(MessageId::new(130)));
+    assert_eq!(history.entries().len(), 71);
+    assert!(!history.reached_start);
+}
+
+#[test]
+fn voice_text_remains_visible_during_a_refresh_but_cannot_be_marked_read() {
+    let mut cache = ready_cache();
+    let channel = ChannelId::new(112);
+    let row = message("50", "112", &user("2", "friend"), "previous");
+    cache.merge_history(channel, vec![serde_json::from_value(row).unwrap()], true);
+    assert!(cache.can_ack_visible(channel));
+    cache.apply(&event(
+        "PASSIVE_UPDATE_V2",
+        &json!({
+            "guild_id":"100","updated_channels":[{"id":"112","last_message_id":"51"}]
+        }),
+    ));
+    assert!(!cache.can_preview(channel));
+    assert!(!cache.can_ack_visible(channel));
+    assert!(cache.history_stale(channel));
+    assert_eq!(cache.messages(channel).unwrap().entries().len(), 1);
+    cache.visit_chat(channel);
+    let mut next = ready();
+    let Event::Ready(data) = &mut next else {
+        unreachable!()
+    };
+    data.guilds[0].owner_id = Some(UserId::new(1));
+    cache.apply(&next);
+    assert!(!cache.can_preview(channel));
+    assert_eq!(cache.messages(channel).unwrap().entries().len(), 1);
+}
+
+#[test]
+fn a_reset_discards_only_the_old_load() {
+    for reconnect in [true, false] {
+        let mut cache = known();
+        let old = cache.start_history(DM, false).unwrap();
+        if reconnect {
+            cache.apply(&ready());
+        } else {
+            cache.reset_messages(DM);
+        }
+        let new = cache.start_history(DM, false).unwrap();
+        assert!(cache.finish_history(DM, &old).is_none());
+        assert!(cache.history_loading(DM));
+        assert!(cache.finish_history(DM, &new).is_some());
+    }
+}

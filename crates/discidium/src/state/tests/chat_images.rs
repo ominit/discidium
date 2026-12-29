@@ -89,3 +89,35 @@ fn a_mentioned_face_is_ready_when_a_warmed_channel_opens() {
     h.rt.frame(0.0);
     assert!(h.state().images.face(&url).is_some());
 }
+
+fn long_ago() -> Instant {
+    Instant::now().checked_sub(Duration::from_secs(10)).unwrap()
+}
+
+#[test]
+fn a_picture_that_failed_while_warming_loads_once_its_channel_opens() {
+    let mut h = with_an_unseen_emoji_in_help();
+    let url = Emoji::url_for(501, false);
+    h.change(|state| {
+        state.images.expect(&url, crate::images::EMOJI_PT);
+        state.images.fail_at(&url, long_ago());
+    });
+    h.rt.frame(0.0);
+    assert!(!wants(&h, 501));
+    h.change(|state| state.select_channel(HELP));
+    h.frames_until(|rt| rt.state.images.is_loaded(&url));
+}
+
+#[test]
+fn a_picture_that_fails_in_the_open_channel_is_fetched_again() {
+    let mut h = with_an_unseen_emoji_in_help();
+    let url = Emoji::url_for(501, false);
+    h.change(|state| {
+        state.images.expect(&url, crate::images::EMOJI_PT);
+        state.select_channel(HELP);
+    });
+    h.frames_until(|rt| rt.find("msg-3900").is_some());
+    assert!(!h.state().images.is_loaded(&url));
+    h.change(|state| state.images.fail_at(&url, long_ago()));
+    h.frames_until(|rt| rt.state.images.is_loaded(&url));
+}

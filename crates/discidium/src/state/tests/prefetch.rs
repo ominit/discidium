@@ -166,6 +166,13 @@ fn missed_messages_refresh_without_blanking_the_previous_view_or_acknowledging_u
     assert!(h.rt.find("msg-3005").is_some());
     assert_eq!(requests(&h, GENERAL), 2);
     assert!(posted(&h.rt, "POST", "/channels/2101/messages/3999/ack").is_empty());
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    h.rt.frame(0.5);
+    h.change(|s| s.scrolled_to_bottom(false));
+    h.rt.frame(0.2);
+    let [_, y, _, height] = area(&h, "scroll-bottom").unwrap();
+    let [_, retry_y, _, _] = area(&h, "retry-history").unwrap();
+    assert!(y + height <= retry_y);
     h.click("retry-history");
     h.frames_until(|rt| rt.find("msg-3999").is_some());
     assert!(h.rt.find("stale-history").is_none());
@@ -196,4 +203,46 @@ fn a_gap_in_the_open_chat_is_filled_without_a_second_click() {
     );
     h.frames_until(|rt| rt.find("msg-3999").is_some());
     assert_eq!(requests(&h, GENERAL), 2);
+}
+
+#[test]
+fn a_failed_older_page_can_be_retried_without_reopening_the_chat() {
+    let mut h = Harness::demo();
+    h.frames_until(connected);
+    let fake = h.state().backend.replay.as_ref().unwrap();
+    let rows: Vec<_> = (4000..4050)
+        .rev()
+        .map(|id| {
+            json!({
+                "id":id.to_string(), "channel_id":"2103", "content":"history", "timestamp":"",
+                "author":{"id":"1001","username":"ada"}
+            })
+        })
+        .collect();
+    fake.respond("GET", "/channels/2103/messages?limit=50", 200, json!(rows));
+    let older = "/channels/2103/messages?before=4000&limit=50";
+    fake.respond("GET", older, 503, json!({"message":"Unavailable"}));
+    fake.respond("GET", older, 200, json!([]));
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h.click("channel-2103");
+    h.frames_until(|rt| rt.find("msg-4049").is_some());
+    h.rt.frame(0.5);
+    let (x, y) = h.place("msg-4049");
+    h.rt.wheel(x, y, 5000.0);
+    h.frames_until(|rt| rt.find("retry-older").is_some());
+    assert_eq!(posted(&h.rt, "GET", older).len(), 1);
+    h.click("retry-older");
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .channel
+            .as_ref()
+            .is_some_and(|view| view.reached_start)
+    });
+    assert_eq!(posted(&h.rt, "GET", older).len(), 2);
+    assert!(h.rt.find("retry-older").is_none());
+    assert!(h.rt.find("msg-4000").is_some());
 }

@@ -1,4 +1,4 @@
-use discidium_model::{Channel, Permissions, ThreadMember, lenient};
+use discidium_model::{Channel, ThreadMember, lenient};
 
 use super::*;
 use crate::cache::{FoundPosts, PostList};
@@ -39,7 +39,7 @@ impl Session {
         self.fetch_posts(forum, true);
     }
 
-    pub fn prefetch_forum(&self, forum: ChannelId) {
+    pub fn prefetch_forum(&self, forum: ChannelId) -> bool {
         let connected = self
             .shared
             .audience
@@ -48,26 +48,21 @@ impl Session {
             .connection
             == ConnectionState::Connected;
         let cache = self.cache();
-        let readable = cache.required_action().is_none()
-            && cache.channel(forum).is_some_and(|channel| {
-                let allowed = cache.permissions(channel);
-                channel.kind.has_posts()
-                    && allowed.contains(Permissions::VIEW_CHANNEL)
-                    && allowed.contains(Permissions::READ_MESSAGE_HISTORY)
-            });
+        let readable = cache.can_preview(forum)
+            && cache
+                .channel(forum)
+                .is_some_and(|channel| channel.kind.has_posts());
         drop(cache);
-        if connected && readable {
-            self.fetch_posts(forum, false);
-        }
+        connected && readable && self.fetch_posts(forum, false)
     }
 
-    fn fetch_posts(&self, forum: ChannelId, opening: bool) {
+    fn fetch_posts(&self, forum: ChannelId, opening: bool) -> bool {
         let Some(guild) = self
             .cache()
             .channel(forum)
             .and_then(|channel| channel.guild_id)
         else {
-            return;
+            return false;
         };
         let list = if self.capabilities().search {
             PostList::Forum(forum)
@@ -80,7 +75,7 @@ impl Session {
             .cache_mut()
             .start_posts(list, guild, forum, opening, asked);
         if !wanted {
-            return;
+            return false;
         }
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
@@ -102,6 +97,7 @@ impl Session {
                 shared.publish(&ClientEvent::ForumLoaded { channel });
             }
         });
+        true
     }
 }
 

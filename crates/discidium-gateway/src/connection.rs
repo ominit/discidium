@@ -589,6 +589,7 @@ impl Connection<'_> {
             | Event::MessageCreate(_)
             | Event::MessageUpdate(_)
             | Event::MessageDelete(_)
+            | Event::MessageDeleteBulk(_)
             | Event::MessageAck(_)
             | Event::MemberListUpdate(_)
             | Event::ReactionAdd(_)

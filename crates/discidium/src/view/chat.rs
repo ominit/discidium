@@ -144,7 +144,7 @@ fn row_at(s: &State, index: usize) -> El {
         return el();
     };
     if index == 0 {
-        return top_row(channel, &s.images, palette());
+        return top_row(client, channel, &s.images, palette());
     }
     let Some(message) = channel.messages.get(index - 1) else {
         return el();
@@ -316,7 +316,26 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
         .scroll(ScrollSpec::stick_bottom())
         .on_at_bottom(|s: &mut State, at_bottom| s.scrolled_to_bottom(at_bottom))
         .child(rows);
-    let mut area = area.key("conversation").child(with_scroll_bar(list, p));
+    let mut conversation = col()
+        .key("conversation")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .child(with_scroll_bar(list, p));
+    if channel.detached {
+        conversation = conversation.child(
+            jump_button("jump-present", "Jump to present", p)
+                .on_press(|s: &mut State, _tx: &mut Tx| s.jump_to_present()),
+        );
+    } else if !client.at_bottom {
+        conversation =
+            conversation
+                .child(jump_button("scroll-bottom", "Newest messages", p).on_press(
+                    move |_s: &mut State, tx: &mut Tx| tx.scroll_to_bottom(key.as_str()),
+                ));
+    }
+    let mut area = area.child(conversation);
     if !channel.history_loaded
         && client
             .history_error
@@ -344,17 +363,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
                 ),
         );
     }
-    if channel.detached {
-        area = area.child(
-            jump_button("jump-present", "Jump to present", p)
-                .on_press(|s: &mut State, _tx: &mut Tx| s.jump_to_present()),
-        );
-    } else if !client.at_bottom {
-        area = area.child(
-            jump_button("scroll-bottom", "Newest messages", p)
-                .on_press(move |_s: &mut State, tx: &mut Tx| tx.scroll_to_bottom(key.as_str())),
-        );
-    }
+
     area
 }
 
@@ -381,17 +390,37 @@ fn jump_button(key: &str, label: &str, p: &Palette) -> El {
         .child(text(label.to_owned()).font(SMALL_STRONG).color(p.text))
 }
 
-fn top_row(channel: &ChannelView, images: &Images, p: &Palette) -> El {
+fn top_row(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
     if !channel.history_loaded {
         return el().key(TOP_ROW).h(1.0);
     }
     if !channel.reached_start {
+        let top = row().key(TOP_ROW).w_full().h(56.0).center();
+        if client
+            .history_error
+            .as_ref()
+            .is_some_and(|(id, _)| *id == channel.id)
+        {
+            return top
+                .gap(8.0)
+                .child(
+                    text("Older messages didn't load")
+                        .font(SMALL_STRONG)
+                        .color(p.text)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(
+                    button("retry-older", "Try again", Tone::Secondary, p)
+                        .on_press(|s: &mut State| s.load_older()),
+                );
+        }
         let oldest = channel
             .messages
             .first()
             .map(|message| message.id.get())
             .unwrap_or_default();
-        return row().key(TOP_ROW).w_full().h(56.0).center().child(
+        return top.child(
             el().key(format!("load-older-{oldest}"))
                 .size(24.0, 24.0)
                 .center()

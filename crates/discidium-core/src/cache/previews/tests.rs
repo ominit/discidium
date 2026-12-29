@@ -46,6 +46,8 @@ fn eviction_keeps_messages_from_the_gateway_and_channels_we_opened() {
     assert_eq!(cache.previews.len(), KEEP);
     let left = cache.messages(direct).unwrap();
     assert!(!left.history_loaded);
+    assert!(left.needs_refresh());
+    assert!(!cache.can_ack_visible(direct));
     assert_eq!(left.entries().len(), 1);
     assert!(left.get(MessageId::new(101)).is_some());
     assert!(cache.messages(opened).unwrap().history_loaded);

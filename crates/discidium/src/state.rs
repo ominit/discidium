@@ -757,10 +757,15 @@ impl State {
         if refreshed {
             self.show_plugins_reactions();
         }
-        if changed || images_due {
+        let now = Instant::now();
+        let released = self.images.release_failed(now);
+        if changed || images_due || released {
             self.request_images();
             changed |= self.images.cut_faces();
             self.update_title(tx);
+        }
+        if let Some(wait) = self.images.next_release(now) {
+            tx.wake_after(wait);
         }
         changed
     }
@@ -1066,35 +1071,7 @@ impl State {
         {
             client.person_messaged(*user, content, failure.as_ref());
         }
-        if let ClientEvent::Gateway(gateway) = &event
-            && let Event::PassiveUpdate(update) = gateway.as_ref()
-            && let Some(channel) = client.channel
-            && update
-                .updated_channels
-                .iter()
-                .any(|change| change.id == channel)
-            && !client.hides_chat()
-            && !client.is_locked()
-        {
-            let missing = client
-                .session
-                .cache()
-                .messages(channel)
-                .is_some_and(discidium_core::Messages::needs_refresh);
-            if missing {
-                client.session.open_history(channel);
-            }
-        }
-        if let ClientEvent::HistoryLoaded { channel } = &event
-            && client.channel == Some(*channel)
-        {
-            client.history_error = None;
-        }
-        if let ClientEvent::HistoryFailed { channel, error } = &event
-            && client.channel == Some(*channel)
-        {
-            client.history_error = Some((*channel, error.clone()));
-        }
+        client.history_event(&event);
         if matches!(event, ClientEvent::UploadFinished { .. }) {
             client.uploading = client.uploading.saturating_sub(1);
         }
@@ -1175,6 +1152,7 @@ impl State {
             self.save_accounts();
         }
         if connected {
+            self.images.reconnected();
             self.load_unsent(session);
             self.report_presence();
         }

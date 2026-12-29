@@ -149,6 +149,7 @@ impl Harness {
         result.unwrap()
     }
 
+    #[track_caller]
     fn frames_until(&mut self, mut done: impl FnMut(&mut Runtime<State>) -> bool) {
         for _ in 0..500 {
             self.rt.frame(1.0 / 60.0);
@@ -396,7 +397,9 @@ fn mentions_light_up_until_the_channel_is_opened() {
         })
     };
     assert!(help(&h.rt).is_some_and(|item| item.unread && item.mentions == 1));
+    h.change(|state| state.last_input = Some(Instant::now()));
     h.click("channel-2102");
+    h.frames_until(|rt| rt.find("msg-3203").is_some());
     h.frames_until(|rt| guild_mentions(rt) == 0);
     assert!(help(&h.rt).is_some_and(|item| !item.unread));
 }

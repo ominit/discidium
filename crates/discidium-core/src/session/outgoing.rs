@@ -114,11 +114,7 @@ impl Session {
     fn acknowledge(&self, channel: ChannelId, explicit: bool) -> bool {
         let (message, flags) = {
             let mut cache = self.shared.cache_mut();
-            if !explicit
-                && cache
-                    .messages(channel)
-                    .is_some_and(|history| history.detached || history.needs_refresh())
-            {
+            if !explicit && !cache.can_ack_visible(channel) {
                 return false;
             }
             let Some(message) = cache.mark_read(channel) else {

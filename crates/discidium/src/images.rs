@@ -8,12 +8,12 @@ use rune::Pixels;
 use rune::image::{Image, ImageCache, ImageLimits};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
-use tracing::debug;
 
 use crate::state::{Inbox, Wake};
 
 mod games;
 mod lottie;
+mod retry;
 mod tint;
 pub use lottie::{Animations, FRAME};
 pub use tint::darkened;
@@ -32,6 +32,7 @@ pub struct Images {
     failed_art: HashSet<String>,
     decoding_art: Vec<Image>,
     requested: HashMap<String, f32>,
+    retries: retry::Retries,
     faces: HashMap<String, Option<Pixels>>,
     tints: HashMap<String, rune::Color>,
     pub animations: Animations,
@@ -72,6 +73,7 @@ impl Images {
             failed_art: HashSet::new(),
             decoding_art: Vec::new(),
             requested: HashMap::new(),
+            retries: retry::Retries::new(),
             faces: HashMap::new(),
             tints: HashMap::new(),
             animations,
@@ -133,36 +135,28 @@ impl Images {
         let inbox = fetch.inbox.clone();
         let wake = Arc::clone(&fetch.wake);
         let limit = Arc::clone(&fetch.limit);
+        let failures = self.retries.sender.clone();
         fetch.runtime.spawn(async move {
             let Ok(_permit) = limit.acquire().await else {
                 return;
             };
-            let result = transport
-                .image(&address)
-                .send()
-                .await
-                .and_then(|r| r.error_for_status());
-            let bytes = match result {
-                Ok(response) => response.bytes().await,
-                Err(error) => Err(error),
-            };
-            let message = match bytes {
-                Ok(bytes) if artwork => Inbox::Artwork {
-                    url,
-                    bytes: Some(bytes.to_vec()),
-                },
-                Ok(bytes) => Inbox::Avatar {
-                    url,
-                    bytes: bytes.to_vec(),
-                },
-                Err(error) => {
-                    debug!(%error, "image download failed");
-                    if !artwork {
+            let message =
+                match retry::download(&transport, &address, std::time::Duration::from_secs(15))
+                    .await
+                {
+                    Ok(bytes) if artwork => Inbox::Artwork {
+                        url,
+                        bytes: Some(bytes),
+                    },
+                    Ok(bytes) => Inbox::Avatar { url, bytes },
+                    Err(_) if artwork => Inbox::Artwork { url, bytes: None },
+                    Err(failure) => {
+                        if failures.send((url, failure)).is_ok() {
+                            wake();
+                        }
                         return;
                     }
-                    Inbox::Artwork { url, bytes: None }
-                }
-            };
+                };
             if inbox.send(message).is_ok() {
                 wake();
             }
@@ -178,6 +172,7 @@ impl Images {
     }
 
     pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
+        self.retries.succeeded(&url);
         let size_pt = self.requested.get(&url).copied().unwrap_or(AVATAR_PT);
         let path = url.split('?').next().unwrap_or_default();
         if path.ends_with(".json") {

@@ -23,6 +23,38 @@ impl ClientScreen {
             .or_else(|| snapshot::first_channel(&cache, guild, unix_ms()))
     }
 
+    pub(super) fn history_event(&mut self, event: &ClientEvent) {
+        let Some(channel) = self.channel else {
+            return;
+        };
+        if let ClientEvent::HistoryFailed {
+            channel: failed,
+            error,
+        } = event
+            && *failed == channel
+        {
+            self.history_error = Some((channel, error.clone()));
+            return;
+        }
+        if matches!(event, ClientEvent::HistoryLoaded { channel: loaded } if *loaded == channel) {
+            self.history_error = None;
+        } else {
+            let ClientEvent::Gateway(gateway) = event else {
+                return;
+            };
+            let updated = matches!(gateway.as_ref(), Event::PassiveUpdate(update)
+                if update.updated_channels.iter().any(|change| change.id == channel))
+                || matches!(gateway.as_ref(), Event::GuildCreate(guild)
+                    if self.place == Place::Guild(guild.id));
+            if !updated {
+                return;
+            }
+        }
+        if !self.hides_chat() && !self.is_locked() && self.session.cache().history_stale(channel) {
+            self.session.open_history(channel);
+        }
+    }
+
     fn visit(&mut self, channel: ChannelId) {
         let guild = self
             .session
