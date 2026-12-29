@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use discidium_outside::{Launch, Link, Outside, PluginProcess};
-use discidium_plugin::{Ask, Host, Plugin, Slot};
+use discidium_plugin::{Ask, Host, Node, Piece, Plugin, Slot};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -83,8 +83,19 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn draws(plugin: &Outside) -> bool {
-    plugin.draw(&Slot::ComposerTools).is_some()
+fn wait_for_text(plugin: &Outside, asks: &Receiver<Ask>, expected: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let ask = asks
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|error| panic!("waiting for {expected:?} in the composer: {error}"));
+        assert_eq!(ask, Ask::Redraw);
+        if let Some(Piece::Add(nodes)) = plugin.draw(&Slot::ComposerTools)
+            && matches!(nodes.as_slice(), [Node::Text { text, .. }] if text == expected)
+        {
+            return;
+        }
+    }
 }
 
 #[test]
@@ -92,10 +103,16 @@ fn a_crash_stops_the_plugin_that_was_running_and_brings_the_rest_back() {
     let held = Held::default();
     let cache = tempfile::tempdir().unwrap();
     let process = PluginProcess::new(launch(&held), Some(cache.path().to_owned()));
-    let (fine, _fine) = plugin("Fine", FINE, &process);
+    let (fine, folder) = plugin("Fine", FINE, &process);
     let (busy, _busy) = plugin("Busy", BUSY, &process);
-    let (fine_asks, busy_asks) = (start(&fine), start(&busy));
-    until("the first drawing", || draws(&fine));
+    let fine_asks = start(&fine);
+    wait_for_text(&fine, &fine_asks, "here");
+    std::fs::write(
+        folder.path().join("src/main.gleam"),
+        FINE.replace("here", "back"),
+    )
+    .unwrap();
+    let busy_asks = start(&busy);
     let next = |asks: &Receiver<Ask>| asks.recv_timeout(PATIENCE).unwrap();
     assert_eq!(next(&busy_asks), Ask::Notice("busy".to_owned()));
     std::thread::sleep(Duration::from_millis(300));
@@ -105,11 +122,7 @@ fn a_crash_stops_the_plugin_that_was_running_and_brings_the_rest_back() {
     first.wait().unwrap();
     assert_eq!(next(&busy_asks), Ask::Stopped("it crashed".to_owned()));
     busy.stop();
-    until("the second process", || held.lock().unwrap().len() == 1);
-    while fine_asks.try_recv().is_ok() {}
-    until("the plugin coming back", || {
-        fine_asks.try_iter().any(|ask| ask == Ask::Redraw) && draws(&fine)
-    });
+    wait_for_text(&fine, &fine_asks, "back");
 
     fine.stop();
     let mut second = held.lock().unwrap().remove(0);
