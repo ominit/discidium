@@ -1,4 +1,4 @@
-use discidium_core::model::Profile;
+use discidium_core::model::{ConnectedAccount, Profile};
 
 use super::activity::{all_playing, custom_status};
 use super::*;
@@ -40,7 +40,7 @@ pub struct ProfileView {
     pub mutual_servers: Vec<MutualServer>,
     pub every_server_known: bool,
     pub mutual_friends: Vec<MutualFriend>,
-    pub connections: Vec<(String, String)>,
+    pub connections: Vec<ConnectedAccount>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,10 +177,8 @@ pub(crate) fn profile_view(
             })
             .collect(),
         connections: details
-            .iter()
-            .flat_map(|details| &details.connected_accounts)
-            .map(|account| (account.service.clone(), account.name.clone()))
-            .collect(),
+            .map(|details| details.connected_accounts.clone())
+            .unwrap_or_default(),
     })
 }
 

@@ -321,7 +321,10 @@ fn the_picture_and_the_mutual_line_open_the_full_profile() {
     loaded(&mut h);
     h.click("profile-picture");
     assert_eq!(tab(&h), Some(ProfileTab::About));
-    assert!(has_text(&h, "ada-example on github"));
+    assert!(has_text(&h, "ada-example"));
+    assert!(has_text(&h, "GitHub"));
+    assert!(has_text(&h, "Spotify"));
+    assert!(h.rt.find("connection-verified-0").is_some());
     h.click("profile-tab-activity");
     assert!(has_text(&h, "Building a lighthouse"));
     h.click("profile-tab-servers");
@@ -343,6 +346,37 @@ fn the_picture_and_the_mutual_line_open_the_full_profile() {
     let place = h.state().client().unwrap().place;
     assert_eq!(place, Place::Guild(GuildId::new(4000)));
     assert!(h.state().client().unwrap().profile.is_none());
+}
+
+#[test]
+fn profile_connections_fit_and_link_to_the_right_accounts_in_a_short_window() {
+    let mut h = in_general();
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    h.rt.frame(0.5);
+    h.change(|s| s.show_full_profile(ADA, ProfileTab::About));
+    loaded(&mut h);
+    h.rt.frame(0.5);
+    let [x, y, w, height] = rect(&h, "profile-pane-About");
+    let [_, tab_y, _, tab_height] = rect(&h, "profile-tab-about");
+    assert!(y >= tab_y + tab_height + 7.0);
+    h.rt.wheel(x + 100.0, y + 20.0, -2000.0);
+    h.rt.frame(0.5);
+    let [left, top, width, row] = element(&h, "profile-connection-0").rect;
+    let [right, second, other, _] = element(&h, "profile-connection-1").rect;
+    assert!(left >= x && left + width < right && right + other <= x + w);
+    assert_eq!(top, second);
+    assert!(
+        top >= y && top + row <= y + height,
+        "row {top}+{row}, pane {y}+{height}"
+    );
+    assert!(h.rt.take_url_requests().is_empty());
+    h.click("profile-connection-0");
+    assert_eq!(h.rt.take_url_requests(), ["https://github.com/ada-example"]);
+    h.click("profile-connection-1");
+    assert_eq!(
+        h.rt.take_url_requests(),
+        ["https://open.spotify.com/user/2"]
+    );
 }
 
 #[test]

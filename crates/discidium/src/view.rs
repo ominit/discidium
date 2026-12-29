@@ -115,6 +115,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let from = client.profile.as_ref().map(|open| &open.from);
             let mentioned = matches!(from, Some(Origin::MessageBox(_)));
             let around = profile::Around {
+                short: cx
+                    .layout(ROOT)
+                    .is_some_and(|[_, top, _, bottom]| bottom - top < 580.0),
                 members_left: cx.layout(members::PANEL).map(|[left, ..]| left),
                 caret: mentioned.then(|| cx.caret(composer::FIELD)).flatten(),
             };

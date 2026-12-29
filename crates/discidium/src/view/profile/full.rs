@@ -17,11 +17,12 @@ pub(super) fn view(
     tab: ProfileTab,
     note: Option<El>,
     platforms: bool,
+    stage: Stage,
     images: &Images,
     p: &Palette,
 ) -> El {
     let skin = Skin::of(profile, p.popover);
-    let margin = Stage::Full.margin();
+    let margin = stage.margin();
     let id = profile.id;
     let actions = row()
         .gap(8.0)
@@ -42,7 +43,7 @@ pub(super) fn view(
                 .shrink()
                 .min_w(0.0)
                 .gap(6.0)
-                .child(parts::name(profile, Stage::Full, platforms, images, p))
+                .child(parts::name(profile, stage, platforms, images, p))
                 .child(parts::handle(profile, images, p)),
         )
         .child(actions);
@@ -62,7 +63,7 @@ pub(super) fn view(
             skin.paint(col().w_full().h_full().min_h(0.0))
                 .child(parts::header(
                     profile,
-                    Stage::Full,
+                    stage,
                     skin,
                     parts::status_bubble(profile, p),
                     images,
@@ -78,7 +79,9 @@ pub(super) fn view(
                         .shrink()
                         .min_h(0.0)
                         .px(margin)
-                        .py(16.0)
+                        .mt(8.0)
+                        .pt(8.0)
+                        .pb(12.0)
                         .scroll(ScrollSpec::default())
                         .child(inside),
                 ),
@@ -166,7 +169,7 @@ fn tabs(profile: &ProfileView, current: ProfileTab, p: &Palette) -> El {
 
 fn details(profile: &ProfileView, note: Option<El>, images: &Images, p: &Palette) -> El {
     let words = |value: String| text(value).font(SMALL).color(p.text).wrap_anywhere();
-    let mut list = col().w_full().gap(16.0);
+    let mut list = col().w_full().gap(12.0);
     if let Some(bio) = &profile.bio {
         list = list.child(parts::block(
             "About me",
@@ -186,12 +189,7 @@ fn details(profile: &ProfileView, note: Option<El>, images: &Images, p: &Palette
     if !profile.connections.is_empty() {
         list = list.child(parts::block(
             "Connections",
-            col().w_full().gap(4.0).children(
-                profile
-                    .connections
-                    .iter()
-                    .map(|(service, name)| words(format!("{name} on {service}"))),
-            ),
+            super::connections::view(&profile.connections, p),
             p,
         ));
     }

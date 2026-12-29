@@ -71,6 +71,10 @@ pub struct ConnectedAccount {
     #[serde(rename = "type")]
     pub service: String,
     pub name: String,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub verified: Option<bool>,
 }
 
 impl ProfileBadge {

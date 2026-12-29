@@ -23,6 +23,7 @@ const BUBBLE_LINES: usize = 2;
 pub(super) enum Stage {
     Card,
     Full,
+    Short,
 }
 
 impl Stage {
@@ -30,19 +31,20 @@ impl Stage {
         match self {
             Self::Card => 105.0,
             Self::Full => 180.0,
+            Self::Short => 96.0,
         }
     }
 
     const fn picture(self) -> f32 {
         match self {
-            Self::Card => 80.0,
+            Self::Card | Self::Short => 80.0,
             Self::Full => 120.0,
         }
     }
 
     const fn ring(self) -> f32 {
         match self {
-            Self::Card => 6.0,
+            Self::Card | Self::Short => 6.0,
             Self::Full => 8.0,
         }
     }
@@ -50,21 +52,21 @@ impl Stage {
     pub(super) const fn margin(self) -> f32 {
         match self {
             Self::Card => 16.0,
-            Self::Full => 24.0,
+            Self::Full | Self::Short => 24.0,
         }
     }
 
     pub(super) const fn corners(self) -> [f32; 4] {
         match self {
             Self::Card => [9.0, 9.0, 0.0, 0.0],
-            Self::Full => [11.0, 11.0, 0.0, 0.0],
+            Self::Full | Self::Short => [11.0, 11.0, 0.0, 0.0],
         }
     }
 
     const fn bubble_top(self) -> f32 {
         match self {
             Self::Card => 107.0,
-            Self::Full => 186.0,
+            Self::Full | Self::Short => self.banner() + 6.0,
         }
     }
 
@@ -245,7 +247,7 @@ fn picture(profile: &ProfileView, stage: Stage, ring: Color, images: &Images, p:
     let face = avatar(&profile.initials, id.get(), size, image);
     let mut framed = el().size(outer, outer).radius(outer / 2.0).fill(ring);
     framed = match stage {
-        Stage::Full => framed.child(face.absolute(edge, edge)),
+        Stage::Full | Stage::Short => framed.child(face.absolute(edge, edge)),
         Stage::Card => framed.hover_group().child(face.absolute(edge, edge)).child(
             el().key("profile-picture")
                 .absolute(edge, edge)

@@ -1,4 +1,5 @@
 mod activity;
+mod connections;
 mod full;
 mod menu;
 pub(super) mod own;
@@ -23,6 +24,7 @@ const ROLES: usize = 12;
 
 #[derive(Clone, Copy)]
 pub struct Around {
+    pub short: bool,
     pub members_left: Option<f32>,
     pub caret: Option<[f32; 4]>,
 }
@@ -40,7 +42,14 @@ pub fn view(s: &State, client: &ClientScreen, around: Around, p: &Palette) -> Ve
     match open.full {
         Some(tab) => {
             let note = super::note::block(client, p);
-            layers.push(full::view(&profile, tab, note, platforms, &s.images, p));
+            let stage = if around.short {
+                Stage::Short
+            } else {
+                Stage::Full
+            };
+            layers.push(full::view(
+                &profile, tab, note, platforms, stage, &s.images, p,
+            ));
         }
         None => layers.extend(place(
             card(s, client, &profile, open, p),

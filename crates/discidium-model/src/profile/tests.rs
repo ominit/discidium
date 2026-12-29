@@ -57,3 +57,22 @@ fn odd_or_missing_values_are_left_out() {
     );
     assert!(profile.mutual_guilds.is_empty());
 }
+
+#[test]
+fn profile_connections_keep_their_names_when_optional_details_are_missing() {
+    let profile = read(json!({"connected_accounts":[
+        {"type":"spotify","name":"Ada","id":"example","verified":true},
+        {"type":"github","name":"ada-example"},
+        {"type":"other","name":"music","verified":null,"id":{}}
+    ]}));
+    let [spotify, github, other] = profile.connected_accounts.as_slice() else {
+        panic!("expected all three connections");
+    };
+    assert_eq!(spotify.id.as_deref(), Some("example"));
+    assert_eq!(spotify.verified, Some(true));
+    assert_eq!(github.name, "ada-example");
+    assert_eq!(github.verified, None);
+    assert_eq!(other.name, "music");
+    assert_eq!(other.id, None);
+    assert_eq!(other.verified, None);
+}
