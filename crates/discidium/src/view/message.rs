@@ -24,6 +24,7 @@ use crate::snapshot::{
     ReactionItem, ReplyItem, SystemKind, ThreadItem,
 };
 use crate::state::listening::{Listening, Playable};
+use crate::state::message_text::{Line, Page};
 use crate::state::{Pressed, Spot, State};
 
 const AVATAR: f32 = 40.0;
@@ -51,6 +52,7 @@ pub(super) struct RowView<'a> {
     pub(super) media_links: bool,
     pub(super) voting: Voting<'a>,
     pub(super) revealed: bool,
+    pub(super) translation: Option<Line<'a>>,
 }
 
 pub(super) fn preview_size(points: u32) -> f32 {
@@ -654,6 +656,9 @@ fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &
     } else {
         body = body.children(text_pieces(message, shown, view, p));
     }
+    if let Some(line) = view.translation {
+        body = body.child(super::message_text::inline(message.id, line, p));
+    }
     for (name, url) in &message.stickers {
         body = body.child(sticker(message.id, name, url, view.images, p));
     }
@@ -771,6 +776,38 @@ fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
         .child(clock(&message.time, p).font(BADGE).group_opacity(0.0, 1.0))
 }
 
+fn text_tools(bar: El, message: &MessageItem, p: &Palette) -> El {
+    let id = message.id;
+    let has_text = !message.raw.is_empty();
+    let help = if has_text {
+        "Copy raw (left click) / View raw (right click)"
+    } else {
+        "Copy message data (left click) / View data (right click)"
+    };
+    bar.children(
+        (has_text && message.system.is_none() && !message.formatted.text.is_empty()).then(|| {
+            tool(
+                "quick-translate",
+                id,
+                "Translate with Google Translate (right-click for language)",
+                &icons::TRANSLATE,
+                p,
+            )
+            .on_press(move |s: &mut State| s.translate_message(id))
+            .on_secondary_press(move |s: &mut State, _, _: &mut Tx| {
+                s.show_message_text(id, Page::Languages)
+            })
+        }),
+    )
+    .child(
+        tool("quick-raw", id, help, &icons::RAW, p)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.copy_raw(id, tx))
+            .on_secondary_press(move |s: &mut State, _, _: &mut Tx| {
+                s.show_message_text(id, Page::Source)
+            }),
+    )
+}
+
 fn quick_tools(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
     let id = message.id;
     let reactions = view.channel.reaction_choices.iter().take(QUICK_REACTIONS);
@@ -793,11 +830,11 @@ fn quick_tools(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) 
                     },
                 )
         }))
-        .child(el().size(1.0, 18.0).mx(3.0).fill(p.outline))
-        .child(
-            tool("quick-react", id, "Add reaction", &icons::EMOJI, p)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
-        );
+        .child(el().size(1.0, 18.0).mx(3.0).fill(p.outline));
+    let bar = text_tools(bar, message, p).child(
+        tool("quick-react", id, "Add reaction", &icons::EMOJI, p)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
+    );
     let bar = if message.editable() {
         bar.child(
             tool("quick-edit", id, "Edit", &icons::PENCIL, p)
@@ -832,53 +869,56 @@ fn every_tool(bar: El, message: &MessageItem, view: &RowView<'_>, p: &Palette) -
     let tool = |key, label, glyph| named(tool(key, id, label, glyph, p), key);
     let (link, pinned) = (message.link.clone(), message.pinned);
     let pin_label = if pinned { "Unpin" } else { "Pin" };
-    bar.child(
-        tool("quick-id", "Copy message ID", &icons::ID)
-            .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(id.to_string())),
-    )
-    .child(
-        tool("quick-link", "Copy message link", &icons::LINK)
-            .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(link.clone())),
-    )
-    .child(
-        tool("quick-unread", "Mark unread", &icons::MARK_UNREAD)
-            .on_press(move |s: &mut State| s.mark_unread(id)),
-    )
-    .children(view.channel.can_pin.then(|| {
-        tool("quick-pin", pin_label, &icons::PIN)
-            .on_press(move |s: &mut State| s.set_pinned(id, !pinned))
-    }))
-    .child(
-        tool("quick-reply", "Reply", &icons::REPLY).on_press(move |s: &mut State| s.reply_to(id)),
-    )
-    .child(
-        tool("quick-react", "Add reaction", &icons::EMOJI)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
-    )
-    .children(message.editable().then(|| {
-        tool("quick-edit", "Edit", &icons::PENCIL).on_press(move |s: &mut State| s.start_edit(id))
-    }))
-    .child(
-        tool("quick-forward", "Forward", &icons::FORWARD)
-            .on_press(move |s: &mut State| s.start_forward(id)),
-    )
-    .children(message.can_delete(view.channel).then(|| {
-        named(
-            el().key(format!("quick-delete-{id}"))
-                .size(TOOL, TOOL)
-                .radius(6.0)
-                .center()
-                .hover(p.danger.alpha(0.2))
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label("Delete right away")
-                .help("Delete right away")
-                .help_side(rune::Side::Top)
-                .child(icon(&icons::TRASH, 19.0).color(p.danger_text))
-                .on_press(move |s: &mut State| s.delete_now(id)),
-            "quick-delete",
+    text_tools(bar, message, p)
+        .child(
+            tool("quick-id", "Copy message ID", &icons::ID)
+                .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(id.to_string())),
         )
-    }))
+        .child(
+            tool("quick-link", "Copy message link", &icons::LINK)
+                .on_press(move |_s: &mut State, tx: &mut Tx| tx.copy(link.clone())),
+        )
+        .child(
+            tool("quick-unread", "Mark unread", &icons::MARK_UNREAD)
+                .on_press(move |s: &mut State| s.mark_unread(id)),
+        )
+        .children(view.channel.can_pin.then(|| {
+            tool("quick-pin", pin_label, &icons::PIN)
+                .on_press(move |s: &mut State| s.set_pinned(id, !pinned))
+        }))
+        .child(
+            tool("quick-reply", "Reply", &icons::REPLY)
+                .on_press(move |s: &mut State| s.reply_to(id)),
+        )
+        .child(
+            tool("quick-react", "Add reaction", &icons::EMOJI)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.react_at(id, Spot::of(tx))),
+        )
+        .children(message.editable().then(|| {
+            tool("quick-edit", "Edit", &icons::PENCIL)
+                .on_press(move |s: &mut State| s.start_edit(id))
+        }))
+        .child(
+            tool("quick-forward", "Forward", &icons::FORWARD)
+                .on_press(move |s: &mut State| s.start_forward(id)),
+        )
+        .children(message.can_delete(view.channel).then(|| {
+            named(
+                el().key(format!("quick-delete-{id}"))
+                    .size(TOOL, TOOL)
+                    .radius(6.0)
+                    .center()
+                    .hover(p.danger.alpha(0.2))
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label("Delete right away")
+                    .help("Delete right away")
+                    .help_side(rune::Side::Top)
+                    .child(icon(&icons::TRASH, 19.0).color(p.danger_text))
+                    .on_press(move |s: &mut State| s.delete_now(id)),
+                "quick-delete",
+            )
+        }))
 }
 
 fn tool(key: &str, id: MessageId, label: &str, glyph: &'static Icon, p: &Palette) -> El {
@@ -889,6 +929,12 @@ fn tool(key: &str, id: MessageId, label: &str, glyph: &'static Icon, p: &Palette
 }
 
 fn toolbar(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &Palette) -> El {
+    let height = TOOL + 6.0;
+    let top = if message.reply.is_some() {
+        -height
+    } else {
+        -height / 2.0
+    };
     let mut bar = row()
         .key(format!("toolbar-{}", message.id))
         .padding(3.0)
@@ -898,7 +944,7 @@ fn toolbar(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p
         .fill(p.popover)
         .border(1.0, p.outline)
         .shadow(3.0, 10.0, p.shadow)
-        .pin(None, Some(-18.0), Some(16.0), None);
+        .pin(None, Some(top), Some(16.0), None);
     if !view.menu_open {
         bar = bar.group_opacity(0.0, 1.0);
     }

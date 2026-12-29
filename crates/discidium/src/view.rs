@@ -10,6 +10,7 @@ mod context;
 mod controls;
 mod devices;
 mod emoji;
+mod field_menu;
 mod form;
 mod forum;
 mod friends;
@@ -22,6 +23,7 @@ mod login;
 mod members;
 mod message;
 mod message_menu;
+mod message_text;
 mod note;
 mod pieces;
 mod pins;
@@ -56,6 +58,8 @@ use crate::snapshot::{ChannelLook, Place};
 use crate::state::prefetch::Destination;
 use crate::state::profile::Origin;
 use crate::state::{ClientScreen, Screen, State};
+
+pub use composer::FIELD as MESSAGE_BOX;
 
 const ROOT: &str = "client";
 const ROOM_FOR_MEMBERS: f32 = 960.0;
@@ -133,6 +137,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
         .children(private_call::incoming(s, p))
         .children(devices::open(s, p))
+        .children(field_menu::view(s, p))
 }
 
 fn window_width(cx: &Cx<State>) -> f32 {
@@ -155,11 +160,14 @@ fn screen(
     let root = row().key(ROOT).w_full().h_full().fill(p.rail);
     let mut root = match stage::full_screen(s, client, p) {
         Some(stage) => root.child(stage),
-        None => root
-            .child(sidebar::view(s, client, width, p))
-            .child(main_pane(s, client, room, p))
-            .child(sidebar::grip(s, width, p))
-            .children(voice_panel::ping(s, cx, p)),
+        None => {
+            let available = width - sidebar::width(s, width) - rail::WIDTH;
+            let (left, right) = result_panels(s, client, available, p);
+            root.child(sidebar::view(s, client, width, left, p))
+                .child(main_pane(s, client, room, right, p))
+                .child(sidebar::grip(s, width, p))
+                .children(voice_panel::ping(s, cx, p))
+        }
     };
     root = root
         .children(context::view(client, p))
@@ -209,6 +217,7 @@ fn screen(
             .as_ref()
             .and_then(|panel| emoji::tone_menu(panel, &s.images, p)),
     )
+    .children(message_text::view(client, p))
     .children(confirm::view(client, &s.images, p))
     .children(
         client
@@ -219,7 +228,38 @@ fn screen(
     .children(updating::view(s, p))
 }
 
-fn main_pane(s: &State, client: &ClientScreen, room: f32, p: &Palette) -> El {
+fn result_panels(
+    s: &State,
+    client: &ClientScreen,
+    available: f32,
+    p: &Palette,
+) -> (Option<El>, Option<El>) {
+    if client
+        .snapshot
+        .channel
+        .as_ref()
+        .is_some_and(|ch| ch.look == ChannelLook::Voice)
+    {
+        return (None, None);
+    }
+    let (panel, width) = if let Some(found) = &client.search {
+        (search::view(found, &s.images, p), search::WIDTH)
+    } else if let Some(pinned) = &client.snapshot.pins {
+        (
+            pins::view(pinned.as_deref(), client.online(), &s.images, p),
+            pins::WIDTH,
+        )
+    } else {
+        return (None, None);
+    };
+    if available < sidebar::ROOM_FOR_CHAT + width {
+        (Some(panel), None)
+    } else {
+        (None, Some(panel))
+    }
+}
+
+fn main_pane(s: &State, client: &ClientScreen, room: f32, results: Option<El>, p: &Palette) -> El {
     let pane = col()
         .key("main")
         .grow(1.0)
@@ -244,25 +284,18 @@ fn main_pane(s: &State, client: &ClientScreen, room: f32, p: &Palette) -> El {
         } else {
             chat::no_channel(p)
         });
-        return pane.child(
-            body.children(
-                client
-                    .search
-                    .as_ref()
-                    .map(|found| search::view(found, &s.images, p)),
-            ),
-        );
+        return pane.child(body.children(results));
     };
     if channel.look == ChannelLook::Voice {
         let width = room - f32::from(SIDEBAR_WIDTH) - rail::WIDTH;
         return pane.child(voice_channel::view(s, client, channel, width, p));
     }
     body = body.child(chat::view(s, client, channel, p));
-    body = if let Some(found) = &client.search {
-        body.child(search::view(found, &s.images, p))
-    } else if let Some(pinned) = &client.snapshot.pins {
-        body.child(pins::view(pinned.as_deref(), client.online(), &s.images, p))
+    body = if let Some(results) = results {
+        body.child(results)
     } else if room >= ROOM_FOR_MEMBERS
+        && client.search.is_none()
+        && client.snapshot.pins.is_none()
         && s.settings.show_members
         && client.snapshot.members.count() > 0
     {

@@ -185,7 +185,7 @@ const APPEARANCE: [Toggle; 5] = [
     },
 ];
 
-const MESSAGES: [Toggle; 3] = [
+const MESSAGES: [Toggle; 4] = [
     Toggle {
         key: "reply-pings",
         title: "Mention people when you reply",
@@ -204,13 +204,19 @@ const MESSAGES: [Toggle; 3] = [
         detail: "Gives new attachments a random name. You can change it for each file before sending.",
         field: |s| &mut s.hide_file_names,
     },
+    Toggle {
+        key: "spellcheck",
+        title: "Check spelling",
+        detail: "Underlines misspelled words in red as you type. Right-click one for suggestions.",
+        field: |s| &mut s.spellcheck,
+    },
 ];
 
 const ACTIVITY: [Toggle; 2] = [
     Toggle {
         key: "share-games",
         title: "Share the game you're playing",
-        detail: "Shows the game on your profile while it runs.",
+        detail: "Shows the game on your profile. When off, Discidium still detects games locally.",
         field: |s| &mut s.share_games,
     },
     Toggle {
@@ -299,6 +305,36 @@ fn appearance(s: &State, p: &Palette) -> El {
         .child(toggles(s, &APPEARANCE, p))
 }
 
+fn messages(s: &State, p: &Palette) -> El {
+    let missing = s.settings.spellcheck && crate::spelling::needs_dictionary();
+    toggles(s, &MESSAGES, p).children(missing.then(|| dictionary_note(p)))
+}
+
+fn dictionary_note(p: &Palette) -> El {
+    row()
+        .key("needs-dictionary")
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .radius(8.0)
+        .fill(p.card)
+        .child(icon(&icons::ALERT, 18.0).color(p.muted))
+        .child(
+            text(
+                "There's no spelling dictionary for your language. Install one from your package \
+                 manager, such as hunspell-en-us, then restart Discidium.",
+            )
+            .font(SMALL)
+            .color(p.text)
+            .wrap()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0),
+        )
+}
+
 fn detail(label: &str, value: String, p: &Palette) -> El {
     row()
         .w_full()
@@ -377,7 +413,7 @@ pub fn view(s: &State, client: &ClientScreen, page: SettingsPage, p: &Palette) -
         SettingsPage::Profile => profile::view(s, client, p),
         SettingsPage::Appearance => appearance(s, p),
         SettingsPage::Startup => startup::view(s, client, p),
-        SettingsPage::Messages => toggles(s, &MESSAGES, p),
+        SettingsPage::Messages => messages(s, p),
         SettingsPage::Voice => voice::view(s, p),
         SettingsPage::Activity => toggles(s, &ACTIVITY, p),
         SettingsPage::Notifications => toggles(s, &NOTIFICATIONS, p),

@@ -35,6 +35,7 @@ use crate::markdown::Rendered;
 use crate::plugins::{FoundPlugin, Open, PluginAsk, Plugins};
 use crate::settings::{Settings, Store};
 use crate::snapshot::{self, Lightbox, Place, Snapshot};
+use crate::spelling::Spelling;
 use crate::switcher::{Errand, Switcher, Target};
 use crate::unsent::{Saved, Store as UnsentStore};
 use crate::{cookies, keychain, notify, web_app};
@@ -270,6 +271,9 @@ pub struct ClientScreen {
     last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
     pub draft: Draft,
     pub menu: Option<MessageId>,
+    pub message_text: Option<message_text::MessageText>,
+    pub translate_to: message_text::Language,
+    pub translations: std::collections::BTreeMap<MessageId, message_text::Inline>,
     hovered: Option<MessageId>,
     pub every_tool: bool,
     pub pointed_tool: Option<(MessageId, &'static str)>,
@@ -449,6 +453,8 @@ pub struct State {
     last_places: last_place::Saved,
     pub updating: updating::Updating,
     pub resizing: Option<u16>,
+    pub spelling: Spelling,
+    pub field_menu: field_menu::FieldMenu,
     goodbye: Option<mpsc::Sender<Infallible>>,
     goodbyes: mpsc::Receiver<Infallible>,
 }
@@ -481,6 +487,10 @@ impl State {
                 .map(FakeDiscord::pictures_url),
         );
         let settings = backend.settings.load();
+        for word in &settings.learned_words {
+            rune::spell::learn(word);
+        }
+        let spelling = Spelling::new(Arc::clone(&backend.wake));
         let plugins = plugins::set_up(&backend, transport.clone(), inbox_tx.clone());
         let open_plugin = plugins::opener(Arc::clone(&backend.plugins), backend.runtime.clone());
         let updating = updating::Updating::new(backend.updates.take());
@@ -551,6 +561,8 @@ impl State {
             last_places,
             updating,
             resizing: None,
+            spelling,
+            field_menu: field_menu::FieldMenu::default(),
             goodbye: Some(goodbye),
             goodbyes,
             conversations,
@@ -682,6 +694,8 @@ impl State {
         self.remember_places();
         self.close_audio_when_due(tx);
         changed |= self.updating.poll(tx);
+        changed |= self.spelling.answered();
+        self.finish_field_menu(tx);
         self.check_plugins_ahead();
         changed |= self.update_video(tx);
         changed |= self.follow_stage(tx);
@@ -693,7 +707,6 @@ impl State {
         }
         if let Screen::Client(client) = &self.screen
             && client.connection == ConnectionState::Connected
-            && self.settings.share_games
         {
             let backend = &self.backend;
             let transport = self.transport.as_ref();
@@ -764,6 +777,7 @@ impl State {
         if let Some(until) = client.snapshot.typing_expires {
             tx.wake_after(until.saturating_duration_since(Instant::now()));
         }
+        changed |= client.poll_message_text();
         changed |= client.follow_jump(tx);
         let now = unix_ms();
         changed |= client.tick_profile(own_game, now, tx);
@@ -1021,7 +1035,7 @@ impl State {
             Inbox::GameIcon { application, url } => self.images.game_icon_loaded(application, url),
             Inbox::GameList(games) => self.games.list_loaded(games),
             Inbox::RunningGame(game) => {
-                if self.games.observe(game, unix_ms()) {
+                if self.games.observe(game, unix_ms()) && self.settings.share_games {
                     self.report_presence();
                 }
             }
@@ -1385,6 +1399,9 @@ impl State {
             last_channels: std::collections::BTreeMap::new(),
             draft: Draft::Message,
             menu: None,
+            message_text: None,
+            translations: std::collections::BTreeMap::new(),
+            translate_to: message_text::language(&self.properties.system_locale),
             hovered: None,
             every_tool: false,
             pointed_tool: None,
@@ -1593,10 +1610,13 @@ impl ClientScreen {
         drop(cache);
         self.seen_version = Some(version);
         self.snapshot = snapshot;
+        self.check_message_text();
         self.images_due = true;
     }
 
     pub(super) fn leave_channel(&mut self) {
+        self.message_text = None;
+        self.translations.clear();
         self.keep_landing();
         self.returning = None;
         let Some(previous) = self.channel.take() else {
@@ -1916,6 +1936,7 @@ mod conversations;
 mod downloads;
 pub mod emoji;
 mod emoji_uses;
+pub mod field_menu;
 pub mod files;
 mod forms;
 pub mod group_edit;
@@ -1923,6 +1944,7 @@ pub mod groups;
 pub mod guilds;
 mod last_place;
 pub mod listening;
+pub mod message_text;
 mod messages;
 mod navigation;
 pub mod notes;

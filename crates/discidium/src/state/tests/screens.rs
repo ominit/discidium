@@ -432,9 +432,12 @@ fn your_own_profile_says_what_you_are_playing() {
     let me = client(&h).snapshot.me.as_ref().unwrap().id;
     h.change(|state| state.open_profile(me, Spot::default().into()));
     h.frames_until(|rt| rt.find("profile").is_some());
-    let shown = h.texts();
-    assert!(shown.iter().any(|text| text == "Playing"));
-    assert!(shown.iter().any(|text| text == "Test Game"));
+    let shown = h.rt.elements();
+    for label in ["Playing", "Test Game"] {
+        assert!(shown.iter().any(|e| {
+            !e.exiting && e.path.contains("profile/") && e.text.as_deref() == Some(label)
+        }));
+    }
 }
 
 #[test]

@@ -488,6 +488,9 @@ impl State {
         let Some(client) = self.client_mut() else {
             return false;
         };
+        if client.message_text.take().is_some() {
+            return true;
+        }
         if client.confirm.is_none()
             && (client.emoji.is_none() || client.poll.is_none())
             && client.put_down_poll()

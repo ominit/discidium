@@ -51,6 +51,7 @@
   };
 
   perSystem = {
+    dictionaryPath,
     lib,
     pkgs,
     runtimeLibraries,
@@ -69,7 +70,13 @@
       wayland
     ]);
 
+    _module.args.dictionaryPath = lib.makeSearchPath "share/hunspell" [
+      pkgs.hunspellDicts.en_US
+      pkgs.hunspellDicts.en_GB-ise
+    ];
+
     baseline.devShell.env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+      DICPATH = dictionaryPath;
       LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibraries;
     };
 

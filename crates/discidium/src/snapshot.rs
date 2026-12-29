@@ -152,7 +152,7 @@ pub struct ChannelItem {
     pub collapsed: bool,
     pub private: bool,
     pub tag: Option<ServerTag>,
-    pub detail: Option<String>,
+    pub detail: Option<StatusLine>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -758,10 +758,10 @@ fn dm_item(
         private: false,
         detail: match recipients.as_slice() {
             [only] => activity_line(cache, only.id),
-            _ => Some(match recipients.len() + 1 {
+            _ => Some(StatusLine::Words(match recipients.len() + 1 {
                 1 => "1 member".to_owned(),
                 count => format!("{count} members"),
-            }),
+            })),
         },
     }
 }
@@ -832,7 +832,7 @@ mod tail;
 #[cfg(test)]
 mod tests;
 
-pub use activity::{Doing, Playing, activity_line, playing};
+pub use activity::{Doing, Playing, StatusLine, activity_line, playing};
 pub use calls::{CallAction, CallMark, CallView};
 pub use components::{
     ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollAnswerItem, PollItem, votes,

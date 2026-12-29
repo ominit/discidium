@@ -185,6 +185,10 @@ fn row_at(s: &State, index: usize) -> El {
             allowed: client.session.kind() == discidium_core::AccountKind::User,
         },
         revealed: client.revealed.contains(&message.id),
+        translation: client
+            .translations
+            .get(&message.id)
+            .map(crate::state::message_text::Inline::line),
         sound: (
             s.listening
                 .now
@@ -244,6 +248,7 @@ fn row_at(s: &State, index: usize) -> El {
             ),
             (
                 view.revealed,
+                view.translation,
                 view.show_platforms,
                 view.role_colors,
                 view.media_links,

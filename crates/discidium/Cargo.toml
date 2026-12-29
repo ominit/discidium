@@ -28,6 +28,8 @@ discidium-video = { workspace = true }
 discidium-who-reacted = { workspace = true }
 emojis = { workspace = true }
 fastrand = { workspace = true }
+form_urlencoded = { workspace = true }
+http-body-util = { workspace = true }
 jiff = { workspace = true }
 qrcodegen = { workspace = true }
 rune = { workspace = true }

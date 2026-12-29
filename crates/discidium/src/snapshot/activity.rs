@@ -33,6 +33,25 @@ pub struct Playing {
     pub track: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusLine {
+    Words(String),
+    Game { emoji: Option<String>, name: String },
+}
+
+impl StatusLine {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Words(words) => words.clone(),
+            Self::Game { emoji: None, name } => format!("Playing {name}"),
+            Self::Game {
+                emoji: Some(emoji),
+                name,
+            } => format!("{emoji} Playing {name}"),
+        }
+    }
+}
+
 impl Playing {
     pub fn game(game: &discidium_core::Game, since_ms: u64) -> Self {
         Self {
@@ -77,7 +96,7 @@ pub fn custom_status(cache: &Cache, user: UserId) -> Option<String> {
         .activities
         .iter()
         .find(|activity| kind(activity) == Some(CUSTOM))
-        .and_then(line)
+        .and_then(custom_line)
 }
 
 fn words<'a>(activity: &'a Value, name: &str) -> Option<&'a str> {
@@ -143,22 +162,28 @@ fn picture(asset: &str, application: Option<Id<Application>>) -> Option<String> 
     ))
 }
 
-pub fn activity_line(cache: &Cache, user: UserId) -> Option<String> {
+pub fn activity_line(cache: &Cache, user: UserId) -> Option<StatusLine> {
     summary(&cache.presence(user)?.activities)
 }
 
-fn summary(activities: &[Value]) -> Option<String> {
+fn summary(activities: &[Value]) -> Option<StatusLine> {
     let is_custom = |activity: &&Value| kind(activity) == Some(CUSTOM);
     let custom = activities.iter().find(is_custom);
-    let status = custom.and_then(line);
+    let status = custom.and_then(custom_line);
     let doing = activities
         .iter()
         .filter(|activity| !is_custom(activity))
         .find_map(line);
     let has_text = custom.is_some_and(|custom| words(custom, "state").is_some());
     match (status, doing) {
-        (Some(emoji), Some(doing)) if !has_text => Some(format!("{emoji} {doing}")),
-        (status, doing) => status.or(doing),
+        (Some(emoji), Some(doing)) if !has_text => Some(match doing {
+            StatusLine::Game { name, .. } => StatusLine::Game {
+                emoji: Some(emoji),
+                name,
+            },
+            StatusLine::Words(words) => StatusLine::Words(format!("{emoji} {words}")),
+        }),
+        (status, doing) => status.map(StatusLine::Words).or(doing),
     }
 }
 
@@ -177,30 +202,32 @@ fn kind(activity: &Value) -> Option<u64> {
     activity.get("type")?.as_u64()
 }
 
-fn line(activity: &Value) -> Option<String> {
-    let text = |name: &str| words(activity, name);
-    match kind(activity)? {
-        PLAYING => Some(format!("Playing {}", text("name")?)),
-        STREAMING => Some(format!(
-            "Streaming {}",
-            text("details").or_else(|| text("name"))?
-        )),
-        LISTENING => Some(format!("Listening to {}", text("name")?)),
-        WATCHING => Some(format!("Watching {}", text("name")?)),
-        COMPETING => Some(format!("Competing in {}", text("name")?)),
-        CUSTOM => {
-            let emoji = activity
-                .get("emoji")
-                .filter(|emoji| emoji.get("id").is_none_or(Value::is_null))
-                .and_then(|emoji| emoji.get("name"))
-                .and_then(Value::as_str);
-            match (emoji, text("state")) {
-                (Some(emoji), Some(state)) => Some(format!("{emoji} {state}")),
-                (Some(emoji), None) => Some(emoji.to_owned()),
-                (None, state) => state.map(str::to_owned),
-            }
+fn line(activity: &Value) -> Option<StatusLine> {
+    let name = words(activity, "name");
+    Some(StatusLine::Words(match doing(activity)? {
+        Doing::Playing => {
+            return Some(StatusLine::Game {
+                emoji: None,
+                name: name?.to_owned(),
+            });
         }
-        _ => None,
+        Doing::Streaming => format!("Streaming {}", words(activity, "details").or(name)?),
+        Doing::Listening => format!("Listening to {}", name?),
+        Doing::Watching => format!("Watching {}", name?),
+        Doing::Competing => format!("Competing in {}", name?),
+    }))
+}
+
+fn custom_line(activity: &Value) -> Option<String> {
+    let emoji = activity
+        .get("emoji")
+        .filter(|emoji| emoji.get("id").is_none_or(Value::is_null))
+        .and_then(|emoji| emoji.get("name"))
+        .and_then(Value::as_str);
+    match (emoji, words(activity, "state")) {
+        (Some(emoji), Some(state)) => Some(format!("{emoji} {state}")),
+        (Some(emoji), None) => Some(emoji.to_owned()),
+        (None, state) => state.map(str::to_owned),
     }
 }
 

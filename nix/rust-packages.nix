@@ -1,6 +1,7 @@
 {
   perSystem = {
     baseline,
+    dictionaryPath,
     lib,
     pkgs,
     runtimeLibraries,
@@ -14,6 +15,10 @@
       icon = "io.github.ominit.discidium";
       categories = ["Network" "InstantMessaging"];
     };
+    linuxWrapperArgs = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries} \
+      --suffix DICPATH : ${dictionaryPath}
+    '';
     discidium =
       pkgs.runCommand "discidium-${crate.version}" {
         nativeBuildInputs = [pkgs.makeBinaryWrapper];
@@ -22,9 +27,7 @@
       } ''
         mkdir -p "$out/bin"
         makeBinaryWrapper ${crate}/bin/discidium "$out/bin/discidium" \
-          --set-default SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${
-          lib.optionalString (runtimeLibraries != []) "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}"
-        }
+          --set-default SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${linuxWrapperArgs}
         install -Dm644 ${../crates/discidium/assets/icon/icon.svg} "$out/share/icons/hicolor/scalable/apps/io.github.ominit.discidium.svg"
         ln -s ${desktopItem}/share/applications "$out/share/applications"
       '';

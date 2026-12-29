@@ -27,10 +27,12 @@ fn pin(item: &PinItem, images: &Images, p: &Palette) -> El {
         .child(small_rendered(&item.content, images, p))
 }
 
+pub(super) const WIDTH: f32 = 340.0;
+
 pub fn view(pins: Option<&[PinItem]>, online: bool, images: &Images, p: &Palette) -> El {
     let panel = col()
         .key("pins")
-        .w(340.0)
+        .w(WIDTH)
         .h_full()
         .min_h(0.0)
         .fill(p.sidebar)

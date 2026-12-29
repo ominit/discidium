@@ -1,4 +1,7 @@
+use discidium_core::model::{ClientStatus, UserId};
+
 use super::*;
+use crate::snapshot::Platform;
 
 fn has_text(rt: &Runtime<State>, wanted: &str) -> bool {
     rt.elements()
@@ -189,6 +192,17 @@ fn dm_with_devices(devices: serde_json::Value, activities: serde_json::Value) ->
     let mut h = Harness::demo();
     h.frames_until(|rt| rt.find("friend-1001").is_some());
     h.change(|state| state.change_settings(|settings| settings.platform_indicators = true));
+    let sent: ClientStatus = serde_json::from_value(devices.clone()).unwrap();
+    let sent = [
+        (Platform::Desktop, sent.desktop),
+        (Platform::Mobile, sent.mobile),
+        (Platform::Web, sent.web),
+        (Platform::Console, sent.embedded),
+    ];
+    let game = activities[0]["name"]
+        .as_str()
+        .filter(|_| activities[0]["type"] == 0)
+        .map(str::to_owned);
     h.state().backend.replay.as_ref().unwrap().dispatch(
         "PRESENCE_UPDATE",
         json!({
@@ -196,7 +210,17 @@ fn dm_with_devices(devices: serde_json::Value, activities: serde_json::Value) ->
             "client_status": devices, "activities": activities,
         }),
     );
-    h.frames_until(|rt| !in_dm(rt, is_device).is_empty());
+    h.frames_until(|rt| {
+        let friends = &rt.state.client().unwrap().snapshot.friends;
+        friends.iter().any(|friend| {
+            let shown = sent
+                .iter()
+                .filter_map(|(platform, status)| Some((*platform, (*status)?)));
+            friend.id == UserId::new(1001)
+                && friend.platforms.iter().eq(shown)
+                && friend.playing.as_ref().map(|playing| &playing.name) == game.as_ref()
+        })
+    });
     h.rt.frame(0.5);
     h
 }
@@ -278,6 +302,86 @@ fn many_devices_share_the_dm_name_line_above_the_activity() {
     assert!(activity[1] >= name[1] + name[3]);
     assert_eq!(activity[0], name[0]);
     dm_text(&h, "RUST");
+}
+
+#[track_caller]
+fn check_game_line(rt: &Runtime<State>, row: &str, emoji: Option<&str>) {
+    let elements: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.contains(row))
+        .collect();
+    let label = emoji.map_or_else(
+        || "Playing Celeste".to_owned(),
+        |emoji| format!("{emoji} Playing Celeste"),
+    );
+    let line = elements
+        .iter()
+        .find(|e| e.accessible_name.as_deref() == Some(label.as_str()))
+        .unwrap_or_else(|| panic!("nothing in {row} is named {label}"));
+    let inside: Vec<_> = elements
+        .iter()
+        .filter(|e| e.path != line.path && e.path.starts_with(&line.path))
+        .collect();
+    let words: Vec<_> = inside.iter().filter_map(|e| e.text.as_deref()).collect();
+    assert_eq!(
+        words,
+        emoji.into_iter().chain(["Celeste"]).collect::<Vec<_>>()
+    );
+    let glyph = inside.iter().find(|e| e.role == "icon").unwrap();
+    let name = inside
+        .iter()
+        .find(|e| e.text.as_deref() == Some("Celeste"))
+        .unwrap();
+    assert!(glyph.visible[2] >= 14.0, "{:?}", glyph.visible);
+    assert!(glyph.rect[0] + glyph.rect[2] <= name.rect[0]);
+    assert!((middle(glyph.rect) - middle(name.rect)).abs() <= 1.0);
+    assert!(name.visible[2] > 0.0 && name.visible[3] == name.rect[3]);
+}
+
+#[test]
+fn a_game_shows_a_controller_and_its_name_in_every_list() {
+    let game = json!({"type": 0, "name": "Celeste"});
+    let mut h = dm_with_devices(json!({"desktop": "idle"}), json!([game]));
+    check_game_line(&h.rt, DM, None);
+    check_game_line(&h.rt, "friend-1001/", None);
+    let tree = h.rt.accessibility_tree();
+    let read: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label().or_else(|| node.value()))
+        .collect();
+    assert!(read.contains(&"Playing Celeste"), "{read:?}");
+    assert!(!read.contains(&"Celeste"), "{read:?}");
+
+    let leaf = json!({"type": 4, "name": "Custom Status", "emoji": {"name": "🍃"}});
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("member-1001").is_some());
+    check_game_line(&h.rt, "member-1001/", None);
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "PRESENCE_UPDATE",
+        json!({"user": {"id": "1001"}, "status": "online", "activities": [leaf, game]}),
+    );
+    h.frames_until(|rt| has_text(rt, "🍃 Playing Celeste"));
+    h.rt.frame(0.5);
+    check_game_line(&h.rt, "member-1001/", Some("🍃"));
+}
+
+#[test]
+fn a_custom_status_that_mentions_a_game_gets_no_controller() {
+    let h = dm_with_devices(
+        json!({"desktop": "idle"}),
+        json!([{"type": 4, "name": "Custom Status", "state": "Playing Celeste"}]),
+    );
+    for row in [DM, "friend-1001/"] {
+        let line = h.rt.elements().into_iter().find(|e| {
+            !e.exiting && e.path.contains(row) && e.text.as_deref() == Some("Playing Celeste")
+        });
+        let line = line.unwrap();
+        assert!(!h.rt.elements().iter().any(|e| {
+            e.role == "icon" && e.path != line.path && e.path.starts_with(&line.path)
+        }));
+    }
 }
 
 #[test]

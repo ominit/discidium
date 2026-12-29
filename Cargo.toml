@@ -165,6 +165,7 @@ ecow = "0.3.1"
 emojis = "0.9.1"
 fastrand = "2.5.0"
 flate2 = "1.1.11"
+form_urlencoded = "1.2.3"
 futures-util = { features = ["sink"], version = "0.3.34" }
 getrandom = { features = ["sys_rng"], version = "0.4.3" }
 http-body-util = "0.1.4"

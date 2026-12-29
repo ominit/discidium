@@ -21,7 +21,7 @@ pub enum MemberRow {
         avatar: Option<String>,
         color: Option<u32>,
         tag: Option<ServerTag>,
-        activity: Option<String>,
+        activity: Option<StatusLine>,
         owner: bool,
         bot: bool,
     },

@@ -1581,6 +1581,8 @@ dependencies = [
  "discidium-who-reacted",
  "emojis",
  "fastrand",
+ "form_urlencoded",
+ "http-body-util",
  "jiff",
  "objc2-core-graphics",
  "qrcodegen",

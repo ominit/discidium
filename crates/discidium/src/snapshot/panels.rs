@@ -20,7 +20,7 @@ pub struct FriendItem {
     pub platforms: Platforms,
     pub tag: Option<ServerTag>,
     pub playing: Option<Playing>,
-    pub activity: Option<String>,
+    pub activity: Option<StatusLine>,
     pub kind: RelationshipKind,
 }
 

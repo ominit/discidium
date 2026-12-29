@@ -25,6 +25,7 @@ mod settings;
 mod setup;
 mod shortcodes;
 mod snapshot;
+mod spelling;
 mod state;
 mod submenus;
 mod switcher;
@@ -178,4 +179,5 @@ fn window() -> App<State> {
     App::new(spec)
         .titlebar(view::title_bar::frame())
         .on_modifiers(|state: &mut State, mods, tx| state.hold_shift(mods.shift, tx))
+        .on_field_menu(State::open_field_menu)
 }

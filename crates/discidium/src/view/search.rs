@@ -29,6 +29,8 @@ fn hit(item: &SearchHit, images: &Images, p: &Palette) -> El {
         .child(small_rendered(&item.content, images, p))
 }
 
+pub(super) const WIDTH: f32 = 380.0;
+
 pub fn view(search: &Search, images: &Images, p: &Palette) -> El {
     let mentions = search.scope == SearchScope::Mentions;
     let title = match &search.results {
@@ -40,7 +42,7 @@ pub fn view(search: &Search, images: &Images, p: &Palette) -> El {
     };
     let panel = col()
         .key("search-panel")
-        .w(380.0)
+        .w(WIDTH)
         .h_full()
         .min_h(0.0)
         .fill(p.sidebar)

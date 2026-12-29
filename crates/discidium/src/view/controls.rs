@@ -11,12 +11,14 @@ use crate::state::{Spot, State};
 
 mod mention;
 mod status;
+mod status_line;
 mod submenu;
 
 pub(super) use mention::{mention, with_mentions};
 pub(super) use status::{
     minimum_device_room, platform_badges, platform_badges_within, status_glyph,
 };
+pub(super) use status_line::status_line;
 pub(super) use submenu::Branch;
 
 const LIST_FADE: f32 = 24.0;

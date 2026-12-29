@@ -11,12 +11,14 @@ mod call_screen;
 mod calls;
 mod channels;
 mod chat_images;
+mod game_dock;
 mod guilds;
 mod images;
 mod last_place;
 mod login;
 mod members;
 mod mentions;
+mod message_text;
 mod microphone_test;
 mod offline;
 mod people;
@@ -34,6 +36,7 @@ mod rejoin;
 mod screens;
 mod servers;
 mod sound;
+mod spelling;
 mod unsent;
 mod updating;
 mod user_card;
@@ -450,82 +453,6 @@ fn right_click_opens_message_actions() {
     assert!(h.rt.find("msg-3002").is_some());
     h.click("confirm-yes");
     h.frames_until(|rt| rt.find("msg-3002").is_none());
-}
-
-#[test]
-fn shares_the_running_game_until_turned_off() {
-    let executables: Vec<serde_json::Value> = ["linux", "darwin", "win32"]
-        .iter()
-        .map(|os| json!({"name": "test-game", "os": os}))
-        .collect();
-    let mut recording = Recording::demo();
-    recording.entries.push(discidium_replay::Entry::Http {
-        method: "GET".to_owned(),
-        path: "/detectables/games-v1.json".to_owned(),
-        request: None,
-        status: 200,
-        response: serde_json::json!([{
-            "id": "77", "name": "Test Game",
-            "executables": executables,
-        }]),
-    });
-    let mut h = Harness::with(recording);
-    h.change(|s| s.backend.detect_game = |games| games.first().cloned());
-    let playing = |rt: &Runtime<State>, wanted: bool| {
-        rt.state.backend.replay.as_ref().is_some_and(|fake| {
-            fake.sent()
-                .iter()
-                .rev()
-                .find(|payload| payload["op"] == 3)
-                .is_some_and(|presence| {
-                    let shared = presence["d"]["activities"]
-                        .as_array()
-                        .is_some_and(|activities| {
-                            activities
-                                .iter()
-                                .any(|activity| activity["name"] == "Test Game")
-                        });
-                    shared == wanted
-                })
-        })
-    };
-    let wait = |h: &mut Harness, wanted: bool| {
-        for _ in 0..500 {
-            h.rt.frame(1.0 / 60.0);
-            if playing(&h.rt, wanted) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let presences: Vec<serde_json::Value> = h
-            .state()
-            .backend
-            .replay
-            .as_ref()
-            .map(|fake| {
-                fake.sent()
-                    .into_iter()
-                    .filter(|payload| payload["op"] == 3)
-                    .map(|payload| payload["d"]["activities"].clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        panic!(
-            "sharing never became {wanted}: playing {:?}, sharing {}, connection {:?}, presences {presences:?}",
-            h.state().games.playing(),
-            h.state().settings.share_games,
-            h.state().client().map(|client| client.connection.clone()),
-        );
-    };
-    wait(&mut h, true);
-    let (game, _) = h.state().games.playing().unwrap();
-    assert_eq!(game.name, "Test Game");
-    assert!(h.rt.find("game-activity").is_none());
-    h.change(|state| state.change_settings(|settings| settings.game_button = true));
-    h.click("open-settings");
-    h.click("close-settings");
-    h.click("game-activity");
-    wait(&mut h, false);
 }
 
 #[test]
@@ -1057,6 +984,17 @@ fn clicking_a_reply_jumps_to_the_original() {
         }),
     );
     h.frames_until(|rt| rt.find("reply-to-3100").is_some());
+    h.point_at("reply-to-3100");
+    let [_, y, _, height] = area(&h, "toolbar-3100").unwrap();
+    let [_, preview, ..] = area(&h, "reply-to-3100").unwrap();
+    assert!(
+        y + height <= preview,
+        "toolbar {y}+{height} covers reply at {preview}"
+    );
+    let clipboard = rune::clipboard::memory();
+    h.rt.use_clipboard(&clipboard);
+    h.click("quick-raw-3100");
+    assert_eq!(clipboard.text().unwrap().as_str(), "agreed");
     h.click("reply-to-3100");
     h.frames_until(|rt| {
         rt.state

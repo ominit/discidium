@@ -1,10 +1,11 @@
-use discidium_core::ConnectionState;
+mod dock;
+
 use discidium_core::model::{ChannelId, Permissions, ServerTag};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{
     Face, face, icon_button, minimum_device_room, platform_badges_within, server_tag, side_list,
-    tag, talking_ring,
+    status_line, tag, talking_ring,
 };
 use super::title_bar::HEIGHT;
 use super::{avatar, badge, rail};
@@ -12,15 +13,13 @@ use crate::icons;
 use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
 use crate::snapshot::{CallMark, ChannelItem, ChannelLook, Place, VoiceUser};
-use crate::state::stage::Spotted;
-use crate::state::{ClientScreen, ContextTarget, Popover, Pressed, SettingsPage, Spot, State};
+use crate::state::{ClientScreen, ContextTarget, Pressed, Spot, State};
 
 pub(super) const PANEL: f32 = 56.0;
-const TOOL: f32 = 32.0;
 
 const NARROWEST: f32 = 180.0;
 const WIDEST: f32 = 480.0;
-const ROOM_FOR_CHAT: f32 = 400.0;
+pub(super) const ROOM_FOR_CHAT: f32 = 400.0;
 const GRIP: f32 = 6.0;
 const TITLE_GAP: f32 = 6.0;
 const MARK_GAP: f32 = 6.0;
@@ -53,35 +52,27 @@ pub(super) fn grip(s: &State, window: f32, p: &Palette) -> El {
         }))
 }
 
-pub(super) fn view(s: &State, client: &ClientScreen, window: f32, p: &Palette) -> El {
+pub(super) fn view(
+    s: &State,
+    client: &ClientScreen,
+    window: f32,
+    results: Option<El>,
+    p: &Palette,
+) -> El {
     let width = width(s, window);
+    let list = row().w_full().grow(1.0).shrink().min_h(0.0);
     col()
         .key("left")
         .w(rail::WIDTH + width)
         .h_full()
         .min_h(0.0)
-        .child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
+        .child(match results {
+            Some(panel) => list.child(panel.w_full()),
+            None => list
                 .child(rail::view(client, &s.images, p))
                 .child(channels(s, client, width, p)),
-        )
-        .child(
-            col().key("dock").w_full().px(8.0).pb(8.0).child(
-                col()
-                    .key("user-panel")
-                    .w_full()
-                    .radius(10.0)
-                    .clip_rounded(10.0)
-                    .fill(p.dock)
-                    .border(1.0, p.separator)
-                    .children(super::voice_panel::view(s, p))
-                    .child(user_panel(s, client, p).key("panel-line")),
-            ),
-        )
+        })
+        .child(dock::view(s, client, p))
 }
 
 fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
@@ -478,14 +469,10 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
             p,
         ))
         .children(tag.map(|tag| server_tag(tag, images, p)));
-    let detail = item.detail.as_ref().map(|detail| {
-        text(detail.as_str())
-            .font(TIME)
-            .color(p.faint)
-            .truncate()
-            .shrink()
-            .min_w(0.0)
-    });
+    let detail = item
+        .detail
+        .as_ref()
+        .map(|detail| status_line(detail, TIME, p.faint));
     let names = col()
         .grow(1.0)
         .shrink()
@@ -691,109 +678,4 @@ fn voice_row(
         line = line.child(icon(&icons::DEAFENED, 14.0).color(p.faint));
     }
     line
-}
-
-pub(super) fn own_activity(s: &State, client: &ClientScreen) -> Option<String> {
-    match s.games.playing() {
-        Some((game, _)) if s.settings.share_games => Some(format!("Playing {}", game.name)),
-        Some(_) | None => client.snapshot.custom_status.clone(),
-    }
-}
-
-fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    let (name, initials, seed) = client.snapshot.me.as_ref().map_or_else(
-        || ("Connecting".to_owned(), String::new(), 0),
-        |me| (me.name.clone(), me.initials.clone(), me.id.get()),
-    );
-    let status = client.session.presence().status;
-    let detail = match &client.connection {
-        ConnectionState::Connecting => "Connecting".to_owned(),
-        ConnectionState::Connected => own_activity(s, client)
-            .unwrap_or_else(|| crate::format::status_label(status).to_owned()),
-        ConnectionState::Reconnecting { .. } => "Reconnecting".to_owned(),
-        ConnectionState::Failed { reason } => reason.clone(),
-    };
-    let image = client
-        .snapshot
-        .me
-        .as_ref()
-        .and_then(|me| me.avatar.as_deref())
-        .and_then(|url| s.images.get(url));
-    let me = row()
-        .key("status-picker")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(42.0)
-        .px(4.0)
-        .gap(8.0)
-        .center_y()
-        .radius(8.0)
-        .hover(p.hover)
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label("Your account")
-        .focusable(true)
-        .on_press(|s: &mut State| s.toggle_user_card())
-        .child(face(
-            &Face {
-                initials: &initials,
-                seed,
-                image,
-                status: Some(status),
-            },
-            32.0,
-            p.dock,
-            p,
-        ))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(text(name).font(SMALL_STRONG).color(p.heading).truncate())
-                .child(
-                    text(detail)
-                        .key("connection")
-                        .font(TIME)
-                        .color(p.muted)
-                        .truncate(),
-                ),
-        );
-    let pinned = s.call_screen.ping == Popover::Open;
-    let sharing = s.settings.share_games;
-    let game = icon_button(
-        "game-activity",
-        if sharing {
-            "Sharing your game activity"
-        } else {
-            "Not sharing your game activity"
-        },
-        if sharing {
-            &icons::CONSOLE
-        } else {
-            &icons::CONSOLE_OFF
-        },
-        TOOL,
-        p,
-    )
-    .role("switch")
-    .checked(sharing)
-    .on_press(|s: &mut State| {
-        s.change_settings(|settings| settings.share_games = !settings.share_games)
-    });
-    row()
-        .w_full()
-        .h(PANEL)
-        .px(6.0)
-        .gap(2.0)
-        .center_y()
-        .child(me)
-        .children(s.settings.game_button.then_some(game))
-        .child(super::call::microphone(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
-        .child(super::call::headphones(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
-        .child(
-            icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
-                .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
-        )
 }

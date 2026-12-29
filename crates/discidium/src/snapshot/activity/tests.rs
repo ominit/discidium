@@ -1,10 +1,10 @@
 use serde_json::json;
 
-use super::{line, played, summary};
+use super::{StatusLine, played, summary};
 
 #[test]
 fn describes_what_someone_is_doing() {
-    let shown = |activity: serde_json::Value| line(&activity);
+    let shown = |activity| summary(&[activity]).map(|line| line.label());
     assert_eq!(
         shown(json!({"type": 0, "name": "Celeste"})).as_deref(),
         Some("Playing Celeste")
@@ -97,7 +97,7 @@ fn only_real_spotify_songs_get_a_link() {
 #[test]
 fn a_status_without_words_does_not_hide_the_game() {
     let game = json!({"type": 0, "name": "Celeste"});
-    let shown = |status: serde_json::Value| summary(&[status, game.clone()]);
+    let shown = |status| summary(&[status, game.clone()]).map(|line| line.label());
     assert_eq!(
         shown(json!({"type": 4, "emoji": {"name": "leaf", "id": "7"}})).as_deref(),
         Some("Playing Celeste")
@@ -111,9 +111,33 @@ fn a_status_without_words_does_not_hide_the_game() {
         Some("reading")
     );
     assert_eq!(
-        summary(&[json!({"type": 4, "emoji": {"name": "🍃"}})]).as_deref(),
-        Some("🍃")
+        summary(&[json!({"type": 4, "emoji": {"name": "🍃"}})]),
+        Some(StatusLine::Words("🍃".to_owned()))
     );
+}
+
+#[test]
+fn only_games_are_marked_as_games() {
+    let game = json!({"type": 0, "name": "Celeste"});
+    let marked = |emoji: Option<&str>| {
+        Some(StatusLine::Game {
+            emoji: emoji.map(str::to_owned),
+            name: "Celeste".to_owned(),
+        })
+    };
+    let leaf = json!({"type": 4, "emoji": {"name": "🍃"}});
+    assert_eq!(summary(std::slice::from_ref(&game)), marked(None));
+    assert_eq!(summary(&[leaf.clone(), game.clone()]), marked(Some("🍃")));
+    let words = |activities: &[serde_json::Value]| match summary(activities) {
+        Some(StatusLine::Words(words)) => words,
+        other => panic!("{other:?} is not plain words"),
+    };
+    let music = json!({"type": 2, "name": "Spotify"});
+    assert_eq!(words(&[leaf, music]), "🍃 Listening to Spotify");
+    let typed = json!({"type": 4, "state": "Playing Celeste"});
+    assert_eq!(words(&[typed, game]), "Playing Celeste");
+    let stream = json!({"type": 1, "details": "Speedrun"});
+    assert_eq!(words(&[stream]), "Streaming Speedrun");
 }
 
 #[test]

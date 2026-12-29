@@ -4,13 +4,13 @@ use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text, text_inp
 use super::artwork;
 use super::controls::{
     Face, Tone, button, divider, empty, face, icon_button, note, platform_badges, section,
-    server_tag, strong, with_scroll_bar,
+    server_tag, status_line, strong, with_scroll_bar,
 };
 use crate::format::elapsed;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
-use crate::snapshot::{FriendItem, FriendsTab, Playing};
+use crate::snapshot::{FriendItem, FriendsTab, Playing, StatusLine};
 use crate::state::{ClientScreen, ContextTarget, Pressed, Spot, State, unix_ms};
 
 fn tab(label: &str, count: usize, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
@@ -65,15 +65,14 @@ fn friend_row(
 ) -> El {
     let id = friend.id;
     let subtitle = match friend.kind {
-        RelationshipKind::Incoming => "Wants to be your friend".to_owned(),
-        RelationshipKind::Outgoing => "Friend request sent".to_owned(),
+        RelationshipKind::Incoming => StatusLine::Words("Wants to be your friend".to_owned()),
+        RelationshipKind::Outgoing => StatusLine::Words("Friend request sent".to_owned()),
         RelationshipKind::Friend
         | RelationshipKind::None
         | RelationshipKind::Blocked
-        | RelationshipKind::Unknown(_) => friend
-            .activity
-            .clone()
-            .unwrap_or_else(|| crate::format::status_label(friend.status).to_owned()),
+        | RelationshipKind::Unknown(_) => friend.activity.clone().unwrap_or_else(|| {
+            StatusLine::Words(crate::format::status_label(friend.status).to_owned())
+        }),
     };
     let actions = match friend.kind {
         RelationshipKind::Incoming => row()
@@ -170,7 +169,7 @@ fn friend_row(
                                 .group_opacity(0.0, 1.0),
                         ),
                 )
-                .child(text(subtitle).font(SMALL).color(p.muted).truncate()),
+                .child(status_line(&subtitle, SMALL, p.muted)),
         )
         .child(actions.gap(4.0));
     col()

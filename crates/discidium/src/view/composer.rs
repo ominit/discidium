@@ -347,15 +347,26 @@ pub(super) fn staged_files(s: &State, files: &[StagedFile], p: &Palette) -> Opti
     })
 }
 
-pub(super) const FIELD: &str = "composer";
+pub const FIELD: &str = "composer";
 
 fn input(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
+    let spellcheck = s.settings.spellcheck;
+    let unchecked = if spellcheck {
+        s.spelling.unchecked(&client.composer.text)
+    } else {
+        Vec::new()
+    };
     let field = text_input(&client.composer, BODY)
         .key(FIELD)
         .label(channel.placeholder.clone())
         .placeholder(channel.placeholder.as_str(), p.faint)
         .color(p.text)
         .w_full()
+        .spellcheck(spellcheck)
+        .spellcheck_skip(unchecked)
+        .on_spellcheck(spellcheck, |s: &mut State, on, _tx: &mut Tx| {
+            s.change_settings(|settings| settings.spellcheck = on);
+        })
         .on_edit(|s: &mut State| s.composer_field())
         .on_input_change(|s: &mut State, _tx: &mut Tx| s.composer_changed())
         .on_input_paste(

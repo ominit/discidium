@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use directories::ProjectDirs;
@@ -120,6 +120,8 @@ pub struct Settings {
     pub typing_button: bool,
     pub silent_typing: bool,
     pub hide_file_names: bool,
+    pub spellcheck: bool,
+    pub learned_words: BTreeSet<String>,
     pub share_games: bool,
     pub game_button: bool,
     pub picker: crate::emoji::Habits,
@@ -146,6 +148,8 @@ impl Default for Settings {
             typing_button: false,
             silent_typing: false,
             hide_file_names: false,
+            spellcheck: true,
+            learned_words: BTreeSet::new(),
             share_games: true,
             game_button: false,
             picker: crate::emoji::Habits::default(),
