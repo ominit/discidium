@@ -3,7 +3,7 @@ use std::hint::black_box;
 use baseline_perf::section;
 use discidium_core::Cache;
 use discidium_core::model::gateway::{Event, Payload};
-use discidium_core::model::{ChannelId, GuildId, Message, MessageId};
+use discidium_core::model::{ChannelId, GuildId, ListItem, Message, MessageId, UserId};
 use serde_json::{Value, json};
 
 fn dispatch(cache: &mut Cache, frame: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -244,4 +244,53 @@ fn receive_messages_at_capacity() {
             .map(|entry| entry.message.id.get())
             .eq(1001..=3000)
     );
+}
+
+#[test]
+fn update_members_in_a_large_server() {
+    let mut cache = Cache::default();
+    dispatch(&mut cache, &writing_server()).unwrap();
+    let member = |i: u32, game: u32| {
+        json!({"member": {
+            "user": {"id": (1000 + i).to_string(), "username": format!("member{i}")},
+            "presence": {"status": "online", "client_status": {"desktop": "online"},
+                "activities": [{"type": 0, "name": format!("Game {game}")}]}
+        }})
+    };
+    let update = |seq: u32, op: Value| {
+        json!({
+            "op": 0, "s": seq, "t": "GUILD_MEMBER_LIST_UPDATE",
+            "d": {"guild_id": "100", "id": "everyone", "online_count": 50_000,
+                "member_count": 300_000, "groups": [{"id":"online","count":50_000}], "ops": [op]}
+        })
+        .to_string()
+    };
+    let mut rows = vec![json!({"group":{"id":"online"}})];
+    rows.extend((1..100).map(|i| member(i, 0)));
+    dispatch(
+        &mut cache,
+        &update(2, json!({"op":"SYNC","range":[0,99],"items":rows})),
+    )
+    .unwrap();
+    let frames: Vec<_> = (1..=300)
+        .map(|i| {
+            let index = 1 + i % 99;
+            update(
+                i + 2,
+                json!({"op":"UPDATE","index":index,"item":member(index, i)}),
+            )
+        })
+        .collect();
+
+    section(|| {
+        for frame in &frames {
+            dispatch(&mut cache, frame).unwrap();
+        }
+    });
+    let list = cache.member_rows(GuildId::new(100));
+    assert_eq!(list.len(), 50_001);
+    assert!(matches!(&list[0], Some(ListItem::Group(group)) if group.count == 50_000));
+    assert!(list[100].is_none());
+    let last = cache.presence(UserId::new(1004)).unwrap();
+    assert_eq!(last.activities[0]["name"], "Game 300");
 }

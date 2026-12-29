@@ -12,8 +12,10 @@ const ME: UserId = UserId::new(1000);
 const GUILD: GuildId = GuildId::new(2000);
 
 fn load(cache: &mut Cache, user: UserId, profile: serde_json::Value) {
-    cache.start_profile(user, Some(GUILD), Instant::now());
-    cache.set_profile(user, Some(GUILD), serde_json::from_value(profile).unwrap());
+    let asked = Instant::now();
+    cache.start_profile(user, Some(GUILD), asked);
+    let profile = serde_json::from_value(profile).unwrap();
+    cache.set_profile(user, Some(GUILD), profile, asked);
 }
 
 fn shown(cache: &Cache, user: UserId) -> ProfileView {

@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{line, played};
+use super::{line, played, summary};
 
 #[test]
 fn describes_what_someone_is_doing() {
@@ -92,4 +92,56 @@ fn only_real_spotify_songs_get_a_link() {
     assert_eq!(track("3nIghtDr1veC0mp1lers22", "other:1"), None);
     assert_eq!(track("../../evil?a=bcdefghijk", "spotify:1"), None);
     assert_eq!(track("short", "spotify:1"), None);
+}
+
+#[test]
+fn a_status_without_words_does_not_hide_the_game() {
+    let game = json!({"type": 0, "name": "Celeste"});
+    let shown = |status: serde_json::Value| summary(&[status, game.clone()]);
+    assert_eq!(
+        shown(json!({"type": 4, "emoji": {"name": "leaf", "id": "7"}})).as_deref(),
+        Some("Playing Celeste")
+    );
+    assert_eq!(
+        shown(json!({"type": 4, "emoji": {"name": "🍃"}})).as_deref(),
+        Some("🍃 Playing Celeste")
+    );
+    assert_eq!(
+        shown(json!({"type": 4, "state": "reading"})).as_deref(),
+        Some("reading")
+    );
+    assert_eq!(
+        summary(&[json!({"type": 4, "emoji": {"name": "🍃"}})]).as_deref(),
+        Some("🍃")
+    );
+}
+
+#[test]
+fn game_icons_fill_in_only_when_the_activity_has_no_art() {
+    let game = |large: &str, small: &str| {
+        played(&json!({
+            "type": 0, "name": "Stack", "application_id": 42,
+            "assets": {"large_image": large, "small_image": small}
+        }))
+        .unwrap()
+    };
+    let both = game("123", "456");
+    assert_eq!(
+        both.image.as_deref(),
+        Some("https://cdn.discordapp.com/app-assets/42/123.png")
+    );
+    assert!(both.game_icon.is_none());
+    let small = game("missing", "456");
+    assert_eq!(
+        small.image.as_deref(),
+        Some("https://cdn.discordapp.com/app-assets/42/456.png")
+    );
+    assert!(small.game_icon.is_none());
+    assert_eq!(game("", "").game_icon.unwrap().get(), 42);
+    for activity in [
+        json!({"type": 0, "name": "Stack", "application_id": "0"}),
+        json!({"type": 2, "name": "Music", "application_id": "42"}),
+    ] {
+        assert!(played(&activity).unwrap().game_icon.is_none());
+    }
 }

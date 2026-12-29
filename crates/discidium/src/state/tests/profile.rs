@@ -398,3 +398,35 @@ fn a_bot_gets_the_card_without_friends_or_blocking() {
     assert!(h.rt.find("profile-block").is_none());
     assert!(h.rt.find("profile-unfriend").is_none());
 }
+
+#[test]
+fn the_card_is_full_from_the_first_frame_in_another_server() {
+    let mut h = members();
+    h.click("member-1001");
+    loaded(&mut h);
+    let before = h.state().client().unwrap().snapshot.profile.clone();
+    let before = before.unwrap();
+    h.change(|state| state.select_guild(GuildId::new(4000)));
+    h.frames_until(|rt| {
+        let client = rt.state.client().unwrap();
+        client.place == Place::Guild(GuildId::new(4000)) && client.profile.is_none()
+    });
+    let shown = h.change(|state| {
+        state.open_profile(ADA, Spot::default().into());
+        state.client().unwrap().snapshot.profile.clone().unwrap()
+    });
+    assert_eq!(shown.banner, before.banner);
+    assert_eq!(shown.bio, before.bio);
+    assert_eq!(shown.badges, before.badges);
+    assert_eq!(shown.mutual_friends, before.mutual_friends);
+    assert_ne!(shown.roles, before.roles, "roles belong to the server");
+    h.rt.frame(0.0);
+    for text in [
+        "she/her",
+        "3 mutual friends",
+        "2 mutual servers",
+        "About me",
+    ] {
+        assert!(has_text(&h, text), "{text} in {:?}", h.texts());
+    }
+}

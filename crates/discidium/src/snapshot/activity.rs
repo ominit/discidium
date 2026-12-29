@@ -1,5 +1,5 @@
 use discidium_core::Cache;
-use discidium_core::model::UserId;
+use discidium_core::model::{Application, Id, UserId};
 use serde_json::Value;
 
 const PLAYING: u64 = 0;
@@ -28,20 +28,26 @@ pub struct Playing {
     pub until_ms: Option<u64>,
     pub doing: Doing,
     pub image: Option<String>,
+    pub game_icon: Option<Id<Application>>,
     pub on_spotify: bool,
     pub track: Option<String>,
 }
 
 impl Playing {
-    pub const fn game(name: String, since_ms: u64) -> Self {
+    pub fn game(game: &discidium_core::Game, since_ms: u64) -> Self {
         Self {
-            name,
+            name: game.name.clone(),
             detail: None,
             state: None,
             since_ms: Some(since_ms),
             until_ms: None,
             doing: Doing::Playing,
             image: None,
+            game_icon: game
+                .application_id
+                .parse()
+                .ok()
+                .filter(|id: &Id<Application>| id.get() != 0),
             on_spotify: false,
             track: None,
         }
@@ -85,14 +91,21 @@ fn words<'a>(activity: &'a Value, name: &str) -> Option<&'a str> {
 fn played(activity: &Value) -> Option<Playing> {
     let doing = doing(activity)?;
     let on_spotify = doing == Doing::Listening && is_spotify(activity);
+    let application = number(activity, "/application_id")
+        .filter(|&id| id != 0)
+        .map(Id::new);
+    let image = ["/assets/large_image", "/assets/small_image"]
+        .into_iter()
+        .find_map(|field| picture(activity.pointer(field)?.as_str()?, application));
     Some(Playing {
         name: words(activity, "name")?.to_owned(),
         detail: words(activity, "details").map(str::to_owned),
         state: words(activity, "state").map(str::to_owned),
-        since_ms: timestamp(activity, "/timestamps/start"),
-        until_ms: timestamp(activity, "/timestamps/end"),
+        since_ms: number(activity, "/timestamps/start"),
+        until_ms: number(activity, "/timestamps/end"),
         doing,
-        image: picture(activity),
+        game_icon: application.filter(|_| doing == Doing::Playing && image.is_none()),
+        image,
         on_spotify,
         track: words(activity, "sync_id")
             .filter(|id| on_spotify && is_track(id))
@@ -100,7 +113,7 @@ fn played(activity: &Value) -> Option<Playing> {
     })
 }
 
-fn timestamp(activity: &Value, pointer: &str) -> Option<u64> {
+fn number(activity: &Value, pointer: &str) -> Option<u64> {
     let at = activity.pointer(pointer)?;
     at.as_u64().or_else(|| at.as_str()?.parse().ok())
 }
@@ -116,25 +129,37 @@ fn is_track(id: &str) -> bool {
     id.len() == SPOTIFY_ID && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-fn picture(activity: &Value) -> Option<String> {
-    let asset = activity
-        .pointer("/assets/large_image")
-        .and_then(Value::as_str)?;
+fn picture(asset: &str, application: Option<Id<Application>>) -> Option<String> {
     if let Some(path) = asset.strip_prefix("mp:") {
         return Some(format!("https://media.discordapp.net/{path}"));
     }
     if let Some(cover) = asset.strip_prefix("spotify:") {
         return Some(format!("https://i.scdn.co/image/{cover}"));
     }
-    let application = words(activity, "application_id")?;
-    asset
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| format!("https://cdn.discordapp.com/app-assets/{application}/{asset}.png"))
+    let application = application?;
+    let asset = asset.parse::<std::num::NonZeroU64>().ok()?;
+    Some(format!(
+        "https://cdn.discordapp.com/app-assets/{application}/{asset}.png"
+    ))
 }
 
 pub fn activity_line(cache: &Cache, user: UserId) -> Option<String> {
-    custom_status(cache, user).or_else(|| cache.presence(user)?.activities.iter().find_map(line))
+    summary(&cache.presence(user)?.activities)
+}
+
+fn summary(activities: &[Value]) -> Option<String> {
+    let is_custom = |activity: &&Value| kind(activity) == Some(CUSTOM);
+    let custom = activities.iter().find(is_custom);
+    let status = custom.and_then(line);
+    let doing = activities
+        .iter()
+        .filter(|activity| !is_custom(activity))
+        .find_map(line);
+    let has_text = custom.is_some_and(|custom| words(custom, "state").is_some());
+    match (status, doing) {
+        (Some(emoji), Some(doing)) if !has_text => Some(format!("{emoji} {doing}")),
+        (status, doing) => status.or(doing),
+    }
 }
 
 fn doing(activity: &Value) -> Option<Doing> {

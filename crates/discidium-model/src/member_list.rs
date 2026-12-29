@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::{GuildId, RoleId, Status, TimeOut, User};
+use crate::{ClientStatus, GuildId, RoleId, Status, TimeOut, User};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ListGroup {
@@ -12,6 +12,10 @@ pub struct ListGroup {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ListPresence {
     pub status: Status,
+    #[serde(default)]
+    pub client_status: ClientStatus,
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    pub activities: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

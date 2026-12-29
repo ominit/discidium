@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
+use discidium_core::model::{Application, Id};
 use discidium_core::net::Transport;
 use rune::Pixels;
 use rune::image::{Image, ImageCache, ImageLimits};
@@ -11,6 +12,7 @@ use tracing::debug;
 
 use crate::state::{Inbox, Wake};
 
+mod games;
 mod lottie;
 mod tint;
 pub use lottie::{Animations, FRAME};
@@ -26,6 +28,7 @@ pub struct Images {
     fetch: Option<Fetch>,
     cache: ImageCache,
     images: HashMap<String, Image>,
+    game_icons: HashMap<Id<Application>, Option<String>>,
     requested: HashMap<String, f32>,
     faces: HashMap<String, Option<Pixels>>,
     tints: HashMap<String, rune::Color>,
@@ -63,6 +66,7 @@ impl Images {
             fetch,
             cache: ImageCache::new(Arc::new(move || redraw())),
             images: HashMap::new(),
+            game_icons: HashMap::new(),
             requested: HashMap::new(),
             faces: HashMap::new(),
             tints: HashMap::new(),

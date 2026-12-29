@@ -105,3 +105,53 @@ fn a_gif_moves_opens_large_and_can_show_its_link() {
     assert!(open.image.url.contains("animated=true"), "{:?}", open.image);
     assert_eq!(open.original.as_deref(), Some(link));
 }
+
+#[test]
+fn game_icon_loads_on_view_and_is_reused_across_cards() {
+    use discidium_core::model::UserId;
+
+    let mut h = Harness::with_pictures();
+    h.frames_until(connected);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    let fake = h.state().backend.replay.as_ref().unwrap();
+    let path = "/applications/42/rpc";
+    let hash = "abcde0123456789fabcde0123456789f";
+    fake.respond("GET", path, 200, json!({"id":"42", "icon":hash}));
+    let game = json!({"name":"Stack", "type":0, "application_id":"42"});
+    fake.dispatch(
+        "PRESENCE_UPDATE",
+        json!({
+            "user":{"id":"1001"}, "guild_id":"2000", "status":"online", "activities":[game]
+        }),
+    );
+    let user = UserId::new(1001);
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .unwrap()
+            .session
+            .cache()
+            .presence(user)
+            .is_some_and(|presence| presence.activities.contains(&game))
+    });
+    assert!(posted(&h.rt, "GET", path).is_empty());
+
+    h.change(|s| s.open_profile(user, Spot::default().into()));
+    h.frames_until(|rt| rt.find("game-art-42").is_some());
+    assert_eq!(height(&h.rt, "game-art-42"), 60.0);
+    h.frames_until(|rt| rt.state.images.game_icon(Id::new(42)).is_some());
+    let url = format!("https://cdn.discordapp.com/app-icons/42/{hash}.png?size=128");
+    assert!(h.state().images.is_loaded(&url));
+    h.state().images.get(&url).unwrap().wait().unwrap();
+    assert_eq!(height(&h.rt, "game-art-42"), 60.0);
+    h.change(State::close_profile);
+    h.rt.frame(0.5);
+    h.click("home");
+    h.frames_until(|rt| rt.find("active-1001").is_some());
+    assert_eq!(height(&h.rt, "game-art-42"), 32.0);
+    let requests = h.state().backend.replay.as_ref().unwrap().requests();
+    let lookups: Vec<_> = requests.iter().filter(|r| r.path == path).collect();
+    assert_eq!(lookups.len(), 1);
+    assert!(lookups[0].authorization.is_none());
+}

@@ -63,7 +63,7 @@ fn describe_self(profile: &mut ProfileView, s: &State, client: &ClientScreen) {
         .games
         .playing()
         .filter(|_| s.settings.share_games)
-        .map(|(game, since)| Playing::game(game.name.clone(), since))
+        .map(|(game, since)| Playing::game(game, since))
         .into_iter()
         .collect();
 }

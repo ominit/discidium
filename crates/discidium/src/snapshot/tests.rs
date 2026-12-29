@@ -136,8 +136,8 @@ fn reports_where_people_are_online() {
     assert_eq!(ada.platforms, [Platform::Desktop]);
     let cache = demo::cache(&Recording::demo());
     assert_eq!(platforms(&cache, UserId::new(1002)), [Platform::Mobile]);
-    assert_eq!(platforms(&cache, UserId::new(1003)), [Platform::Web]);
-    assert!(platforms(&cache, UserId::new(1004)).is_empty());
+    assert_eq!(platforms(&cache, UserId::new(1004)), [Platform::Web]);
+    assert!(platforms(&cache, UserId::new(1003)).is_empty());
 }
 
 #[test]

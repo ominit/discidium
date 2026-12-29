@@ -1,6 +1,6 @@
-use rune::{Cursor, El, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, Tx, col, el, icon, row, text};
 
-use super::super::controls::open_url;
+use super::super::{artwork, controls::open_url};
 use crate::format::{call_time, stopwatch};
 use crate::icons;
 use crate::images::Images;
@@ -120,17 +120,14 @@ pub(super) fn view(index: usize, playing: &Playing, images: &Images, p: &Palette
         )))
         .children(lines.map(|line| text(line.to_owned()).font(SMALL).color(p.text).truncate()))
         .children(time(playing, p).map(|time| row().w_full().pt(3.0).child(time)));
-    let art = playing
-        .image
-        .as_deref()
-        .and_then(|url| images.get(url))
-        .map(|image| {
-            let art = el()
-                .size(ART, ART)
-                .radius(8.0)
-                .pixels_fit(image.pixels(), SurfaceFit::Fill);
-            opens(art, "activity-art", title, playing)
-        });
+    let art = (playing.image.is_some() || playing.game_icon.is_some()).then(|| {
+        opens(
+            artwork::cover(playing, images, ART, p),
+            "activity-art",
+            title,
+            playing,
+        )
+    });
     col()
         .key(format!("activity-{index}"))
         .w_full()

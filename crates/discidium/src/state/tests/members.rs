@@ -1,5 +1,11 @@
 use super::*;
 
+fn has_text(rt: &Runtime<State>, wanted: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|element| element.text.as_deref() == Some(wanted))
+}
+
 fn person(id: usize) -> serde_json::Value {
     json!({"member": {
         "user": {"id": id.to_string(), "username": format!("person{id}")},
@@ -57,4 +63,50 @@ fn scrolling_the_member_list_loads_the_people_there() {
     send(&h, 400);
     h.frames_until(|rt| rt.find("member-10455").is_some());
     assert!(h.rt.find("member-row-455").is_none());
+}
+
+#[test]
+fn the_member_list_shows_real_counts_and_games() {
+    let mut h = in_general();
+    let listed = |id: &str, status: &str, activities: serde_json::Value| {
+        json!({"member": {
+            "user": {"id": id, "username": format!("person{id}")},
+            "roles": [],
+            "presence": {
+                "user": {"id": id}, "status": status,
+                "client_status": {}, "activities": activities,
+            },
+        }})
+    };
+    let status = json!({"type": 4, "name": "Custom Status", "emoji": {"name": "leaf", "id": "77"}});
+    let send = |h: &Harness, ops: serde_json::Value| {
+        h.state().backend.replay.as_ref().unwrap().dispatch(
+            "GUILD_MEMBER_LIST_UPDATE",
+            json!({
+                "guild_id": "2000", "id": "everyone", "member_count": 3, "online_count": 1,
+                "groups": [{"id": "online", "count": 1}, {"id": "offline", "count": 2}],
+                "ops": ops,
+            }),
+        );
+    };
+    send(
+        &h,
+        json!([{"op": "SYNC", "range": [0, 99], "items": [
+            {"group": {"id": "online"}},
+            listed("1000", "dnd", json!([status])),
+            {"group": {"id": "offline"}},
+            listed("7001", "offline", json!([])),
+            listed("7002", "offline", json!([])),
+        ]}]),
+    );
+    h.frames_until(|rt| has_text(rt, "Offline — 2"));
+    assert!(has_text(&h.rt, "Online — 1"));
+    assert!(!has_text(&h.rt, "Playing Celeste"));
+
+    let game = json!({"type": 0, "name": "Celeste"});
+    send(
+        &h,
+        json!([{"op": "UPDATE", "index": 1, "item": listed("1000", "dnd", json!([status, game]))}]),
+    );
+    h.frames_until(|rt| has_text(rt, "Playing Celeste"));
 }

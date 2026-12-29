@@ -1,5 +1,6 @@
 use std::f32::consts::PI;
 
+use rune::image::Image;
 use rune::{Color, Cursor, El, SurfaceFit, col, el, icon, row, text};
 
 use super::super::controls::{server_tag, status_dot, tag};
@@ -226,12 +227,21 @@ pub(super) fn header(
         }))
 }
 
+pub(super) fn best_picture<'a>(profile: &ProfileView, images: &'a Images) -> Option<&'a Image> {
+    let loaded = |url: &Option<String>| images.get(url.as_deref()?);
+    let large = loaded(&profile.picture);
+    large
+        .filter(|image| image.is_ready())
+        .or_else(|| loaded(&profile.small_picture))
+        .or(large)
+}
+
 fn picture(profile: &ProfileView, stage: Stage, ring: Color, images: &Images, p: &Palette) -> El {
     let id = profile.id;
     let size = stage.picture();
     let edge = stage.ring();
     let outer = size + 2.0 * edge;
-    let image = profile.picture.as_deref().and_then(|url| images.get(url));
+    let image = best_picture(profile, images);
     let face = avatar(&profile.initials, id.get(), size, image);
     let mut framed = el().size(outer, outer).radius(outer / 2.0).fill(ring);
     framed = match stage {
@@ -548,3 +558,6 @@ pub(super) fn roles(profile: &ProfileView, most: Option<usize>, p: &Palette) -> 
                 .child(text(format!("+{hidden}")).font(SMALL_STRONG).color(p.muted))
         }))
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use discidium_model::{ChannelId, GuildId, MessageId};
+use discidium_model::{Application, ChannelId, GuildId, Id, MessageId};
 use serde::{Deserialize, Serialize};
 
 use crate::CheckMethod;
@@ -314,6 +314,9 @@ pub enum Endpoint {
         context: serde_json::Value,
     },
     CurrentApplication,
+    GetApplicationRpc {
+        application: Id<Application>,
+    },
     GetChannel {
         channel: ChannelId,
     },
@@ -409,6 +412,7 @@ impl Endpoint {
         match self {
             Self::CurrentUser
             | Self::CurrentApplication
+            | Self::GetApplicationRpc { .. }
             | Self::GetChannel { .. }
             | Self::GetCall { .. }
             | Self::GetSettingsProto { .. }
@@ -483,6 +487,7 @@ impl Endpoint {
         match self {
             Self::CurrentUser => "/users/@me".to_owned(),
             Self::CurrentApplication => "/applications/@me".to_owned(),
+            Self::GetApplicationRpc { application } => format!("/applications/{application}/rpc"),
             Self::GetChannel { channel } => format!("/channels/{channel}"),
             Self::GetMessages {
                 channel,
@@ -815,6 +820,7 @@ impl Endpoint {
             } => serde_json::to_string(body).map(Some),
             Self::CurrentUser
             | Self::CurrentApplication
+            | Self::GetApplicationRpc { .. }
             | Self::GetChannel { .. }
             | Self::GetSettingsProto { .. }
             | Self::GetMessages { .. }
@@ -862,6 +868,7 @@ impl Endpoint {
             Self::OpenDm { .. } => Some(serde_json::json!({})),
             Self::CurrentUser
             | Self::CurrentApplication
+            | Self::GetApplicationRpc { .. }
             | Self::GetChannel { .. }
             | Self::GetSettingsProto { .. }
             | Self::GetMessages { .. }

@@ -102,3 +102,53 @@ async fn a_bot_reads_the_plain_user_and_never_the_profile() {
     assert!(profile.accent_color().is_some());
     assert_eq!(asked(&fake, "GET", "/users/1001/profile"), 0);
 }
+
+async fn open(session: &Session, events: &mut UnboundedReceiver<ClientEvent>, guild: u64) {
+    session.load_profile(UserId::new(1001), Some(GuildId::new(guild)));
+    wait_for(events, |event| {
+        matches!(event, ClientEvent::ProfileLoaded { .. })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_second_server_shows_the_known_profile_while_it_asks_once() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    let (ada, other) = (UserId::new(1001), Some(GuildId::new(4000)));
+    open(&session, &mut events, 2000).await;
+    session.load_profile(ada, other);
+    let badges = session.cache().profile(ada, other).unwrap().badges.len();
+    assert_eq!(badges, 3);
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::ProfileLoaded { .. })
+    })
+    .await;
+    for guild in [2000, 4000, 2000] {
+        session.load_profile(ada, Some(GuildId::new(guild)));
+    }
+    session.load_profile(UserId::new(1002), None);
+    wait_for(
+        &mut events,
+        |event| matches!(event, ClientEvent::ProfileLoaded { user } if *user != ada),
+    )
+    .await;
+    assert_eq!(asked(&fake, "GET", "/users/1001/profile"), 2);
+}
+
+#[tokio::test]
+async fn a_profile_discord_refuses_to_show_is_forgotten() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    open(&session, &mut events, 2000).await;
+    let path = fake.requests().into_iter().map(|request| request.path);
+    let path = path.filter(|path| path.starts_with("/users/1001/profile"));
+    let path = path.last().unwrap().replace("2000", "4000");
+    let refusal = json!({"message": "Missing Access", "code": 50001});
+    fake.respond("GET", &path, 403, refusal);
+    open(&session, &mut events, 4000).await;
+    for guild in [2000, 4000] {
+        let guild = Some(GuildId::new(guild));
+        assert!(session.cache().profile(UserId::new(1001), guild).is_none());
+    }
+}

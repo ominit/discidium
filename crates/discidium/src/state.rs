@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use discidium_core::http::WebApp;
 use discidium_core::model::gateway::Event;
-use discidium_core::model::{ChannelId, GuildId, MessageId};
+use discidium_core::model::{Application, ChannelId, GuildId, Id, MessageId};
 use discidium_core::net::Transport;
 use discidium_core::{
     Account, AccountKind, Cache, ClientEvent, ClientProperties, ConnectionState, Fingerprint,
@@ -78,6 +78,10 @@ pub enum Inbox {
     Avatar {
         url: String,
         bytes: Vec<u8>,
+    },
+    GameIcon {
+        application: Id<Application>,
+        url: Result<Option<String>, ()>,
     },
     GameList(Vec<discidium_core::Game>),
     RunningGame(Option<discidium_core::Game>),
@@ -967,6 +971,7 @@ impl State {
                 self.show_chat();
             }
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
+            Inbox::GameIcon { application, url } => self.images.game_icon_loaded(application, url),
             Inbox::GameList(games) => self.games.list_loaded(games),
             Inbox::RunningGame(game) => {
                 if self.games.observe(game, unix_ms()) {

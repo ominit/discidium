@@ -418,6 +418,7 @@ impl Cache {
             Event::GuildMemberRemove(removed) => {
                 self.guild_members
                     .remove(&(removed.guild_id, removed.user.id));
+                self.profiles.left_server(removed.user.id, removed.guild_id);
                 self.build_member_list(removed.guild_id);
             }
             Event::GuildMembersChunk(chunk) => self.add_members(chunk),
@@ -460,9 +461,13 @@ impl Cache {
             Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
             Event::RelationshipAdd(relationship) | Event::RelationshipUpdate(relationship) => {
                 self.set_relationship(relationship);
+                if relationship.kind != discidium_model::RelationshipKind::Friend {
+                    self.profiles.unfriended(relationship.id);
+                }
             }
             Event::RelationshipRemove(relationship) => {
                 self.relationships.remove(&relationship.id);
+                self.profiles.unfriended(relationship.id);
             }
             Event::GuildSettingsUpdate(settings) => self.apply_guild_settings(settings),
             Event::ChannelPinsUpdate(update) => {
@@ -618,7 +623,13 @@ impl Cache {
             Event::PassiveUpdate(update) => self.apply_passive_update(update),
             Event::UserUpdate(user) => {
                 let mut user = user.as_ref().clone();
-                user.bot |= self.me.as_ref().is_some_and(|me| me.bot);
+                let before = self.me.as_ref();
+                user.bot |= before.is_some_and(|me| me.bot);
+                if before.is_some_and(|me| {
+                    (&me.banner, me.accent_color) != (&user.banner, user.accent_color)
+                }) {
+                    self.profiles.account_changed(user.id);
+                }
                 self.users.insert(user.id, user.clone());
                 self.me = Some(user);
             }
@@ -782,6 +793,7 @@ impl Cache {
         let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
         let sticker_packs = std::mem::take(&mut self.sticker_packs);
         let unsent = std::mem::take(&mut self.unsent);
+        let profiles = std::mem::take(&mut self.profiles).after_reconnect();
         let own_settings = if ready.user.bot {
             std::mem::take(&mut self.settings)
         } else {
@@ -792,6 +804,7 @@ impl Cache {
             emoji_uses,
             sticker_packs,
             unsent,
+            profiles,
             bot_access: self.bot_access,
             ..Self::default()
         };
@@ -957,6 +970,7 @@ impl Cache {
     fn remove_guild(&mut self, id: GuildId) {
         self.guild_order.retain(|guild| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
+        self.profiles.forget_server(id);
         if let Some(info) = self.guilds.remove(&id) {
             for channel in info.channels {
                 self.channels.remove(&channel);

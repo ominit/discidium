@@ -1,6 +1,7 @@
 use discidium_core::model::RelationshipKind;
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 
+use super::artwork;
 use super::controls::{
     Face, Tone, button, divider, empty, face, icon_button, note, section, server_tag, strong,
     with_scroll_bar,
@@ -9,7 +10,7 @@ use crate::format::elapsed;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
-use crate::snapshot::{Doing, FriendItem, FriendsTab, Playing};
+use crate::snapshot::{FriendItem, FriendsTab, Playing};
 use crate::state::{ClientScreen, ContextTarget, Pressed, Spot, State, unix_ms};
 
 fn tab(label: &str, count: usize, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
@@ -275,6 +276,7 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
     if let Some(since) = playing.since_ms {
         summary = format!("{summary} for {}", elapsed(since, unix_ms()));
     }
+    let detailed = playing.detail.is_some() || playing.state.is_some();
     let head = row()
         .w_full()
         .gap(12.0)
@@ -302,6 +304,10 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
                         .truncate(),
                 )
                 .child(text(summary).font(TIME).color(p.muted).truncate()),
+        )
+        .children(
+            (!detailed && (playing.image.is_some() || playing.game_icon.is_some()))
+                .then(|| artwork::cover(playing, images, 32.0, p)),
         );
     let mut card = col()
         .key(format!("active-{id}"))
@@ -317,27 +323,8 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
         .focusable(true)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
         .child(head);
-    if playing.detail.is_some() || playing.state.is_some() || playing.image.is_some() {
-        let picture = playing.image.as_deref().and_then(|url| images.get(url));
-        let cover = match picture {
-            Some(image) => el().size(40.0, 40.0).radius(8.0).pixels(image.pixels()),
-            None => el()
-                .size(40.0, 40.0)
-                .radius(8.0)
-                .center()
-                .fill(p.selected)
-                .child(
-                    icon(
-                        if playing.doing == Doing::Listening {
-                            &icons::MUSIC
-                        } else {
-                            &icons::CONSOLE
-                        },
-                        20.0,
-                    )
-                    .color(p.muted),
-                ),
-        };
+    if detailed {
+        let cover = artwork::cover(playing, images, 40.0, p);
         let title = playing.detail.as_ref().unwrap_or(&playing.name);
         card =
             card.child(divider(p)).child(
@@ -415,7 +402,7 @@ fn list(client: &ClientScreen, platforms: bool, images: &Images, p: &Palette) ->
                 "Add someone by their username to start talking.",
             ),
         };
-        return pane.child(empty(&icons::FRIENDS, title, detail, p));
+        return pane.child(empty(&icons::FRIENDS, title, detail, p).key("friends-empty"));
     }
     let shown: Vec<&FriendItem> = here
         .into_iter()

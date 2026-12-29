@@ -1,4 +1,5 @@
 mod accounts;
+mod artwork;
 mod call;
 mod channel_header;
 mod chat;

@@ -51,6 +51,20 @@ impl Cache {
     }
 
     pub(super) fn apply_member_list(&mut self, update: &MemberListUpdate) {
+        for op in &update.ops {
+            let items = match op {
+                ListOp::Sync { items, .. } => items.as_slice(),
+                ListOp::Insert { item, .. } | ListOp::Update { item, .. } => {
+                    std::slice::from_ref(item)
+                }
+                ListOp::Delete { .. } | ListOp::Invalidate { .. } => &[],
+            };
+            for item in items {
+                if let ListItem::Member(member) = item {
+                    self.remember_member(member, update.guild_id);
+                }
+            }
+        }
         let list = self.member_lists.entry(update.guild_id).or_default();
         if list.id != update.id {
             *list = MemberList {
@@ -62,14 +76,12 @@ impl Cache {
         if let (Some(online), Some(total)) = (update.online_count, update.member_count) {
             list.counts = Some(MemberCounts { online, total });
         }
-        let mut seen = Vec::new();
         for op in &update.ops {
             match op {
                 ListOp::Sync { range, items } => {
                     let [start, _] = *range;
                     for (offset, item) in items.iter().enumerate() {
                         set(&mut list.items, start + offset, item.clone());
-                        seen.push(item.clone());
                     }
                 }
                 ListOp::Insert { index, item } => {
@@ -78,11 +90,9 @@ impl Cache {
                     } else {
                         set(&mut list.items, *index, item.clone());
                     }
-                    seen.push(item.clone());
                 }
                 ListOp::Update { index, item } => {
                     set(&mut list.items, *index, item.clone());
-                    seen.push(item.clone());
                 }
                 ListOp::Delete { index } => {
                     if *index < list.items.len() {
@@ -105,10 +115,12 @@ impl Cache {
         if let Some(groups) = &update.groups {
             let rows = groups.iter().map(|group| group.count as usize + 1).sum();
             list.items.resize(rows, None);
-        }
-        for item in seen {
-            if let ListItem::Member(member) = item {
-                self.remember_member(&member, update.guild_id);
+            for item in list.items.iter_mut().flatten() {
+                if let ListItem::Group(shown) = item
+                    && let Some(group) = groups.iter().find(|group| group.id == shown.id)
+                {
+                    shown.count = group.count;
+                }
             }
         }
     }
@@ -184,17 +196,16 @@ impl Cache {
             member.communication_disabled_until.as_ref(),
         );
         if let Some(presence) = &member.presence {
-            let entry = self
-                .presences
-                .entry(member.user.id)
-                .or_insert_with(|| Presence {
+            self.presences.insert(
+                member.user.id,
+                Presence {
                     user: PresenceUser { id: member.user.id },
                     status: presence.status,
-                    client_status: ClientStatus::default(),
-                    activities: Vec::new(),
+                    client_status: presence.client_status.clone(),
+                    activities: presence.activities.clone(),
                     guild_id: Some(guild),
-                });
-            entry.status = presence.status;
+                },
+            );
         }
     }
 }
@@ -225,3 +236,6 @@ impl Cache {
         roles
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -161,6 +161,27 @@ pub enum LoadError {
     },
 }
 
+fn start_activities_at(presence: &mut Value, now: u64) {
+    let activities = presence.get_mut("activities").and_then(Value::as_array_mut);
+    for activity in activities.into_iter().flatten() {
+        let at = |pointer: &str| activity.pointer(pointer).and_then(Value::as_u64);
+        let start = at("/timestamps/start");
+        let length = at("/timestamps/end")
+            .zip(start)
+            .map(|(end, start)| end.saturating_sub(start));
+        let played = length.map_or(PLAYED_FOR_MS, |_| HEARD_FOR_MS);
+        let began = now.saturating_sub(played);
+        if let Some(start) = activity.pointer_mut("/timestamps/start") {
+            *start = began.into();
+        }
+        if let Some(length) = length
+            && let Some(end) = activity.pointer_mut("/timestamps/end")
+        {
+            *end = (began + length).into();
+        }
+    }
+}
+
 impl Recording {
     pub fn demo() -> Self {
         let mut demo = Self::parse(include_str!("../fixtures/demo.jsonl")).unwrap_or_default();
@@ -180,22 +201,14 @@ impl Recording {
                 .pointer_mut("/d/merged_presences/friends")
                 .and_then(Value::as_array_mut);
             for friend in friends.into_iter().flatten() {
-                let activities = friend.get_mut("activities").and_then(Value::as_array_mut);
-                for activity in activities.into_iter().flatten() {
-                    let at = |pointer: &str| activity.pointer(pointer).and_then(Value::as_u64);
-                    let start = at("/timestamps/start");
-                    let length = at("/timestamps/end")
-                        .zip(start)
-                        .map(|(end, start)| end.saturating_sub(start));
-                    let played = length.map_or(PLAYED_FOR_MS, |_| HEARD_FOR_MS);
-                    let began = now.saturating_sub(played);
-                    if let Some(start) = activity.pointer_mut("/timestamps/start") {
-                        *start = began.into();
-                    }
-                    if let Some(length) = length
-                        && let Some(end) = activity.pointer_mut("/timestamps/end")
-                    {
-                        *end = (began + length).into();
+                start_activities_at(friend, now);
+            }
+            let ops = payload.pointer_mut("/d/ops").and_then(Value::as_array_mut);
+            for op in ops.into_iter().flatten() {
+                let items = op.get_mut("items").and_then(Value::as_array_mut);
+                for item in items.into_iter().flatten() {
+                    if let Some(presence) = item.pointer_mut("/member/presence") {
+                        start_activities_at(presence, now);
                     }
                 }
             }

@@ -183,7 +183,13 @@ impl Client {
                 sleep(wait).await;
             }
             let response = self
-                .send(method, &path, body.as_deref(), multipart(endpoint)?, &extra)
+                .send(
+                    endpoint,
+                    &path,
+                    body.as_deref(),
+                    multipart(endpoint)?,
+                    &extra,
+                )
                 .await?;
             let status = response.status().as_u16();
             let headers = response.headers().clone();
@@ -249,13 +255,13 @@ impl Client {
 
     async fn send(
         &self,
-        method: Method,
+        endpoint: &Endpoint,
         path: &str,
         body: Option<&str>,
         form: Option<Form>,
         extra: &[(&'static str, String)],
     ) -> Result<wreq::Response, Error> {
-        let method = match method {
+        let method = match endpoint.method(self.config.auth.caller()) {
             Method::Get => wreq::Method::GET,
             Method::Post => wreq::Method::POST,
             Method::Patch => wreq::Method::PATCH,
@@ -263,16 +269,15 @@ impl Client {
             Method::Delete => wreq::Method::DELETE,
         };
         let url = format!("{}{path}", self.config.base_url.trim_end_matches('/'));
-        let mut request = self
-            .config
-            .transport
-            .api(method, &url)
-            .header(AUTHORIZATION, self.config.auth.header());
-        for (name, value) in (self.config.headers)()?
-            .into_iter()
-            .chain(extra.iter().cloned())
-        {
-            request = request.header(name, value);
+        let mut request = self.config.transport.api(method, &url);
+        if !matches!(endpoint, Endpoint::GetApplicationRpc { .. }) {
+            request = request.header(AUTHORIZATION, self.config.auth.header());
+            for (name, value) in (self.config.headers)()?
+                .into_iter()
+                .chain(extra.iter().cloned())
+            {
+                request = request.header(name, value);
+            }
         }
         if let Some(body) = body {
             request = request

@@ -11,10 +11,8 @@ pub struct SendFailure {
 
 impl Session {
     pub fn load_profile(&self, user: UserId, guild: Option<GuildId>) {
-        let wanted = self
-            .shared
-            .cache_mut()
-            .start_profile(user, guild, Instant::now());
+        let asked = Instant::now();
+        let wanted = self.shared.cache_mut().start_profile(user, guild, asked);
         if !wanted {
             return;
         }
@@ -23,10 +21,18 @@ impl Session {
         self.runtime.spawn(async move {
             match profile(&shared, kind, user, guild).await {
                 Ok(profile) => {
-                    shared.cache_mut().set_profile(user, guild, profile);
+                    shared.cache_mut().set_profile(user, guild, profile, asked);
                     shared.publish(&ClientEvent::ProfileLoaded { user });
                 }
-                Err(error) => debug!(%error, "profile not loaded"),
+                Err(error) => {
+                    debug!(%error, "profile not loaded");
+                    if is_denied(&error) {
+                        shared.cache_mut().profile_denied(user, guild, asked);
+                        shared.publish(&ClientEvent::ProfileLoaded { user });
+                    } else {
+                        shared.cache_mut().profile_failed(user, guild, asked);
+                    }
+                }
             }
         });
     }
@@ -60,6 +66,16 @@ impl Session {
             pending: Some((channel, nonce)),
         })
     }
+}
+
+const fn is_denied(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Http(discidium_http::Error::Api {
+            status: 403 | 404,
+            ..
+        })
+    )
 }
 
 async fn profile(
