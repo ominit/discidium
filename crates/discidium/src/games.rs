@@ -4,7 +4,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use discidium_core::net::Transport;
-use discidium_core::{Game, game_list, running_game};
+use discidium_core::{Game, game_list};
 use tokio::runtime::Handle;
 use tracing::debug;
 
@@ -64,6 +64,7 @@ impl Games {
 
     pub fn scan_if_due(
         &mut self,
+        detect: fn(&[Game]) -> Option<Game>,
         runtime: &Handle,
         inbox: &Sender<Inbox>,
         wake: &Wake,
@@ -83,7 +84,7 @@ impl Games {
         let wake = Arc::clone(wake);
         let known = Arc::clone(&self.known);
         runtime.spawn_blocking(move || {
-            if inbox.send(Inbox::RunningGame(running_game(&known))).is_ok() {
+            if inbox.send(Inbox::RunningGame(detect(&known))).is_ok() {
                 wake();
             }
         });

@@ -454,11 +454,9 @@ fn right_click_opens_message_actions() {
 
 #[test]
 fn shares_the_running_game_until_turned_off() {
-    let exe = std::env::current_exe().unwrap();
-    let name = exe.file_name().unwrap().to_string_lossy().into_owned();
     let executables: Vec<serde_json::Value> = ["linux", "darwin", "win32"]
         .iter()
-        .map(|os| serde_json::json!({"name": name, "os": os}))
+        .map(|os| json!({"name": "test-game", "os": os}))
         .collect();
     let mut recording = Recording::demo();
     recording.entries.push(discidium_replay::Entry::Http {
@@ -472,6 +470,7 @@ fn shares_the_running_game_until_turned_off() {
         }]),
     });
     let mut h = Harness::with(recording);
+    h.change(|s| s.backend.detect_game = |games| games.first().cloned());
     let playing = |rt: &Runtime<State>, wanted: bool| {
         rt.state.backend.replay.as_ref().is_some_and(|fake| {
             fake.sent()
@@ -539,20 +538,8 @@ fn plugin_settings_survive_a_restart() {
         .unwrap();
     let start = || {
         State::new(Backend {
-            runtime: tokio.handle().clone(),
-            wake: Arc::new(|| {}),
-            keychain: false,
-            notifications: false,
-            activity: crate::activity::Activity::default(),
-            audio: false,
-            pictures: Pictures::Off,
             settings: crate::settings::Store::at(path.clone()),
-            data_dir: None,
-            replay: None,
-            recorder: None,
-            updates: None,
-            web_app: None,
-            plugins: PluginProcess::new(discidium_outside::on_a_thread(), None),
+            ..crate::headless::offline(tokio.handle().clone())
         })
     };
     let mut first = start();

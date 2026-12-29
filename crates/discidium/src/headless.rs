@@ -13,6 +13,7 @@ pub(crate) fn offline(runtime: Handle) -> Backend {
         keychain: false,
         notifications: false,
         activity: crate::activity::Activity::default(),
+        detect_game: |_| None,
         audio: false,
         pictures: Pictures::Off,
         settings: crate::settings::Store::default(),

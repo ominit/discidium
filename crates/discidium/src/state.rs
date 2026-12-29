@@ -11,7 +11,7 @@ use discidium_core::model::gateway::Event;
 use discidium_core::model::{Application, ChannelId, GuildId, Id, MessageId};
 use discidium_core::net::Transport;
 use discidium_core::{
-    Account, AccountKind, Cache, ClientEvent, ClientProperties, ConnectionState, Fingerprint,
+    Account, AccountKind, Cache, ClientEvent, ClientProperties, ConnectionState, Fingerprint, Game,
     Liveness, Session, SessionConfig, SessionId,
 };
 use discidium_outside::PluginProcess;
@@ -391,6 +391,7 @@ pub struct Backend {
     pub keychain: bool,
     pub notifications: bool,
     pub activity: Activity,
+    pub detect_game: fn(&[Game]) -> Option<Game>,
     pub audio: bool,
     pub pictures: Pictures,
     pub settings: Store,
@@ -703,6 +704,7 @@ impl State {
                 Arc::clone(&self.backend.wake),
             );
             self.games.scan_if_due(
+                backend.detect_game,
                 &self.backend.runtime,
                 &self.inbox_tx,
                 &self.backend.wake,

@@ -130,6 +130,7 @@ fn start() -> Result<(), String> {
             .and_then(|dir| Updates::start(dir, Arc::clone(&wake))),
         runtime: runtime.handle().clone(),
         activity: Activity::system(Arc::clone(&wake)),
+        detect_game: discidium_core::running_game,
         wake,
         keychain: replay.is_none(),
         notifications: true,
