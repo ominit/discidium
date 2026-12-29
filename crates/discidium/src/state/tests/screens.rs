@@ -626,20 +626,11 @@ fn a_channel_opens_at_its_newest_message() {
     h.frames_until(|rt| rt.find("msg-3005").is_some());
     assert!(shows(&mut h, "msg-9001"));
 
-    for up in [60.0, 150.0, 5000.0] {
-        let (x, y) = h.rt.find("msg-9001").unwrap();
-        h.rt.wheel(x, y, up);
-        h.rt.frame(0.2);
-        assert!(!client(&h).at_bottom);
-        h.change(|state| state.select_channel(ChannelId::new(2102)));
-        h.frames_until(|rt| {
-            let view = rt.state.client().unwrap().snapshot.channel.as_ref();
-            view.is_some_and(|view| view.id == ChannelId::new(2102) && view.history_loaded)
-        });
-        assert!(shows(&mut h, "msg-3203"));
-        h.change(|state| state.select_channel(ChannelId::new(2101)));
-        assert!(shows(&mut h, "msg-9001"));
-    }
+    h.change(|state| state.select_channel(ChannelId::new(2102)));
+    h.frames_until(|rt| rt.find("msg-3203").is_some());
+    assert!(shows(&mut h, "msg-3203"));
+    h.change(|state| state.select_channel(ChannelId::new(2101)));
+    assert!(shows(&mut h, "msg-9001"));
 }
 
 #[test]

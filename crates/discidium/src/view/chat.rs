@@ -17,8 +17,6 @@ use crate::palette::{BODY, HEADLINE, Palette, SMALL_STRONG};
 use crate::snapshot::{CacheNames, ChannelLook, ChannelView};
 use crate::state::{ClientScreen, State};
 
-const TOP_ROW: &str = "history-top";
-
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let pane = pane().h_full();
     if let Some(forum) = &channel.forum {
@@ -286,7 +284,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
         });
     }
     let rows = col()
-        .key("message-rows")
+        .key(ChannelView::ROWS)
         .w_full()
         .pb(4.0)
         .growth(GrowthSpec::default())
@@ -295,7 +293,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             44.0,
             |s: &State, index| -> Cow<'_, str> {
                 if index == 0 {
-                    return Cow::Borrowed(TOP_ROW);
+                    return Cow::Borrowed(ChannelView::TOP_ROW);
                 }
                 s.client()
                     .and_then(|client| client.snapshot.channel.as_ref())
@@ -307,6 +305,7 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
             },
             row_at,
         );
+    let id = channel.id;
     let list = col()
         .key(key.as_str())
         .w_full()
@@ -314,6 +313,10 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::stick_bottom())
+        .on_mount(move |s: &mut State, tx| s.restore_reading_place(id, tx))
+        .on_scroll_offset_state(move |s: &mut State, pos, tx| {
+            s.remember_reading_place(id, pos, tx);
+        })
         .on_at_bottom(|s: &mut State, at_bottom| s.scrolled_to_bottom(at_bottom))
         .child(rows);
     let mut conversation = col()
@@ -392,10 +395,10 @@ fn jump_button(key: &str, label: &str, p: &Palette) -> El {
 
 fn top_row(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
     if !channel.history_loaded {
-        return el().key(TOP_ROW).h(1.0);
+        return el().key(ChannelView::TOP_ROW).h(1.0);
     }
     if !channel.reached_start {
-        let top = row().key(TOP_ROW).w_full().h(56.0).center();
+        let top = row().key(ChannelView::TOP_ROW).w_full().h(56.0).center();
         if client
             .history_error
             .as_ref()
@@ -471,7 +474,7 @@ fn top_row(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Pa
             .child(icon(channel_icon(channel.look), 30.0).color(p.heading)),
     };
     col()
-        .key(TOP_ROW)
+        .key(ChannelView::TOP_ROW)
         .w_full()
         .px(16.0)
         .pt(32.0)

@@ -28,6 +28,7 @@ mod prefetch;
 mod profile;
 mod profile_edit;
 mod rail;
+mod reading;
 mod rejoin;
 mod screens;
 mod servers;

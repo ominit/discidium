@@ -67,7 +67,7 @@ impl State {
             .as_ref()
             .is_some_and(|view| view.detached)
         {
-            client.session.jump_to_present(channel);
+            client.return_to_present(channel);
         }
 
         let reply_to = match std::mem::replace(&mut client.draft, Draft::Message) {
@@ -476,8 +476,7 @@ impl State {
         if let Some(client) = self.client_mut()
             && let Some(channel) = client.channel
         {
-            client.highlight = None;
-            client.session.jump_to_present(channel);
+            client.return_to_present(channel);
             client.refresh();
         }
     }

@@ -254,6 +254,7 @@ pub struct ClientScreen {
     pub history_error: Option<(ChannelId, String)>,
     prefetch: prefetch::Prefetch,
     pub at_bottom: bool,
+    reading: HashMap<ChannelId, Vec<rune::ScrollAnchor>>,
     last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
     pub draft: Draft,
     pub menu: Option<MessageId>,
@@ -1294,6 +1295,7 @@ impl State {
             history_error: None,
             prefetch: prefetch::Prefetch::default(),
             at_bottom: true,
+            reading: HashMap::new(),
             last_channels: std::collections::BTreeMap::new(),
             draft: Draft::Message,
             menu: None,
@@ -1514,7 +1516,7 @@ impl ClientScreen {
             return;
         }
         self.show(channel);
-        if self.composer.focused {
+        if self.composer.focused && self.at_bottom {
             self.session.ack_visible(channel);
         }
     }
@@ -1533,18 +1535,15 @@ impl ClientScreen {
         self.hide_profile();
         self.group_edit = None;
         self.history_error = None;
-        self.at_bottom = true;
         self.channel = Some(channel);
         if let Place::Guild(guild) = self.place {
             self.last_channels.insert(guild, channel);
         }
-        self.unread_from = self.session.cache().unread_since(channel);
-        self.caught_up = false;
+        self.pick_reading_place(channel);
         self.highlight = None;
         self.pins_open = false;
         self.hold_ack = None;
 
-        self.jump = self.unread_from.map(|_| Jump::Unread);
         let unsent = self.drafts.remove(&channel).unwrap_or_default();
         self.take_up(unsent);
         self.refresh();
@@ -1580,6 +1579,9 @@ impl ClientScreen {
     pub fn jump_to(&mut self, message: MessageId) {
         self.show_chat();
         self.uncover_voice_chat();
+        if let Some(channel) = self.channel {
+            self.reading.remove(&channel);
+        }
         self.jump = Some(Jump::Message {
             id: message,
             requested: false,
@@ -1613,14 +1615,8 @@ impl ClientScreen {
             }
             Jump::Unread => {
                 self.jump = None;
-                let Some(index) = view.messages.iter().position(|message| message.new_divider)
-                else {
-                    return false;
-                };
-                if view.messages.len() - index > UNREAD_JUMP_AFTER
-                    && let Some(message) = view.messages.get(index)
-                {
-                    tx.scroll_center(message.key.clone());
+                if let Some(key) = view.unread_target() {
+                    tx.scroll_center(key.to_owned());
                 }
                 false
             }
@@ -1820,6 +1816,7 @@ mod preferences;
 pub mod prefetch;
 pub mod profile;
 pub mod profile_edit;
+mod reading;
 pub mod recording;
 mod rejoin;
 pub mod search;

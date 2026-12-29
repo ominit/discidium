@@ -94,6 +94,51 @@ fn switch_cached_channels() {
 }
 
 #[test]
+fn return_to_older_messages() {
+    let mut chat = Chat::open().unwrap();
+    chat.click("channel-2102").unwrap();
+    chat.until("second channel", |ui| ui.find("msg-3203").is_some())
+        .unwrap();
+    chat.click("channel-2101").unwrap();
+    chat.settle();
+    let (x, y) = chat.ui.find("conversation").unwrap();
+    chat.ui.wheel(x, y, 5600.0);
+    chat.settle();
+    assert!(!chat.rows().contains(&3005));
+    let (key, top) = chat
+        .ui
+        .elements()
+        .into_iter()
+        .filter(|row| !row.exiting)
+        .find_map(|row| {
+            let key = row.key?;
+            let [_, top, _, height] = row.rect;
+            (key.starts_with("msg-") && top <= y && top + height > y).then_some((key, top))
+        })
+        .unwrap();
+    chat.measure(3 * 10 + 8, |chat| {
+        for _ in 0..5 {
+            chat.click("channel-2102").unwrap();
+            assert!(chat.ui.find("msg-3203").is_some());
+            chat.click("channel-2101").unwrap();
+            assert!(chat.ui.find(&key).is_some());
+        }
+    });
+    chat.settle();
+    let restored = chat
+        .ui
+        .elements()
+        .into_iter()
+        .find(|row| !row.exiting && row.key.as_deref() == Some(&key))
+        .unwrap();
+    assert!(
+        (restored.rect[1] - top).abs() <= 1.0,
+        "{key}: {top} to {}",
+        restored.rect[1]
+    );
+}
+
+#[test]
 fn idle_in_long_chat() {
     let mut chat = Chat::open().unwrap();
     chat.measure(2, |chat| {

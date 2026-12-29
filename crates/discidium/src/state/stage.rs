@@ -589,13 +589,12 @@ impl ClientScreen {
         };
         self.search = None;
         self.voice_chats.insert(channel);
-        self.at_bottom = true;
-        self.unread_from = self.session.cache().unread_since(channel);
-        self.caught_up = false;
-        self.jump = self.unread_from.map(|_| Jump::Unread);
+        self.pick_reading_place(channel);
         self.composer.focused = true;
         self.refresh();
-        self.session.ack_visible(channel);
+        if self.at_bottom {
+            self.session.ack_visible(channel);
+        }
         self.load_open_channel();
     }
 }

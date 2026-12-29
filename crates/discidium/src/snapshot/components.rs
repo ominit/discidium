@@ -311,6 +311,9 @@ impl ComponentItem {
 }
 
 impl super::ChannelView {
+    pub const ROWS: &str = "message-rows";
+    pub const TOP_ROW: &str = "history-top";
+
     pub fn list_key(&self) -> String {
         format!("messages-{}", self.id)
     }
