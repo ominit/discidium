@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{GuildId, Status};
 
@@ -91,6 +92,30 @@ impl UserSettings {
             has_status: true,
             ..self.clone()
         }
+    }
+
+    pub fn custom_activity(&self, now_ms: u64) -> Option<Value> {
+        let custom = self.status_proto().custom_status?;
+        if (custom.expires_at_ms != 0 && custom.expires_at_ms <= now_ms)
+            || (custom.text.is_empty() && custom.emoji_name.is_empty())
+        {
+            return None;
+        }
+        let mut activity = serde_json::Map::new();
+        activity.insert("type".into(), 4.into());
+        activity.insert("name".into(), "Custom Status".into());
+        if !custom.text.is_empty() {
+            activity.insert("state".into(), custom.text.into());
+        }
+        if !custom.emoji_name.is_empty() {
+            let emoji = if custom.emoji_id == 0 {
+                json!({"name": custom.emoji_name})
+            } else {
+                json!({"name": custom.emoji_name, "id": custom.emoji_id.to_string()})
+            };
+            activity.insert("emoji".into(), emoji);
+        }
+        Some(Value::Object(activity))
     }
 
     fn status_proto(&self) -> proto::Status {

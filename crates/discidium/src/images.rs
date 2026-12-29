@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
@@ -29,6 +29,8 @@ pub struct Images {
     cache: ImageCache,
     images: HashMap<String, Image>,
     game_icons: HashMap<Id<Application>, Option<String>>,
+    failed_art: HashSet<String>,
+    decoding_art: Vec<Image>,
     requested: HashMap<String, f32>,
     faces: HashMap<String, Option<Pixels>>,
     tints: HashMap<String, rune::Color>,
@@ -67,6 +69,8 @@ impl Images {
             cache: ImageCache::new(Arc::new(move || redraw())),
             images: HashMap::new(),
             game_icons: HashMap::new(),
+            failed_art: HashSet::new(),
+            decoding_art: Vec::new(),
             requested: HashMap::new(),
             faces: HashMap::new(),
             tints: HashMap::new(),
@@ -105,12 +109,21 @@ impl Images {
     }
 
     pub fn request(&mut self, url: &str, size_pt: f32) {
+        self.download(url, size_pt, false);
+    }
+
+    pub fn request_art(&mut self, url: &str) {
+        self.download(url, 64.0, true);
+    }
+
+    fn download(&mut self, url: &str, size_pt: f32, artwork: bool) {
         let Some(fetch) = &self.fetch else {
             return;
         };
-        if self.requested.insert(url.to_owned(), size_pt).is_some() {
+        if self.requested.contains_key(url) {
             return;
         }
+        self.requested.insert(url.to_owned(), size_pt);
         let address = fetch.stand_in.as_ref().map_or_else(
             || url.to_owned(),
             |stand_in| format!("{stand_in}/{}", url.trim_start_matches("https://")),
@@ -124,27 +137,34 @@ impl Images {
             let Ok(_permit) = limit.acquire().await else {
                 return;
             };
-            let bytes = match transport.image(&address).send().await {
-                Ok(response) if response.status().is_success() => response.bytes().await,
-                Ok(response) => {
-                    debug!(status = %response.status(), %url, "avatar not found");
-                    return;
-                }
+            let result = transport
+                .image(&address)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status());
+            let bytes = match result {
+                Ok(response) => response.bytes().await,
                 Err(error) => Err(error),
             };
-            match bytes {
-                Ok(bytes) => {
-                    if inbox
-                        .send(Inbox::Avatar {
-                            url,
-                            bytes: bytes.to_vec(),
-                        })
-                        .is_ok()
-                    {
-                        wake();
+            let message = match bytes {
+                Ok(bytes) if artwork => Inbox::Artwork {
+                    url,
+                    bytes: Some(bytes.to_vec()),
+                },
+                Ok(bytes) => Inbox::Avatar {
+                    url,
+                    bytes: bytes.to_vec(),
+                },
+                Err(error) => {
+                    debug!(%error, "image download failed");
+                    if !artwork {
+                        return;
                     }
+                    Inbox::Artwork { url, bytes: None }
                 }
-                Err(error) => debug!(%error, "avatar download failed"),
+            };
+            if inbox.send(message).is_ok() {
+                wake();
             }
         });
     }

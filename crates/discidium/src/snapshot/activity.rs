@@ -104,7 +104,7 @@ fn played(activity: &Value) -> Option<Playing> {
         since_ms: number(activity, "/timestamps/start"),
         until_ms: number(activity, "/timestamps/end"),
         doing,
-        game_icon: application.filter(|_| doing == Doing::Playing && image.is_none()),
+        game_icon: application.filter(|_| doing == Doing::Playing),
         image,
         on_spotify,
         track: words(activity, "sync_id")

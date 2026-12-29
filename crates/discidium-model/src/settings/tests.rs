@@ -143,3 +143,32 @@ fn changing_one_status_field_keeps_the_others() {
         STANDARD.encode(field(11, &expected))
     );
 }
+
+#[test]
+fn sharing_a_game_keeps_the_status_emoji_until_it_expires() {
+    let mut custom = field(3, "🍃".as_bytes());
+    custom.push(4 << 3 | 1);
+    custom.extend(9000_u64.to_le_bytes());
+    let read = |status: &[u8]| {
+        UserSettings::from_proto(&STANDARD.encode(field(11, &field(2, status)))).unwrap()
+    };
+    let status = read(&custom);
+    assert_eq!(
+        status.custom_activity(1),
+        Some(json!({
+            "type":4, "name":"Custom Status", "emoji":{"name":"🍃"}
+        }))
+    );
+    assert!(status.custom_activity(9000).is_none());
+
+    let mut custom = field(1, b"reading");
+    custom.push(2 << 3 | 1);
+    custom.extend(42_u64.to_le_bytes());
+    custom.extend(field(3, b"book"));
+    assert_eq!(
+        read(&custom).custom_activity(1),
+        Some(json!({
+            "type":4, "name":"Custom Status", "state":"reading", "emoji":{"name":"book","id":"42"}
+        }))
+    );
+}

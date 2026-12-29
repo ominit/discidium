@@ -220,3 +220,14 @@ fn profile_cache_does_not_follow_an_account_change() {
     );
     assert!(cache.profile(ADA, FIRST).is_none());
 }
+
+#[test]
+fn a_reconnect_keeps_the_request_for_an_open_card() {
+    let (mut cache, now) = known();
+    assert!(cache.start_profile(ADA, SECOND, now));
+    cache.apply(&ready());
+    assert!(!cache.start_profile(ADA, SECOND, now));
+    cache.set_profile(ADA, SECOND, page("shared", "local"), now);
+    assert_eq!(bio(&cache, SECOND), Some("local"));
+    assert_eq!(bio(&cache, FIRST), Some("only here"));
+}

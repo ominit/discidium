@@ -78,7 +78,7 @@ impl Profiles {
     }
 
     pub(super) fn after_reconnect(mut self) -> Self {
-        for known in self.0.values_mut() {
+        for known in self.0.values_mut().filter(|known| !known.loading) {
             known.asked = None;
         }
         self

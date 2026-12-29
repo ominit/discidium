@@ -8,7 +8,6 @@ const PICTURE_SIZE: u16 = 256;
 const BANNER_SIZE: u16 = 1024;
 const PICTURE_PT: f32 = 120.0;
 const BANNER_PT: f32 = 600.0;
-const ART_PT: f32 = 64.0;
 const BADGE_PT: f32 = 24.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +78,6 @@ impl ProfileView {
             .map(|url| (url, AVATAR_PT));
         [(&self.picture, PICTURE_PT), (&self.banner, BANNER_PT)]
             .into_iter()
-            .chain(self.playing.iter().map(|playing| (&playing.image, ART_PT)))
             .chain(self.badges.iter().map(|badge| (&badge.icon, BADGE_PT)))
             .chain(small)
             .filter_map(|(url, size)| Some((url.clone()?, size)))

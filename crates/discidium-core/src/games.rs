@@ -127,8 +127,8 @@ impl Session {
     pub fn report_game(&self, playing: Option<(&Game, u64)>) -> Result<(), Error> {
         let custom = self
             .cache()
-            .custom_status()
-            .map(|text| json!({"type": 4, "name": "Custom Status", "state": text}));
+            .settings()
+            .custom_activity(crate::session::now_ms());
         let game = playing.map(|(game, started)| activity(game, started));
         self.update_presence(|presence| {
             presence.activities = custom.into_iter().chain(game).collect();

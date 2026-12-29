@@ -8,7 +8,22 @@ use crate::state::{Screen, State};
 
 pub(super) fn cover(playing: &Playing, images: &Images, size: f32, p: &Palette) -> El {
     let mut tile = el().size(size, size).radius(8.0);
-    let picture = if let Some(application) = playing.game_icon {
+    let picture = if let Some(url) = playing
+        .image
+        .as_deref()
+        .filter(|url| !images.artwork_failed(url))
+    {
+        let url = url.to_owned();
+        let image = images.get(&url);
+        tile = tile.key(format!("activity-cover-{url}")).on_visible(
+            move |s: &mut State, visible, _tx: &mut Tx| {
+                if visible {
+                    s.images.request_art(&url);
+                }
+            },
+        );
+        image
+    } else if let Some(application) = playing.game_icon {
         tile = tile.key(format!("game-art-{application}")).on_visible(
             move |s: &mut State, visible, _tx: &mut Tx| {
                 if visible && let Screen::Client(client) = &s.screen {
@@ -18,9 +33,9 @@ pub(super) fn cover(playing: &Playing, images: &Images, size: f32, p: &Palette) 
         );
         images.game_icon(application)
     } else {
-        playing.image.as_deref().and_then(|url| images.get(url))
+        None
     };
-    if let Some(image) = picture {
+    if let Some(image) = picture.filter(|image| image.is_ready()) {
         return tile.pixels_fit(image.pixels(), SurfaceFit::Fill);
     }
     let symbol = if playing.doing == Doing::Listening {

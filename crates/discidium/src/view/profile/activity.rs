@@ -122,7 +122,7 @@ pub(super) fn view(index: usize, playing: &Playing, images: &Images, p: &Palette
         .children(time(playing, p).map(|time| row().w_full().pt(3.0).child(time)));
     let art = (playing.image.is_some() || playing.game_icon.is_some()).then(|| {
         opens(
-            artwork::cover(playing, images, ART, p),
+            row().child(artwork::cover(playing, images, ART, p)),
             "activity-art",
             title,
             playing,

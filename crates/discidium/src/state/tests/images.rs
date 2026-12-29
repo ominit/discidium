@@ -155,3 +155,62 @@ fn game_icon_loads_on_view_and_is_reused_across_cards() {
     assert_eq!(lookups.len(), 1);
     assert!(lookups[0].authorization.is_none());
 }
+
+#[test]
+fn game_icon_replaces_only_missing_or_broken_activity_pictures() {
+    let mut h = Harness::with_pictures();
+    h.frames_until(connected);
+    h.frames_until(|rt| rt.find("active-1001").is_some());
+    for (app, bytes) in [
+        (
+            81,
+            Some(b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>".to_vec()),
+        ),
+        (82, None),
+        (83, Some(b"not a picture".to_vec())),
+    ] {
+        let url = format!("https://cdn.discordapp.com/app-assets/{app}/42.png");
+        h.change(|s| s.images.expect(&url, 64.0));
+        let path = format!("/applications/{app}/rpc");
+        let fake = h.state().backend.replay.as_ref().unwrap();
+        fake.respond(
+            "GET",
+            &path,
+            200,
+            json!({"id":app, "icon":"0123456789abcdef0123456789abcdef"}),
+        );
+        fake.dispatch(
+            "PRESENCE_UPDATE",
+            json!({
+                "user":{"id":"1001"}, "status":"online", "activities":[{
+                    "name":"Stack", "type":0, "application_id":app, "assets":{"large_image":"42"}
+                }]
+            }),
+        );
+        let key = format!("activity-cover-{url}");
+        h.frames_until(|rt| rt.find(&key).is_some());
+        assert!(posted(&h.rt, "GET", &path).is_empty());
+        h.state()
+            .inbox_tx
+            .send(Inbox::Artwork {
+                url: url.clone(),
+                bytes,
+            })
+            .unwrap();
+        if app == 81 {
+            h.frames_until(|rt| {
+                rt.state
+                    .images
+                    .get(&url)
+                    .is_some_and(rune::image::Image::is_ready)
+            });
+            h.rt.frame(0.5);
+            assert!(h.rt.find(&key).is_some());
+            assert!(posted(&h.rt, "GET", &path).is_empty());
+        } else {
+            h.frames_until(|rt| rt.state.images.game_icon(Id::new(app)).is_some());
+            assert_eq!(posted(&h.rt, "GET", &path).len(), 1);
+            assert!(h.rt.find(&format!("game-art-{app}")).is_some());
+        }
+    }
+}

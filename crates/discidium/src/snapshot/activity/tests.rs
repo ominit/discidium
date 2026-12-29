@@ -117,7 +117,7 @@ fn a_status_without_words_does_not_hide_the_game() {
 }
 
 #[test]
-fn game_icons_fill_in_only_when_the_activity_has_no_art() {
+fn games_keep_an_icon_as_backup_for_their_activity_art() {
     let game = |large: &str, small: &str| {
         played(&json!({
             "type": 0, "name": "Stack", "application_id": 42,
@@ -130,13 +130,13 @@ fn game_icons_fill_in_only_when_the_activity_has_no_art() {
         both.image.as_deref(),
         Some("https://cdn.discordapp.com/app-assets/42/123.png")
     );
-    assert!(both.game_icon.is_none());
+    assert_eq!(both.game_icon.unwrap().get(), 42);
     let small = game("missing", "456");
     assert_eq!(
         small.image.as_deref(),
         Some("https://cdn.discordapp.com/app-assets/42/456.png")
     );
-    assert!(small.game_icon.is_none());
+    assert_eq!(small.game_icon.unwrap().get(), 42);
     assert_eq!(game("", "").game_icon.unwrap().get(), 42);
     for activity in [
         json!({"type": 0, "name": "Stack", "application_id": "0"}),

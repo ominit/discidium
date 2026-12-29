@@ -79,6 +79,10 @@ pub enum Inbox {
         url: String,
         bytes: Vec<u8>,
     },
+    Artwork {
+        url: String,
+        bytes: Option<Vec<u8>>,
+    },
     GameIcon {
         application: Id<Application>,
         url: Result<Option<String>, ()>,
@@ -626,6 +630,7 @@ impl State {
         changed |= self.previews_ready();
         changed |= self.profile_picture_ready();
         changed |= self.images.cut_faces();
+        changed |= self.images.artwork_ready();
         if self.images.animations.step() {
             tx.wake_after(crate::images::FRAME);
         }
@@ -823,12 +828,6 @@ impl State {
                 snapshot
                     .friends
                     .iter()
-                    .filter_map(|item| item.playing.as_ref()?.image.clone()),
-            )
-            .chain(
-                snapshot
-                    .friends
-                    .iter()
                     .filter_map(|item| item.tag.as_ref())
                     .chain(
                         snapshot
@@ -972,6 +971,7 @@ impl State {
                 self.show_chat();
             }
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
+            Inbox::Artwork { url, bytes } => self.images.artwork_loaded(url, bytes),
             Inbox::GameIcon { application, url } => self.images.game_icon_loaded(application, url),
             Inbox::GameList(games) => self.games.list_loaded(games),
             Inbox::RunningGame(game) => {
