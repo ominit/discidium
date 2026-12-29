@@ -127,7 +127,7 @@ pub(super) fn guild_face(
 fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
     let id = guild.id;
     let image = guild.icon.as_deref().and_then(|url| images.get(url));
-    item(
+    let slot = item(
         Item {
             key: guild_key(guild.id),
             label: &guild.name,
@@ -146,7 +146,12 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
         },
         p,
         move |s: &mut State, _tx: &mut Tx| s.select_guild(id),
-    )
+    );
+    if guild.selected {
+        slot
+    } else {
+        super::prefetch(slot, super::Destination::Server(id))
+    }
 }
 
 fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
@@ -210,7 +215,7 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
 fn direct(item_: &DirectItem, images: &Images, p: &Palette) -> El {
     let id = item_.id;
     let image = item_.avatar.as_deref().and_then(|url| images.get(url));
-    item(
+    let slot = item(
         Item {
             key: format!("direct-{id}"),
             label: &item_.name,
@@ -223,7 +228,8 @@ fn direct(item_: &DirectItem, images: &Images, p: &Palette) -> El {
         },
         p,
         move |s: &mut State, _tx: &mut Tx| s.open_direct(id),
-    )
+    );
+    super::prefetch(slot, super::Destination::Chat(id))
 }
 
 #[derive(Clone, Copy)]

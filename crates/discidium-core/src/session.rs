@@ -141,7 +141,6 @@ struct Shared {
     middleware: Layers,
     cache: RwLock<Cache>,
     audience: Mutex<Audience>,
-    loading_history: Mutex<BTreeSet<ChannelId>>,
     loading_pins: Mutex<BTreeSet<ChannelId>>,
     asked_commands: Mutex<BTreeMap<CommandScope, Option<Instant>>>,
     presence: Mutex<PresenceUpdate>,
@@ -163,13 +162,6 @@ struct Shared {
 }
 
 impl Shared {
-    fn finish_history(&self, channel: ChannelId) {
-        self.loading_history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&channel);
-    }
-
     fn publish(&self, event: &ClientEvent) {
         let mut audience = self.audience.lock().unwrap_or_else(PoisonError::into_inner);
         if let ClientEvent::Connection(connection) = event {
@@ -296,7 +288,6 @@ impl Session {
                 connection: ConnectionState::Connecting,
                 subscribers: Vec::new(),
             }),
-            loading_history: Mutex::new(BTreeSet::new()),
             loading_pins: Mutex::new(BTreeSet::new()),
             asked_commands: Mutex::new(BTreeMap::new()),
             presence: Mutex::new(presence),
@@ -743,106 +734,6 @@ impl Session {
         });
     }
 
-    pub fn load_forum(&self, forum: ChannelId) {
-        let Some(guild) = self
-            .cache()
-            .channel(forum)
-            .and_then(|channel| channel.guild_id)
-        else {
-            return;
-        };
-        let endpoint = if self.capabilities().search {
-            Endpoint::ForumPosts { channel: forum }
-        } else {
-            Endpoint::ActiveThreads { guild }
-        };
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            #[derive(serde::Deserialize)]
-            struct Posts {
-                #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
-                threads: Vec<discidium_model::Channel>,
-                #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
-                members: Vec<discidium_model::ThreadMember>,
-                #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
-                most_recent_messages: Vec<Message>,
-            }
-            match shared.request(endpoint).await {
-                Ok(response) => {
-                    let posts: Posts = serde_json::from_str(&response.body).unwrap_or(Posts {
-                        threads: Vec::new(),
-                        members: Vec::new(),
-                        most_recent_messages: Vec::new(),
-                    });
-                    let mut cache = shared.cache_mut();
-                    cache.add_threads(guild, &posts.threads, &posts.members);
-                    for latest in &posts.most_recent_messages {
-                        cache.note_reply(latest);
-                    }
-                    cache.mark_forum_loaded(forum);
-                }
-                Err(error) => {
-                    shared.cache_mut().mark_forum_loaded(forum);
-                    shared.publish(&ClientEvent::RequestFailed {
-                        action: "load the forum posts".to_owned(),
-                        error: error.to_string(),
-                    });
-                }
-            }
-            shared.publish(&ClientEvent::ForumLoaded { channel: forum });
-        });
-    }
-
-    pub fn load_around(&self, channel: ChannelId, around: MessageId) {
-        let first_load = self
-            .shared
-            .loading_history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(channel);
-        if !first_load {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            let loaded = shared
-                .request(Endpoint::GetMessagesAround {
-                    channel,
-                    around,
-                    limit: HISTORY_PAGE,
-                })
-                .await;
-            match loaded {
-                Ok(response) => {
-                    let messages: Vec<Message> =
-                        serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter_map(|item| serde_json::from_value(item).ok())
-                            .collect();
-                    shared.cache_mut().show_around(channel, messages);
-                    shared.finish_history(channel);
-                    shared.publish(&ClientEvent::HistoryLoaded { channel });
-                }
-                Err(error) => {
-                    shared.finish_history(channel);
-                    shared.publish(&ClientEvent::HistoryFailed {
-                        channel,
-                        error: error.to_string(),
-                    });
-                }
-            }
-        });
-    }
-
-    pub fn history_loading(&self, channel: ChannelId) -> bool {
-        self.shared
-            .loading_history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&channel)
-    }
-
     pub fn jump_to_present(&self, channel: ChannelId) {
         self.shared.cache_mut().reset_messages(channel);
         self.load_history(channel);
@@ -871,67 +762,6 @@ impl Session {
                     }
                 }
                 Err(error) => debug!(%error, %thread, "could not load the latest reply"),
-            }
-        });
-    }
-
-    pub fn load_history(&self, channel: ChannelId) {
-        let (before, reached_start) =
-            self.cache()
-                .messages(channel)
-                .map_or((None, false), |messages| {
-                    let before = messages
-                        .history_loaded
-                        .then(|| messages.oldest_sent())
-                        .flatten();
-                    (before, messages.reached_start)
-                });
-        if reached_start {
-            return;
-        }
-        let first_load = self
-            .shared
-            .loading_history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(channel);
-        if !first_load {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        self.runtime.spawn(async move {
-            let endpoint = Endpoint::GetMessages {
-                channel,
-                before,
-                limit: HISTORY_PAGE,
-            };
-            let loaded = match shared.request(endpoint).await {
-                Ok(response) => serde_json::from_str::<Vec<serde_json::Value>>(&response.body)
-                    .map(|items| {
-                        items
-                            .into_iter()
-                            .filter_map(|item| serde_json::from_value::<Message>(item).ok())
-                            .collect::<Vec<_>>()
-                    })
-                    .map_err(|error| Error::Http(discidium_http::Error::Decode(error))),
-                Err(error) => Err(error),
-            };
-            match loaded {
-                Ok(messages) => {
-                    let reached_start = messages.len() < usize::from(HISTORY_PAGE);
-                    shared
-                        .cache_mut()
-                        .merge_history(channel, messages, reached_start);
-                    shared.finish_history(channel);
-                    shared.publish(&ClientEvent::HistoryLoaded { channel });
-                }
-                Err(error) => {
-                    shared.finish_history(channel);
-                    shared.publish(&ClientEvent::HistoryFailed {
-                        channel,
-                        error: error.to_string(),
-                    });
-                }
             }
         });
     }
@@ -1125,9 +955,11 @@ pub fn now_ms() -> u64 {
 mod bot;
 mod calls;
 mod favorites;
+mod forums;
 mod frecency;
 mod gifs;
 mod groups;
+mod history;
 mod interact;
 mod members;
 mod notes;

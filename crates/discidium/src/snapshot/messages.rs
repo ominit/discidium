@@ -84,6 +84,7 @@ pub(super) fn channel_view(
     today: &Today,
     unread_from: Option<MessageId>,
     show_blocked: bool,
+    rows: Option<Vec<MessageItem>>,
 ) -> ChannelView {
     let label = cache.channel_label(channel);
     let parent = channel
@@ -98,6 +99,85 @@ pub(super) fn channel_view(
     } else {
         format!("Message #{label}")
     };
+    let now_ms = today.now_ms();
+    let (messages, relative_times, has_reply_age) = match rows {
+        Some(rows) => (rows, Vec::new(), false),
+        None => format_rows(cache, channel, today, unread_from, show_blocked),
+    };
+    let typing = typing_line(&cache.typing(channel.id, now));
+    let state = cache.messages(channel.id);
+    ChannelView {
+        id: channel.id,
+        title: label,
+        look: channel_look(channel),
+        private: is_private(channel),
+        parent: parent.map(|parent| (parent.id, cache.channel_label(parent))),
+        person: match (channel.kind, cache.recipients(channel).as_slice()) {
+            (ChannelKind::Dm, [only]) => Some(ChannelPerson {
+                id: only.id,
+                username: only.username.clone(),
+                initials: initials(only.display_name()),
+                avatar: only.avatar_url(AVATAR_SIZE),
+                status: cache
+                    .presence(only.id)
+                    .map_or(Status::Offline, |presence| presence.status),
+            }),
+            _ => None,
+        },
+        topic: channel.topic.clone().filter(|topic| !topic.is_empty()),
+        placeholder,
+        can_send: cache.can_send(channel),
+        can_poll: channel.kind.is_private()
+            || cache.permissions(channel).contains(Permissions::SEND_POLLS),
+        can_record: channel.kind.is_private()
+            || cache
+                .permissions(channel)
+                .contains(Permissions::SEND_VOICE_MESSAGES),
+        can_attach: channel.kind.is_private()
+            || cache
+                .permissions(channel)
+                .contains(Permissions::ATTACH_FILES),
+        reaction_choices: reaction_choices(cache, channel.guild_id, now_ms),
+        forum: channel.kind.has_posts().then(|| Forum {
+            can_post: cache.can_send(channel),
+            loaded: cache.forum_loaded(channel.id),
+            posts: post_items(cache, channel, today),
+        }),
+        messages,
+        relative_times,
+        has_reply_age,
+        history_loaded: state.is_some_and(|state| state.history_loaded),
+        reached_start: state.is_some_and(|state| state.reached_start),
+        detached: state.is_some_and(|state| state.detached),
+        can_moderate: channel.guild_id.is_some()
+            && cache
+                .permissions(channel)
+                .contains(Permissions::MANAGE_MESSAGES),
+        slowmode: slowmode(cache, channel),
+        silenced: silenced(cache, channel, today),
+        can_pin: channel.kind.is_private()
+            || cache
+                .permissions(channel)
+                .contains(Permissions::PIN_MESSAGES),
+        threadable: cache.can_start_thread(channel),
+        joinable: channel.kind.is_thread()
+            && !channel.is_archived()
+            && !cache.is_joined(channel.id)
+            && cache.me().is_some_and(|me| !me.bot),
+        callable: cache.can_call(channel),
+        call: calls::call_view(cache, channel),
+
+        typing,
+    }
+}
+
+fn format_rows(
+    cache: &Cache,
+    channel: &Channel,
+    today: &Today,
+    unread_from: Option<MessageId>,
+    show_blocked: bool,
+) -> (Vec<MessageItem>, Vec<i64>, bool) {
     let guild = channel.guild_id;
     let lookup = CacheNames::new(cache, guild).with_times(today);
     let names = lookup.names();
@@ -396,71 +476,7 @@ pub(super) fn channel_view(
             .is_some_and(|thread| thread.latest.is_some());
         messages.push(item);
     }
-    let typing = typing_line(&cache.typing(channel.id, now));
-    let state = cache.messages(channel.id);
-    ChannelView {
-        id: channel.id,
-        title: label,
-        look: channel_look(channel),
-        private: is_private(channel),
-        parent: parent.map(|parent| (parent.id, cache.channel_label(parent))),
-        person: match (channel.kind, cache.recipients(channel).as_slice()) {
-            (ChannelKind::Dm, [only]) => Some(ChannelPerson {
-                id: only.id,
-                username: only.username.clone(),
-                initials: initials(only.display_name()),
-                avatar: only.avatar_url(AVATAR_SIZE),
-                status: cache
-                    .presence(only.id)
-                    .map_or(Status::Offline, |presence| presence.status),
-            }),
-            _ => None,
-        },
-        topic: channel.topic.clone().filter(|topic| !topic.is_empty()),
-        placeholder,
-        can_send: cache.can_send(channel),
-        can_poll: channel.kind.is_private()
-            || cache.permissions(channel).contains(Permissions::SEND_POLLS),
-        can_record: channel.kind.is_private()
-            || cache
-                .permissions(channel)
-                .contains(Permissions::SEND_VOICE_MESSAGES),
-        can_attach: channel.kind.is_private()
-            || cache
-                .permissions(channel)
-                .contains(Permissions::ATTACH_FILES),
-        reaction_choices: reaction_choices(cache, channel.guild_id, now_ms),
-        forum: channel.kind.has_posts().then(|| Forum {
-            can_post: cache.can_send(channel),
-            loaded: cache.forum_loaded(channel.id),
-            posts: post_items(cache, channel, today),
-        }),
-        messages,
-        relative_times,
-        has_reply_age,
-        history_loaded: state.is_some_and(|state| state.history_loaded),
-        reached_start: state.is_some_and(|state| state.reached_start),
-        detached: state.is_some_and(|state| state.detached),
-        can_moderate: channel.guild_id.is_some()
-            && cache
-                .permissions(channel)
-                .contains(Permissions::MANAGE_MESSAGES),
-        slowmode: slowmode(cache, channel),
-        silenced: silenced(cache, channel, today),
-        can_pin: channel.kind.is_private()
-            || cache
-                .permissions(channel)
-                .contains(Permissions::PIN_MESSAGES),
-        threadable: cache.can_start_thread(channel),
-        joinable: channel.kind.is_thread()
-            && !channel.is_archived()
-            && !cache.is_joined(channel.id)
-            && cache.me().is_some_and(|me| !me.bot),
-        callable: cache.can_call(channel),
-        call: calls::call_view(cache, channel),
-
-        typing,
-    }
+    (messages, relative_times, has_reply_age)
 }
 
 fn reactors(

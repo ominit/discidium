@@ -11,21 +11,16 @@ impl ClientScreen {
     }
 
     pub(super) fn entrance(&self, guild: GuildId) -> Option<ChannelId> {
-        let openable = |item: &&crate::snapshot::ChannelItem| item.openable;
-        let channels = &self.snapshot.channels;
-        let last = self
-            .last_channels
+        let cache = self.session.cache();
+        self.last_channels
             .get(&guild)
             .copied()
-            .filter(|last| self.session.cache().channel(*last).is_some());
-        last.or_else(|| {
-            channels
-                .iter()
-                .filter(openable)
-                .find(|item| item.look != crate::snapshot::ChannelLook::Voice)
-                .or_else(|| channels.iter().find(openable))
-                .map(|item| item.id)
-        })
+            .filter(|last| {
+                cache
+                    .channel(*last)
+                    .is_some_and(|info| info.guild_id == Some(guild) && cache.can_view(info))
+            })
+            .or_else(|| snapshot::first_channel(&cache, guild, unix_ms()))
     }
 
     fn visit(&mut self, channel: ChannelId) {
@@ -66,9 +61,10 @@ impl State {
         client.leave_channel();
         client.settings = None;
         client.search = None;
-        client.refresh();
         if let Some(next) = client.entrance(guild) {
             client.open(next);
+        } else {
+            client.refresh();
         }
     }
 

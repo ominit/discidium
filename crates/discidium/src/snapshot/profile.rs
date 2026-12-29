@@ -84,7 +84,7 @@ impl ProfileView {
     }
 }
 
-pub(super) fn profile_view(
+pub(crate) fn profile_view(
     cache: &Cache,
     guild: Option<GuildId>,
     id: UserId,

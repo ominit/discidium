@@ -26,7 +26,7 @@ fn post(item: &PostItem, p: &Palette) -> El {
             .mr(8.0),
         )
         .child(text(item.activity.as_str()).font(SMALL).color(p.faint));
-    row()
+    let card = row()
         .key(format!("post-{id}"))
         .w_full()
         .padding(16.0)
@@ -65,7 +65,8 @@ fn post(item: &PostItem, p: &Palette) -> El {
         .children(
             item.unread
                 .then(|| el().size(8.0, 8.0).radius(4.0).fill(p.heading)),
-        )
+        );
+    super::prefetch(card, super::Destination::Chat(id))
 }
 
 pub fn view(channel: ChannelId, forum: &Forum, p: &Palette) -> El {

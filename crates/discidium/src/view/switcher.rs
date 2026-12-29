@@ -96,25 +96,30 @@ pub(super) fn switcher_panel(switcher: &Switcher, images: &Images, p: &Palette) 
             }
         })
         .on_submit(|s: &mut State, _tx| s.pick(None));
-    let mut card =
-        col()
-            .w(580.0)
-            .padding(16.0)
-            .gap(2.0)
-            .child(input.mb(8.0))
-            .child(
-                col()
-                    .key("switcher-hits")
-                    .w_full()
-                    .max_h(MOST_SHOWN * ROW)
-                    .shrink_by(0.0)
-                    .scroll(ScrollSpec::default())
-                    .children(
-                        switcher.hits.iter().enumerate().map(|(index, hit)| {
-                            hit_row(hit, index == switcher.selected, images, p)
-                        }),
-                    ),
-            );
+    let mut card = col()
+        .w(580.0)
+        .padding(16.0)
+        .gap(2.0)
+        .child(input.mb(8.0))
+        .child(
+            col()
+                .key("switcher-hits")
+                .w_full()
+                .max_h(MOST_SHOWN * ROW)
+                .shrink_by(0.0)
+                .scroll(ScrollSpec::default())
+                .children(switcher.hits.iter().enumerate().map(|(index, hit)| {
+                    let row = hit_row(hit, index == switcher.selected, images, p);
+                    if switcher.errand != Errand::Visit {
+                        return row;
+                    }
+                    let destination = match hit.target {
+                        crate::switcher::Target::Channel(id) => super::Destination::Chat(id),
+                        crate::switcher::Target::Person(id) => super::Destination::Friend(id),
+                    };
+                    super::prefetch(row, destination)
+                })),
+        );
     if switcher.hits.is_empty() {
         card = card.child(
             text(if switcher.query.text.trim() == "@" {

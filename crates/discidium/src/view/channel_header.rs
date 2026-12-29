@@ -17,7 +17,7 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
     if let Some(person) = &channel.person {
         let id = person.id;
         let image = person.avatar.as_deref().and_then(|url| s.images.get(url));
-        return row()
+        return super::prefetch(row(), super::Destination::Profile(id))
             .key("header-person")
             .h(36.0)
             .px(6.0)
@@ -49,7 +49,7 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
         line = line
             .child(icon(&icons::HASH, 20.0).color(p.faint))
             .child(
-                row()
+                super::prefetch(row(), super::Destination::Chat(parent))
                     .key("header-parent")
                     .cursor(Cursor::Pointer)
                     .role("link")

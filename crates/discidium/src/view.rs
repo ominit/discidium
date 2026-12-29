@@ -53,12 +53,27 @@ use rune::{Color, Cx, El, HelpLook, col, el, oklch, row, text};
 use crate::palette::{BODY, LABEL, Palette, SMALL_STRONG};
 use crate::settings::SIDEBAR_WIDTH;
 use crate::snapshot::{ChannelLook, Place};
+use crate::state::prefetch::Destination;
 use crate::state::profile::Origin;
 use crate::state::{ClientScreen, Screen, State};
 
 const ROOT: &str = "client";
 const ROOM_FOR_MEMBERS: f32 = 960.0;
 const ROOM_FOR_ACTIVITY: f32 = 1080.0;
+
+fn prefetch(entry: El, destination: Destination) -> El {
+    use std::time::Duration;
+    let delay = match destination {
+        Destination::Profile(_) => 350,
+        Destination::Server(_) | Destination::Chat(_) | Destination::Friend(_) => 140,
+    };
+    entry
+        .hover_delays(Duration::from_millis(delay), Duration::ZERO)
+        .on_hover_change(move |s: &mut State, inside, tx: &mut rune::Tx| {
+            s.hover_destination(destination, inside, tx);
+            tx.live_only();
+        })
+}
 
 pub fn palette() -> &'static Palette {
     static PALETTE: OnceLock<Palette> = OnceLock::new();

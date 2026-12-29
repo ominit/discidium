@@ -159,9 +159,10 @@ impl ClientScreen {
         }
         self.returning = None;
         self.place = to.guild.map_or(Place::Home, Place::Guild);
-        self.refresh();
         if let Some(next) = channel.or_else(|| self.entrance(to.guild?)) {
             self.show(next);
+        } else {
+            self.refresh();
         }
         true
     }

@@ -29,6 +29,14 @@ impl Cache {
             return;
         }
         channel.last_message_id = Some(last);
+        if let Some(history) = self.messages.get_mut(&id)
+            && history.history_loaded
+            && !history.detached
+            && history.get(last).is_none()
+        {
+            history.invalidate();
+            self.loading_history.remove(&id);
+        }
         self.read.entry(id).or_insert(ReadMark {
             last_read: previous,
             ..ReadMark::default()

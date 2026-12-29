@@ -406,7 +406,18 @@ impl Focus {
     }
 }
 
-pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snapshot {
+#[cfg(test)]
+fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snapshot {
+    assemble(cache, focus, now, today, None)
+}
+
+fn assemble(
+    cache: &Cache,
+    focus: &Focus,
+    now: Instant,
+    today: &Today,
+    rows: Option<Vec<MessageItem>>,
+) -> Snapshot {
     let Focus {
         place,
         channel: selected,
@@ -493,36 +504,22 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snaps
                 .guild(guild)
                 .and_then(|guild| guild.name.clone())
                 .unwrap_or_default(),
-            cache
-                .channel_entries(guild)
-                .into_iter()
-                .filter(|entry| {
-                    !entry.channel.kind.is_thread()
-                        || selected == Some(entry.channel.id)
-                        || cache.is_listed(entry.channel, now_ms)
-                })
+            listed_channels(cache, guild, selected, now_ms)
                 .map(|entry| {
-                    (
-                        guild_item(
-                            cache,
-                            entry.channel,
-                            entry.depth,
-                            selected,
-                            typing(entry.channel.id),
-                        ),
+                    guild_item(
+                        cache,
                         entry.channel,
+                        entry.depth,
+                        selected,
+                        typing(entry.channel.id),
                     )
                 })
-                .filter(|(item, channel)| {
-                    item.selected || item.unread || item.mentions > 0 || !is_folded(cache, channel)
-                })
-                .map(|(item, _)| item)
                 .collect(),
         ),
     };
     let channel = selected
         .and_then(|id| cache.channel(id))
-        .map(|channel| channel_view(cache, channel, now, today, unread_from, show_blocked));
+        .map(|channel| channel_view(cache, channel, now, today, unread_from, show_blocked, rows));
     let members = match place {
         Place::Guild(guild) => member_rows(cache, guild),
         Place::Home => MemberRows::default(),
@@ -563,6 +560,42 @@ pub fn build(cache: &Cache, focus: &Focus, now: Instant, today: &Today) -> Snaps
 
 pub fn own_profile(cache: &Cache, today: &Today) -> Option<ProfileView> {
     profile_view(cache, None, cache.me()?.id, today)
+}
+
+fn listed_channels(
+    cache: &Cache,
+    guild: GuildId,
+    selected: Option<ChannelId>,
+    now_ms: u64,
+) -> impl Iterator<Item = discidium_core::ChannelEntry<'_>> {
+    cache
+        .channel_entries(guild)
+        .into_iter()
+        .filter(move |entry| {
+            let channel = entry.channel;
+            if selected == Some(channel.id) {
+                return true;
+            }
+            if channel.kind.is_thread() && !cache.is_listed(channel, now_ms) {
+                return false;
+            }
+            !is_folded(cache, channel)
+                || cache.mentions(channel.id) > 0
+                || (channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel))
+        })
+}
+
+pub fn first_channel(cache: &Cache, guild: GuildId, now_ms: u64) -> Option<ChannelId> {
+    let mut voice = None;
+    for entry in listed_channels(cache, guild, None, now_ms) {
+        let channel = entry.channel;
+        if channel_look(channel) == ChannelLook::Voice {
+            voice.get_or_insert(channel.id);
+        } else if channel.kind.has_text() || channel.kind.has_posts() {
+            return Some(channel.id);
+        }
+    }
+    voice
 }
 
 fn is_folded(cache: &Cache, channel: &Channel) -> bool {
@@ -793,11 +826,14 @@ pub const fn channel_look(channel: &Channel) -> ChannelLook {
 mod activity;
 mod calls;
 mod components;
+mod formatted;
 mod media;
 mod members;
+pub use formatted::Formatted;
 mod messages;
 mod panels;
 mod system;
+mod tail;
 #[cfg(test)]
 mod tests;
 
@@ -819,4 +855,5 @@ pub use panels::{Forum, FriendItem, FriendsTab, PinItem, PostItem, tag_label};
 use panels::{friend_items, pin_items, post_items};
 mod profile;
 pub use profile::ProfileView;
-use profile::profile_view;
+pub(crate) use profile::profile_view;
+pub use tail::tail_images;

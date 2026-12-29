@@ -90,7 +90,7 @@ fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -
         .cloned()
         .chain(tag.as_ref().and_then(|tag| tag.badge.clone()))
         .collect();
-    row()
+    super::prefetch(row(), super::Destination::Profile(id))
         .on_visible(move |s: &mut State, visible, _tx| {
             if visible {
                 for url in &pictures {

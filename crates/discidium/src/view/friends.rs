@@ -124,7 +124,7 @@ fn friend_row(
             }
         });
     if befriended {
-        row_ = row_
+        row_ = super::prefetch(row_, super::Destination::Friend(id))
             .cursor(Cursor::Pointer)
             .on_press(move |s: &mut State| s.open_dm(id));
     }
@@ -345,7 +345,7 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
                 ),
             );
     }
-    card
+    super::prefetch(card, super::Destination::Profile(id))
 }
 
 fn active_now(client: &ClientScreen, images: &Images, p: &Palette) -> El {

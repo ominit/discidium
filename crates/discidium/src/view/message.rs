@@ -92,7 +92,8 @@ const fn system_icon(kind: SystemKind) -> &'static Icon {
 
 fn author_name(message: &MessageItem, p: &Palette) -> El {
     let author = message.author_id;
-    el().key(format!("author-{}", message.id))
+    super::prefetch(el(), super::Destination::Profile(author))
+        .key(format!("author-{}", message.id))
         .cursor(Cursor::Pointer)
         .role("button")
         .label(message.author.clone())
@@ -437,7 +438,7 @@ fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
                     Some(1.0),
                 )),
         );
-    col()
+    super::prefetch(col(), super::Destination::Chat(id))
         .key(format!("open-thread-{id}"))
         .w_full()
         .max_w(THREAD_CARD)
@@ -741,7 +742,7 @@ fn gutter(message: &MessageItem, view: &RowView<'_>, p: &Palette) -> El {
             .avatar
             .as_deref()
             .and_then(|url| view.images.get(url));
-        return el()
+        return super::prefetch(el(), super::Destination::Profile(author))
             .key(format!("avatar-{}", message.id))
             .size(AVATAR, AVATAR)
             .mt(2.0)

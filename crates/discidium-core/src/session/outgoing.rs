@@ -117,7 +117,7 @@ impl Session {
             if !explicit
                 && cache
                     .messages(channel)
-                    .is_some_and(|history| history.detached)
+                    .is_some_and(|history| history.detached || history.needs_refresh())
             {
                 return false;
             }

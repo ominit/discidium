@@ -196,15 +196,6 @@ impl Cache {
         }
     }
 
-    pub fn mark_forum_loaded(&mut self, forum: ChannelId) {
-        self.version = self.version.wrapping_add(1);
-        self.loaded_forums.insert(forum);
-    }
-
-    pub fn forum_loaded(&self, forum: ChannelId) -> bool {
-        self.loaded_forums.contains(&forum)
-    }
-
     pub fn usable_tags<'a>(&self, forum: &'a Channel) -> Vec<&'a ForumTag> {
         let manages = self
             .permissions(forum)

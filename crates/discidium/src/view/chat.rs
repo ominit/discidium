@@ -317,6 +317,33 @@ fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
         .on_at_bottom(|s: &mut State, at_bottom| s.scrolled_to_bottom(at_bottom))
         .child(rows);
     let mut area = area.key("conversation").child(with_scroll_bar(list, p));
+    if !channel.history_loaded
+        && client
+            .history_error
+            .as_ref()
+            .is_some_and(|(id, _)| *id == channel.id)
+    {
+        area = area.child(
+            row()
+                .key("stale-history")
+                .w_full()
+                .center()
+                .gap(8.0)
+                .py(6.0)
+                .fill(p.card)
+                .child(
+                    text("Couldn't refresh messages")
+                        .font(SMALL_STRONG)
+                        .color(p.text)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(
+                    button("retry-history", "Try again", Tone::Secondary, p)
+                        .on_press(|s: &mut State| s.reload_history()),
+                ),
+        );
+    }
     if channel.detached {
         area = area.child(
             jump_button("jump-present", "Jump to present", p)
@@ -355,6 +382,9 @@ fn jump_button(key: &str, label: &str, p: &Palette) -> El {
 }
 
 fn top_row(channel: &ChannelView, images: &Images, p: &Palette) -> El {
+    if !channel.history_loaded {
+        return el().key(TOP_ROW).h(1.0);
+    }
     if !channel.reached_start {
         let oldest = channel
             .messages

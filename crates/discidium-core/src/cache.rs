@@ -68,6 +68,7 @@ impl MessageEntry {
 pub struct Messages {
     entries: VecDeque<MessageEntry>,
     pub history_loaded: bool,
+    refresh_through: Option<MessageId>,
     pub reached_start: bool,
     pub detached: bool,
 }
@@ -161,6 +162,9 @@ pub struct Cache {
     users: BTreeMap<UserId, User>,
     presences: BTreeMap<UserId, Presence>,
     messages: BTreeMap<ChannelId, Messages>,
+    previews: VecDeque<(ChannelId, Vec<MessageId>)>,
+    recent_chats: VecDeque<ChannelId>,
+    pub(crate) loading_history: BTreeMap<ChannelId, Instant>,
     unsent: BTreeMap<MessageId, Unsent>,
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
     read: BTreeMap<ChannelId, ReadMark>,
@@ -174,7 +178,7 @@ pub struct Cache {
     joined_threads: BTreeSet<ChannelId>,
     guild_alerts: BTreeMap<GuildId, (u8, bool)>,
     channel_alerts: BTreeMap<ChannelId, u8>,
-    loaded_forums: BTreeSet<ChannelId>,
+    forums: forums::Forums,
     pins: BTreeMap<ChannelId, Vec<Message>>,
     voice: BTreeMap<(GuildId, UserId), discidium_model::VoiceState>,
     calls: calls::Calls,
@@ -293,7 +297,13 @@ impl Cache {
     }
 
     pub fn messages(&self, channel: ChannelId) -> Option<&Messages> {
-        self.messages.get(&channel)
+        let history = self.messages.get(&channel)?;
+        if (history.needs_refresh() || self.previews.iter().any(|(id, _)| *id == channel))
+            && !self.can_preview(channel)
+        {
+            return None;
+        }
+        Some(history)
     }
 
     pub fn direct_channel(&self, user: UserId) -> Option<ChannelId> {
@@ -660,6 +670,7 @@ impl Cache {
             self.note_reply(newest);
         }
         let entry = self.messages.entry(channel).or_default();
+        entry.replace_stale(&messages, reached_start);
         let paging_back = entry.history_loaded;
         entry.history_loaded = true;
         entry.reached_start |= reached_start;
@@ -700,6 +711,8 @@ impl Cache {
     }
 
     pub fn reset_messages(&mut self, channel: ChannelId) {
+        self.loading_history.remove(&channel);
+        self.take_preview(channel);
         self.version = self.version.wrapping_add(1);
         self.messages.remove(&channel);
         self.show_all_unsent(Some(channel));
@@ -793,10 +806,19 @@ impl Cache {
         let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
         let sticker_packs = std::mem::take(&mut self.sticker_packs);
         let unsent = std::mem::take(&mut self.unsent);
-        let profiles = if self.me.as_ref().is_some_and(|me| me.id == ready.user.id) {
-            std::mem::take(&mut self.profiles).after_reconnect()
+        let same_account = self.me.as_ref().is_some_and(|me| me.id == ready.user.id);
+        let chats = if same_account {
+            self.take_recent_chats()
         } else {
-            profiles::Profiles::default()
+            Vec::new()
+        };
+        let (profiles, forums) = if same_account {
+            (
+                std::mem::take(&mut self.profiles).after_reconnect(),
+                self.keep_forums(None).after_reconnect(),
+            )
+        } else {
+            (profiles::Profiles::default(), forums::KeptForums::default())
         };
         let own_settings = if ready.user.bot {
             std::mem::take(&mut self.settings)
@@ -856,6 +878,8 @@ impl Cache {
         for settings in &ready.user_guild_settings.0 {
             self.apply_guild_settings(settings);
         }
+        self.restore_forums(forums);
+        self.restore_chats(chats);
         self.show_all_unsent(None);
     }
 
@@ -914,6 +938,7 @@ impl Cache {
     }
 
     fn insert_guild(&mut self, guild: &Guild) {
+        let forums = self.keep_forums(Some(guild.id));
         if !self.guild_order.contains(&guild.id) {
             self.guild_order.push(guild.id);
         }
@@ -968,6 +993,7 @@ impl Cache {
         for presence in &guild.presences {
             self.presences.insert(presence.user.id, presence.clone());
         }
+        self.restore_forums(forums);
         self.build_member_list(guild.id);
     }
 
@@ -975,6 +1001,7 @@ impl Cache {
         self.guild_order.retain(|guild| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
         self.profiles.forget_server(id);
+        self.forums.forget_server(id);
         if let Some(info) = self.guilds.remove(&id) {
             for channel in info.channels {
                 self.channels.remove(&channel);
@@ -1013,9 +1040,13 @@ impl Cache {
         {
             info.channels.retain(|channel| *channel != id);
         }
+        self.loading_history.remove(&id);
+        self.take_preview(id);
+        self.recent_chats.retain(|chat| *chat != id);
         self.messages.remove(&id);
         self.forget_unsent_in(id);
         self.joined_threads.remove(&id);
+        self.forums.forget(id);
         self.forget_call(id);
     }
 
@@ -1101,12 +1132,16 @@ mod cooldown;
 mod emoji_uses;
 pub use emoji_uses::KeptEmojiUses;
 mod favorites;
+mod forums;
+pub(crate) use forums::{FoundPosts, PostList};
 mod roster;
 pub use roster::BotAccess;
 mod passive;
 mod people;
+mod previews;
 mod profiles;
 mod reactions;
+mod recent;
 mod roles;
 pub(crate) use reactions::ReactorQuery;
 pub use roles::Step;

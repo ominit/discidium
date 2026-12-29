@@ -245,12 +245,14 @@ pub struct ClientScreen {
     pub channel: Option<ChannelId>,
     pub composer: TextEdit,
     pub snapshot: Snapshot,
+    formatted: snapshot::Formatted,
     pub settings: Option<SettingsPage>,
     pub spot: Spot,
     pub confirm: Option<Confirm>,
     pub files: Vec<files::StagedFile>,
     pub uploading: usize,
     pub history_error: Option<(ChannelId, String)>,
+    prefetch: prefetch::Prefetch,
     pub at_bottom: bool,
     last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
     pub draft: Draft,
@@ -307,6 +309,7 @@ pub struct ClientScreen {
     caught_up: bool,
     pub notice: Option<String>,
     seen_version: Option<u64>,
+    images_due: bool,
     counting_down: bool,
     last_draft: String,
     save_on_connect: bool,
@@ -750,11 +753,13 @@ impl State {
         {
             client.session.load_pins(channel);
         }
+        let images_due = std::mem::take(&mut client.images_due);
         if refreshed {
             self.show_plugins_reactions();
         }
-        if changed {
+        if changed || images_due {
             self.request_images();
+            changed |= self.images.cut_faces();
             self.update_title(tx);
         }
         changed
@@ -812,6 +817,13 @@ impl State {
             .flat_map(Rendered::faces)
             .map(str::to_owned)
             .chain(typed.iter().cloned())
+            .collect();
+        let chat: Vec<(String, f32)> = snapshot
+            .channel
+            .iter()
+            .flat_map(|channel| channel.messages.iter().rev())
+            .flat_map(|message| message.images(self.plugins.reaches(&Reach::Reactions)))
+            .map(|(url, size)| (url.into_owned(), size))
             .collect();
         let wanted: Vec<(String, f32)> = snapshot
             .me
@@ -889,14 +901,6 @@ impl State {
                     .into_iter()
                     .map(|url| (url, stage::PORTRAIT)),
             )
-            .chain(
-                snapshot
-                    .channel
-                    .iter()
-                    .flat_map(|channel| &channel.messages)
-                    .flat_map(|message| message.images(self.plugins.reaches(&Reach::Reactions)))
-                    .map(|(url, size)| (url.into_owned(), size)),
-            )
             .chain(elsewhere.iter().copied().flat_map(Rendered::images))
             .chain(
                 snapshot
@@ -919,7 +923,7 @@ impl State {
             )
             .chain(self.account_pictures())
             .collect();
-        for (url, size_pt) in wanted {
+        for (url, size_pt) in chat.into_iter().chain(wanted) {
             self.images.request(&url, size_pt);
         }
         for url in faces {
@@ -1015,6 +1019,7 @@ impl State {
             self.background_event(session, &event, notifications);
             return;
         }
+        self.prefetch_finished(&event);
         let Some(client) = self.client_mut() else {
             return;
         };
@@ -1061,7 +1066,33 @@ impl State {
         {
             client.person_messaged(*user, content, failure.as_ref());
         }
-        if let ClientEvent::HistoryFailed { channel, error } = &event {
+        if let ClientEvent::Gateway(gateway) = &event
+            && let Event::PassiveUpdate(update) = gateway.as_ref()
+            && let Some(channel) = client.channel
+            && update
+                .updated_channels
+                .iter()
+                .any(|change| change.id == channel)
+            && !client.hides_chat()
+            && !client.is_locked()
+        {
+            let missing = client
+                .session
+                .cache()
+                .messages(channel)
+                .is_some_and(discidium_core::Messages::needs_refresh);
+            if missing {
+                client.session.open_history(channel);
+            }
+        }
+        if let ClientEvent::HistoryLoaded { channel } = &event
+            && client.channel == Some(*channel)
+        {
+            client.history_error = None;
+        }
+        if let ClientEvent::HistoryFailed { channel, error } = &event
+            && client.channel == Some(*channel)
+        {
             client.history_error = Some((*channel, error.clone()));
         }
         if matches!(event, ClientEvent::UploadFinished { .. }) {
@@ -1276,12 +1307,14 @@ impl State {
             channel: None,
             composer: TextEdit::new(""),
             snapshot: Snapshot::default(),
+            formatted: snapshot::Formatted::default(),
             settings: None,
             spot: Spot::default(),
             confirm: None,
             files: Vec::new(),
             uploading: 0,
             history_error: None,
+            prefetch: prefetch::Prefetch::default(),
             at_bottom: true,
             last_channels: std::collections::BTreeMap::new(),
             draft: Draft::Message,
@@ -1343,6 +1376,7 @@ impl State {
 
             notice: self.plugin_notice.take(),
             seen_version: None,
+            images_due: false,
             counting_down: false,
             last_draft: String::new(),
             save_on_connect,
@@ -1459,24 +1493,23 @@ impl ClientScreen {
         let cache = self.session.cache();
         let version = cache.version();
         let today = self.today();
-        let snapshot = snapshot::build(
-            &cache,
-            &snapshot::Focus {
-                unread_from: self.unread_from,
-                profile: self.profile.as_ref().map(|open| open.user),
-                pins: self.pins_open,
-                show_blocked: self.show_blocked,
-                ..snapshot::Focus::at(self.place, self.channel)
-            },
-            Instant::now(),
-            &today,
-        );
+        let focus = snapshot::Focus {
+            unread_from: self.unread_from,
+            profile: self.profile.as_ref().map(|open| open.user),
+            pins: self.pins_open,
+            show_blocked: self.show_blocked,
+            ..snapshot::Focus::at(self.place, self.channel)
+        };
+        let snapshot =
+            self.formatted
+                .build(&cache, &focus, Instant::now(), &today, &mut self.snapshot);
         if let Some(card) = &mut self.user_card {
             card.profile = snapshot::own_profile(&cache, &today);
         }
         drop(cache);
         self.seen_version = Some(version);
         self.snapshot = snapshot;
+        self.images_due = true;
     }
 
     pub(super) fn leave_channel(&mut self) {
@@ -1558,14 +1591,11 @@ impl ClientScreen {
             return;
         };
         let forum = info.kind.has_posts();
-        let loaded = cache
-            .messages(channel)
-            .is_some_and(|messages| messages.history_loaded);
         drop(cache);
         if forum {
             self.session.load_forum(channel);
-        } else if !loaded && !self.hides_chat() {
-            self.session.load_history(channel);
+        } else if !self.hides_chat() {
+            self.session.open_history(channel);
         }
     }
 
@@ -1785,6 +1815,7 @@ pub fn unix_ms() -> u64 {
 pub mod accounts;
 pub mod calls;
 pub mod channels;
+mod chat_images;
 mod code_login;
 pub mod completion;
 mod conversations;
@@ -1808,6 +1839,7 @@ pub mod polls;
 mod popover;
 pub mod posts;
 mod preferences;
+pub mod prefetch;
 pub mod profile;
 pub mod profile_edit;
 pub mod recording;

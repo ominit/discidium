@@ -521,6 +521,9 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
                 }
             });
     }
+    if item.openable && !item.selected && item.look != ChannelLook::Voice {
+        entry = super::prefetch(entry, super::Destination::Chat(id));
+    }
     if item.voice.is_empty() {
         return entry;
     }

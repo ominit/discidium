@@ -36,6 +36,12 @@ impl Today {
         Self::at(ZonedDateTime::now(), hours)
     }
 
+    pub fn same_labels(&self, other: &Self) -> bool {
+        self.hours == other.hours
+            && self.now.date() == other.now.date()
+            && self.now.time_zone() == other.now.time_zone()
+    }
+
     pub fn now_ms(&self) -> u64 {
         u64::try_from(self.now.timestamp().as_millisecond()).unwrap_or_default()
     }
