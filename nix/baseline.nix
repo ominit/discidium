@@ -11,24 +11,12 @@
       deny.settings = {
         advisories.ignore = [
           {
-            id = "RUSTSEC-2026-0207";
-            reason = "davey pulls in libcrux-sha3 for post-quantum keys, which Discord's encryption doesn't use. Remove once davey moves to openmls 0.10.";
-          }
-          {
-            id = "RUSTSEC-2026-0208";
-            reason = "davey pulls in libcrux-sha3 for post-quantum keys, which Discord's encryption doesn't use. Remove once davey moves to openmls 0.10.";
-          }
-          {
-            id = "RUSTSEC-2026-0212";
-            reason = "Only libcrux-sha3 uses libcrux-secrets, and Discord's encryption doesn't use libcrux-sha3. Remove once davey moves to openmls 0.10.";
-          }
-          {
             id = "RUSTSEC-2026-0387";
-            reason = "Possible timing leak in the P-256 math that Discord's encryption uses. Signing keys are new for every voice session, so there is little to learn from it. Remove once davey moves to p256 0.14 and openmls 0.10.";
+            reason = "Only gleam-core's age dependency still uses p256 0.13. Discidium compiles Gleam plugins without calling Gleam's encryption helpers.";
           }
           {
             id = "RUSTSEC-2026-0620";
-            reason = "davey pulls in curve25519-dalek for Curve25519 keys, but Discord's encryption uses P-256. Remove once davey moves to openmls 0.10.";
+            reason = "Only gleam-core's age dependency still uses curve25519-dalek 4. Discidium compiles Gleam plugins without calling Gleam's encryption helpers.";
           }
         ];
         licenses.allow = [
