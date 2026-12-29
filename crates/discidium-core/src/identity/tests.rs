@@ -155,7 +155,7 @@ fn launch_signatures_report_no_client_mods() {
     for _ in 0..100 {
         let signature = ClientProperties::detect().launch_signature;
         let bits = u128::from_str_radix(&signature.replace('-', ""), 16).unwrap();
-        assert_eq!(bits & !CLEAN_LAUNCH_MASK, 0, "{signature}");
+        assert!(bits & !CLEAN_LAUNCH_MASK == 0);
         assert_eq!(signature.chars().nth(14), Some('4'));
     }
 }

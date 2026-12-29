@@ -65,9 +65,13 @@ fn translate_is_one_click_inline_and_dismissible() {
     assert_eq!(sent[0].authorization, None);
     assert!(!sent[0].headers.contains_key("cookie"));
     assert!(!sent[0].headers.contains_key("x-super-properties"));
+    h.point_at("translation-dismiss-3005");
     let [_, row_y, _, height] = area(&h, "msg-3005").unwrap();
     let [_, y, _, hgt] = area(&h, "translation-3005").unwrap();
-    assert!(y > row_y && y + hgt <= row_y + height);
+    assert!(
+        y > row_y && y + hgt <= row_y + height,
+        "translation {y}+{hgt} outside message {row_y}+{height}"
+    );
     h.click("translation-dismiss-3005");
     assert!(h.rt.find("translation-3005").is_none());
     assert_eq!(

@@ -76,9 +76,10 @@ async fn a_solved_captcha_is_sent_with_the_same_login() {
             ],
         ),
     );
+    let password = crate::identity::random_uuid();
     let reply = login(router, &solved)
         .await
-        .password("ada@example.com", "correct horse")
+        .password("ada@example.com", &password)
         .await
         .unwrap();
     assert!(matches!(reply, LoginReply::Token(token) if token == "the-token"));
@@ -89,6 +90,7 @@ async fn a_solved_captcha_is_sent_with_the_same_login() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen[0].1, seen[1].1);
     assert_eq!(seen[0].1["login"], "ada@example.com");
+    assert!(seen[0].1["password"] == password);
     assert_eq!(seen[0].0["x-fingerprint"], "1.fingerprint");
     assert!(!seen[0].0.contains_key("x-captcha-key"));
     assert_eq!(seen[1].0["x-captcha-key"], "solved");
@@ -106,7 +108,10 @@ async fn gives_up_when_every_captcha_is_refused() {
             (0..=CAPTCHA_ROUNDS).map(|_| wants_captcha()).collect(),
         ),
     );
-    let result = login(router, &solved).await.password("ada", "x").await;
+    let result = login(router, &solved)
+        .await
+        .password("ada", &crate::identity::random_uuid())
+        .await;
     assert!(matches!(result, Err(LoginError::Http(Error::Captcha(_)))));
     assert_eq!(solved.lock().unwrap().len(), CAPTCHA_ROUNDS);
     assert_eq!(seen.lock().unwrap().len(), CAPTCHA_ROUNDS + 1);
@@ -147,7 +152,11 @@ async fn a_second_factor_finishes_the_login() {
             replies(&seen, vec![(StatusCode::OK, json!({"token": "the-token"}))]),
         );
     let login = login(router, &solved).await;
-    let LoginReply::SecondFactor(factor) = login.password("ada", "x").await.unwrap() else {
+    let LoginReply::SecondFactor(factor) = login
+        .password("ada", &crate::identity::random_uuid())
+        .await
+        .unwrap()
+    else {
         panic!("expected a second factor");
     };
     assert_eq!(factor.methods, [MfaMethod::Totp, MfaMethod::Sms]);
@@ -202,7 +211,7 @@ async fn refused_logins_say_why() {
     let login = login(router, &solved).await;
     let mut said = Vec::new();
     for _ in 0..3 {
-        let Err(error) = login.password("ada", "x").await else {
+        let Err(error) = login.password("ada", &crate::identity::random_uuid()).await else {
             panic!("expected a refusal");
         };
         said.push(error.to_string());
