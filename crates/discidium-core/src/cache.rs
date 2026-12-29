@@ -793,7 +793,11 @@ impl Cache {
         let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
         let sticker_packs = std::mem::take(&mut self.sticker_packs);
         let unsent = std::mem::take(&mut self.unsent);
-        let profiles = std::mem::take(&mut self.profiles).after_reconnect();
+        let profiles = if self.me.as_ref().is_some_and(|me| me.id == ready.user.id) {
+            std::mem::take(&mut self.profiles).after_reconnect()
+        } else {
+            profiles::Profiles::default()
+        };
         let own_settings = if ready.user.bot {
             std::mem::take(&mut self.settings)
         } else {

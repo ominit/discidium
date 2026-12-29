@@ -167,3 +167,30 @@ fn listed_people_bring_their_activities_and_devices() {
     assert_eq!(cache.presence(UserId::new(1)).unwrap().status, Status::Idle);
     assert_eq!(games(&cache, 2), ["Balatro"]);
 }
+
+#[test]
+fn a_partial_presence_preserves_the_game_until_it_is_cleared() {
+    let mut cache = synced();
+    let change = |cache: &mut Cache, presence: Value| {
+        update(
+            cache,
+            2,
+            2,
+            &json!([{
+                "op": "UPDATE", "index": 1,
+                "item": {"member": {"user":user("1", "user1"), "presence":presence}}
+            }]),
+        );
+    };
+    change(&mut cache, json!({"status":"idle"}));
+    assert_eq!(games(&cache, 1), ["Custom Status", "Celeste"]);
+    let updated = cache.presence(UserId::new(1)).unwrap();
+    assert_eq!(updated.status, Status::Idle);
+    assert_eq!(updated.client_status.desktop, Some(Status::Dnd));
+    change(&mut cache, json!({"status":"offline"}));
+    assert!(games(&cache, 1).is_empty());
+    assert_eq!(
+        cache.presence(UserId::new(1)).unwrap().client_status,
+        ClientStatus::default()
+    );
+}

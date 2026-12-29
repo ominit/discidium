@@ -13,9 +13,9 @@ pub struct ListGroup {
 pub struct ListPresence {
     pub status: Status,
     #[serde(default)]
-    pub client_status: ClientStatus,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
-    pub activities: Vec<serde_json::Value>,
+    pub client_status: Option<ClientStatus>,
+    #[serde(default)]
+    pub activities: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

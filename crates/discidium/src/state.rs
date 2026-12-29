@@ -624,6 +624,7 @@ impl State {
             self.receive(message);
         }
         changed |= self.previews_ready();
+        changed |= self.profile_picture_ready();
         changed |= self.images.cut_faces();
         if self.images.animations.step() {
             tx.wake_after(crate::images::FRAME);

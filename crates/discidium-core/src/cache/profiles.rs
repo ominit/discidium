@@ -36,18 +36,20 @@ impl Profiles {
     }
 
     fn entry(&mut self, user: UserId, guild: Option<GuildId>) -> &mut Known {
-        let elsewhere = self.of(user).find_map(|known| {
-            let shared = without_server(known.profile.as_ref()?);
-            Some((known.shared_as_of, shared))
-        });
-        let known = self.0.entry((user, guild)).or_default();
-        if known.profile.is_none()
-            && let Some((as_of, shared)) = elsewhere
-        {
-            known.shared_as_of = as_of;
-            known.profile = Some(shared);
+        let key = (user, guild);
+        if self.0.get(&key).is_none_or(|known| known.profile.is_none()) {
+            let elsewhere = self.of(user).find_map(|known| {
+                let shared = without_server(known.profile.as_ref()?);
+                Some((known.shared_as_of, shared))
+            });
+            if let Some((as_of, shared)) = elsewhere {
+                let known = self.0.entry(key).or_default();
+                known.shared_as_of = as_of;
+                known.profile = Some(shared);
+                return known;
+            }
         }
-        known
+        self.0.entry(key).or_default()
     }
 
     fn asked_at(
@@ -131,20 +133,18 @@ impl Cache {
         &mut self,
         user: UserId,
         guild: Option<GuildId>,
-        profile: Profile,
+        mut profile: Profile,
         asked: Instant,
     ) {
-        if !self.profiles.0.contains_key(&(user, guild)) {
+        let Some(known) = self.profiles.asked_at(user, guild, asked) else {
             return;
-        }
-        self.version = self.version.wrapping_add(1);
+        };
+        known.loading = false;
+        let here = known.profile.get_or_insert_default();
+        here.guild_member_profile = profile.guild_member_profile.take();
+        here.guild_member = profile.guild_member.take();
         self.profiles.share(user, &profile, asked);
-        if let Some(known) = self.profiles.asked_at(user, guild, asked) {
-            known.loading = false;
-            let here = known.profile.get_or_insert_default();
-            here.guild_member_profile = profile.guild_member_profile;
-            here.guild_member = profile.guild_member;
-        }
+        self.version = self.version.wrapping_add(1);
     }
 
     pub(crate) fn profile_failed(&mut self, user: UserId, guild: Option<GuildId>, asked: Instant) {

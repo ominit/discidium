@@ -40,6 +40,7 @@ pub struct OpenProfile {
     pub message: TextEdit,
     pub delivery: Delivery,
     second: u64,
+    waiting_for_picture: bool,
     on_screen: BTreeSet<usize>,
 }
 
@@ -53,6 +54,7 @@ impl OpenProfile {
             message: TextEdit::new(""),
             delivery: Delivery::Idle,
             second: 0,
+            waiting_for_picture: false,
             on_screen: BTreeSet::new(),
         }
     }
@@ -126,6 +128,22 @@ impl State {
         } else {
             open.on_screen.remove(&index);
         }
+    }
+
+    pub(super) fn profile_picture_ready(&mut self) -> bool {
+        let Screen::Client(client) = &mut self.screen else {
+            return false;
+        };
+        let (Some(open), Some(profile)) = (&mut client.profile, &client.snapshot.profile) else {
+            return false;
+        };
+        let waiting = profile.picture.as_deref().is_some_and(|url| {
+            !self
+                .images
+                .get(url)
+                .is_some_and(rune::image::Image::is_ready)
+        });
+        std::mem::replace(&mut open.waiting_for_picture, waiting) && !waiting
     }
 
     pub fn close_profile(&mut self) {

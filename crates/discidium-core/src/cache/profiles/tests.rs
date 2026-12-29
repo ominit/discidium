@@ -194,3 +194,29 @@ fn a_banner_changed_on_another_device_is_asked_for_again() {
     assert!(cache.start_profile(ME, None, now));
     assert!(!cache.start_profile(ADA, FIRST, now));
 }
+
+#[test]
+fn a_late_response_does_not_restore_a_denied_profile() {
+    let (mut cache, now) = known();
+    let retry = now + FRESH_FOR;
+    assert!(cache.start_profile(ADA, FIRST, retry));
+    let later = retry + Duration::from_secs(1);
+    assert!(cache.start_profile(ADA, SECOND, later));
+    cache.profile_denied(ADA, SECOND, later);
+    cache.set_profile(ADA, FIRST, page("stale", "stale here"), retry);
+    assert_eq!(cache.profile(ADA, FIRST), None);
+    assert_eq!(cache.profile(ADA, SECOND), None);
+}
+
+#[test]
+fn profile_cache_does_not_follow_an_account_change() {
+    let (mut cache, _) = known();
+    happens(
+        &mut cache,
+        "READY",
+        &json!({
+            "user":user("9","someone"), "session_id":"other", "guilds":[]
+        }),
+    );
+    assert!(cache.profile(ADA, FIRST).is_none());
+}

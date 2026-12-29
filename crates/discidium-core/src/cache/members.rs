@@ -113,15 +113,16 @@ impl Cache {
             }
         }
         if let Some(groups) = &update.groups {
-            let rows = groups.iter().map(|group| group.count as usize + 1).sum();
-            list.items.resize(rows, None);
-            for item in list.items.iter_mut().flatten() {
-                if let ListItem::Group(shown) = item
-                    && let Some(group) = groups.iter().find(|group| group.id == shown.id)
+            let mut rows = 0;
+            for group in groups {
+                if let Some(Some(ListItem::Group(shown))) = list.items.get_mut(rows)
+                    && shown.id == group.id
                 {
                     shown.count = group.count;
                 }
+                rows += group.count as usize + 1;
             }
+            list.items.resize(rows, None);
         }
     }
 
@@ -196,16 +197,28 @@ impl Cache {
             member.communication_disabled_until.as_ref(),
         );
         if let Some(presence) = &member.presence {
-            self.presences.insert(
-                member.user.id,
-                Presence {
+            let current = self
+                .presences
+                .entry(member.user.id)
+                .or_insert_with(|| Presence {
                     user: PresenceUser { id: member.user.id },
                     status: presence.status,
-                    client_status: presence.client_status.clone(),
-                    activities: presence.activities.clone(),
+                    client_status: ClientStatus::default(),
+                    activities: Vec::new(),
                     guild_id: Some(guild),
-                },
-            );
+                });
+            current.status = presence.status;
+            if matches!(presence.status, Status::Offline | Status::Invisible) {
+                current.client_status = ClientStatus::default();
+                current.activities.clear();
+            } else {
+                if let Some(devices) = &presence.client_status {
+                    current.client_status.clone_from(devices);
+                }
+                if let Some(activities) = &presence.activities {
+                    current.activities.clone_from(activities);
+                }
+            }
         }
     }
 }

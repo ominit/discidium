@@ -430,3 +430,29 @@ fn the_card_is_full_from_the_first_frame_in_another_server() {
         assert!(has_text(&h, text), "{text} in {:?}", h.texts());
     }
 }
+
+#[test]
+fn the_large_profile_picture_redraws_once_when_decoding_finishes() {
+    let mut h = members();
+    h.click("member-1001");
+    loaded(&mut h);
+    h.change(|s| {
+        let client = s.client().unwrap();
+        let url = client
+            .snapshot
+            .profile
+            .as_ref()
+            .unwrap()
+            .picture
+            .clone()
+            .unwrap();
+        assert!(!s.profile_picture_ready());
+        s.images.loaded(
+            url.clone(),
+            b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>".to_vec(),
+        );
+        s.images.get(&url).unwrap().wait().unwrap();
+        assert!(s.profile_picture_ready());
+        assert!(!s.profile_picture_ready());
+    });
+}
