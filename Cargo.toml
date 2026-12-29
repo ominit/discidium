@@ -108,7 +108,7 @@ opt-level = 3
 opt-level = 3
 
 [workspace.dependencies]
-baseline-perf = { git = "https://github.com/ominit/baseline", rev = "896903f08d66516789b8fa25a62348896caf65b6", version = "0.1.0" }
+baseline-perf = { git = "https://github.com/ominit/baseline", rev = "e3f08c0ed0fae7e06045c84e03502fdde7c4116b", version = "0.1.0" }
 discidium = { path = "crates/discidium" }
 discidium-audio = { path = "crates/discidium-audio" }
 discidium-clean-links = { path = "crates/discidium-clean-links" }
@@ -129,13 +129,13 @@ gleam-core = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89
 hexpm = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89054eb2d744c33925261d1eff32e" }
 rune = { features = [
   "native-file-dialog",
-], git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
-rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
-rune-kit-core = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
-rune-update = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
+], git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-kit-core = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-update = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
 
 axum = { default-features = false, features = [
   "http1",
