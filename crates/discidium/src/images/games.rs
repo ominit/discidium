@@ -7,7 +7,7 @@ use discidium_core::{Error, Session};
 use rune::image::Image;
 use serde::Deserialize;
 
-use super::Images;
+use super::{Images, Reply};
 use crate::state::Inbox;
 
 #[derive(Deserialize)]
@@ -49,17 +49,15 @@ impl Images {
             self.failed_art.insert(url);
             return;
         };
-        self.loaded(url.clone(), bytes);
-        if let Some(image) = self.get(&url).cloned() {
-            self.decoding_art.push(image);
-        }
+        self.show(url, bytes, false, true);
     }
 
     pub fn artwork_ready(&mut self) -> bool {
+        let received = self.receive();
         let before = self.decoding_art.len();
         self.decoding_art
             .retain(|image| !image.is_ready() && image.error().is_none());
-        self.decoding_art.len() != before
+        received || self.decoding_art.len() != before
     }
 
     pub fn artwork_failed(&self, url: &str) -> bool {
@@ -71,9 +69,10 @@ impl Images {
     }
 
     pub fn request_game_icon(&mut self, session: &Session, application: Id<Application>) {
-        let Some(fetch) = &self.fetch else {
+        let fetch = &self.fetch;
+        if fetch.transport.is_none() {
             return;
-        };
+        }
         let Entry::Vacant(entry) = self.game_icons.entry(application) else {
             return;
         };
@@ -81,11 +80,26 @@ impl Images {
         let session = session.clone();
         let inbox = fetch.inbox.clone();
         let wake = Arc::clone(&fetch.wake);
+        let mut online = fetch.online.subscribe();
         fetch.runtime.spawn(async move {
-            let url = icon_url(&session, application).await.map_err(|error| {
+            if online.wait_for(|ready| *ready).await.is_err() || inbox.is_closed() {
+                return;
+            }
+            let url = tokio::select! {
+                () = inbox.closed() => return,
+                result = icon_url(&session, application) => result,
+            };
+            let url = url.map_err(|error| {
                 tracing::debug!(%application, %error, "game icon lookup failed");
             });
-            if inbox.send(Inbox::GameIcon { application, url }).is_ok() {
+            let message = Inbox::GameIcon { application, url };
+            if inbox
+                .send(Reply {
+                    message,
+                    cached: false,
+                })
+                .is_ok()
+            {
                 wake();
             }
         });

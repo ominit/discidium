@@ -35,6 +35,9 @@ impl State {
     }
 
     pub fn send(&mut self) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(client) = self.client() else {
             return;
         };
@@ -295,9 +298,20 @@ impl State {
         }
     }
 
-    pub fn see_thread(&mut self, thread: ChannelId) {
-        if let Some(client) = self.client() {
-            client.session.load_latest_reply(thread);
+    pub fn see_thread(&mut self, thread: ChannelId, visible: bool) {
+        let Some(client) = self
+            .client_mut()
+            .filter(|client| client.session.kind() == AccountKind::Bot)
+        else {
+            return;
+        };
+        if visible {
+            client.seen_threads.insert(thread);
+            if client.online() {
+                client.session.load_latest_reply(thread);
+            }
+        } else {
+            client.seen_threads.remove(&thread);
         }
     }
 
@@ -350,6 +364,9 @@ impl State {
     }
 
     pub fn retry(&mut self, message: MessageId) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(client) = self.client_mut() else {
             return;
         };
@@ -374,7 +391,16 @@ impl State {
             if client.hide_profile() {
                 client.refresh();
             }
-            client.session.open_dm(user);
+            if client.online() {
+                client.session.open_dm(user);
+            } else {
+                let known = client.session.cache().direct_channel(user);
+                if let Some(channel) = known {
+                    self.open_direct(channel);
+                } else {
+                    client.notice = Some("That conversation isn't available offline.".to_owned());
+                }
+            }
         }
     }
 
@@ -474,6 +500,7 @@ impl State {
 
     pub fn jump_to_present(&mut self) {
         if let Some(client) = self.client_mut()
+            && client.online()
             && let Some(channel) = client.channel
         {
             client.return_to_present(channel);
@@ -489,6 +516,7 @@ impl State {
 
     pub fn load_older(&mut self) {
         if let Some(client) = self.client_mut()
+            && client.online()
             && let Some(channel) = client.channel
         {
             client.history_error = None;

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use discidium_http::CommandScope;
@@ -14,7 +15,7 @@ const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
 const MESSAGES_PER_CHANNEL: usize = 2_000;
 const THREAD_STARTER: u8 = 21;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GuildInfo {
     pub id: GuildId,
     pub name: Option<String>,
@@ -65,11 +66,38 @@ impl MessageEntry {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+struct MessageRows(Arc<VecDeque<MessageEntry>>);
+
+impl std::ops::Deref for MessageRows {
+    type Target = VecDeque<MessageEntry>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for MessageRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl IntoIterator for MessageRows {
+    type Item = MessageEntry;
+    type IntoIter = std::collections::vec_deque::IntoIter<MessageEntry>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Messages {
-    entries: VecDeque<MessageEntry>,
+    entries: MessageRows,
     pub history_loaded: bool,
-    refresh_through: Option<MessageId>,
+    refresh_through: Option<recent::Refresh>,
     pub reached_start: bool,
+    #[serde(skip)]
     pub detached: bool,
 }
 
@@ -146,7 +174,7 @@ pub struct ChannelEntry<'a> {
     pub depth: u8,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ReadMark {
     last_read: Option<MessageId>,
     mentions: u32,
@@ -161,20 +189,25 @@ pub struct Cache {
     channels: BTreeMap<ChannelId, Channel>,
     users: BTreeMap<UserId, User>,
     presences: BTreeMap<UserId, Presence>,
+    sessions: Option<sessions::Summary>,
     messages: BTreeMap<ChannelId, Messages>,
     previews: VecDeque<(ChannelId, Vec<MessageId>)>,
-    recent_chats: VecDeque<ChannelId>,
+    waiting_chats: BTreeMap<GuildId, BTreeMap<ChannelId, Messages>>,
+    waiting_dms: BTreeMap<ChannelId, recent::Direct>,
+    restoring_dms: Option<recent::Restoring>,
     loading_history: BTreeMap<ChannelId, recent::Load>,
     unsent: BTreeMap<MessageId, Unsent>,
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
     read: BTreeMap<ChannelId, ReadMark>,
     member_lists: BTreeMap<GuildId, members::MemberList>,
+    waiting_metadata: BTreeMap<GuildId, reconnect::GuildMetadata>,
+    member_channels: BTreeMap<GuildId, ChannelId>,
     muted_guilds: BTreeSet<GuildId>,
     muted_channels: BTreeSet<ChannelId>,
     collapsed: BTreeSet<ChannelId>,
     required_action: Option<String>,
     latest_replies: BTreeMap<ChannelId, Message>,
-    asked_replies: BTreeSet<ChannelId>,
+    asked_replies: BTreeMap<ChannelId, reconnect::Fetch>,
     joined_threads: BTreeSet<ChannelId>,
     guild_alerts: BTreeMap<GuildId, (u8, bool)>,
     channel_alerts: BTreeMap<ChannelId, u8>,
@@ -190,16 +223,22 @@ pub struct Cache {
     favorite_gifs: Option<FavoriteGifs>,
     emoji_uses: emoji_uses::Counter,
     sticker_packs: stickers::Packs,
-    notes: BTreeMap<UserId, Option<String>>,
+    notes: BTreeMap<UserId, String>,
+    asked_notes: BTreeMap<UserId, reconnect::Fetch>,
     bot_access: Option<BotAccess>,
     asked_members: BTreeSet<GuildId>,
     servers: servers::Servers,
     cooldowns: BTreeMap<ChannelId, (MessageId, u64)>,
     version: u64,
+    activity_version: u64,
 }
 
 impl Cache {
     pub const fn version(&self) -> u64 {
+        self.version.wrapping_add(self.activity_version)
+    }
+
+    pub const fn offline_revision(&self) -> u64 {
         self.version
     }
 
@@ -374,7 +413,24 @@ impl Cache {
     }
 
     pub fn apply(&mut self, event: &Event) {
-        self.version = self.version.wrapping_add(1);
+        let transient = matches!(
+            event,
+            Event::TypingStart(_)
+                | Event::PresenceUpdate(_)
+                | Event::SessionsReplace(_)
+                | Event::Resumed
+                | Event::VoiceServerUpdate(_)
+                | Event::Stream(_)
+                | Event::CallCreate(_)
+                | Event::CallUpdate(_)
+                | Event::CallDelete(_)
+        ) || matches!(event, Event::VoiceStateUpdate(state) if state.member.is_none())
+            || matches!(event, Event::Unknown { name, .. } if name != "READY_SUPPLEMENTAL");
+        if transient {
+            self.activity_version = self.activity_version.wrapping_add(1);
+        } else {
+            self.version = self.version.wrapping_add(1);
+        }
         match event {
             Event::Ready(ready) => self.ready(ready),
             Event::Resumed => {}
@@ -434,6 +490,7 @@ impl Cache {
                 self.guild_members
                     .remove(&(removed.guild_id, removed.user.id));
                 self.profiles.left_server(removed.user.id, removed.guild_id);
+                self.forget_list_member(removed.guild_id, removed.user.id);
                 self.build_member_list(removed.guild_id);
             }
             Event::GuildMembersChunk(chunk) => self.add_members(chunk),
@@ -503,7 +560,7 @@ impl Cache {
                 }
             }
             Event::NoteUpdate(update) => {
-                self.notes.insert(update.id, Some(update.note.clone()));
+                self.set_note(update.id, update.note.clone());
             }
             Event::VoiceServerUpdate(_) | Event::Stream(_) => {}
             Event::VoiceStateUpdate(state) => {
@@ -632,8 +689,9 @@ impl Cache {
                 typers.retain(|(id, until)| *id != typing.user_id && *until > now);
                 typers.push((typing.user_id, now + TYPING_TIMEOUT));
             }
+            Event::SessionsReplace(sessions) => self.own_sessions(sessions),
             Event::PresenceUpdate(presence) => {
-                self.set_presence(presence);
+                self.apply_presence_update(presence);
             }
             Event::PassiveUpdate(update) => self.apply_passive_update(update),
             Event::UserUpdate(user) => {
@@ -671,6 +729,13 @@ impl Cache {
             self.remember_author(message);
         }
 
+        if !self
+            .messages
+            .get(&channel)
+            .is_some_and(|history| history.history_loaded)
+        {
+            self.discard_stale_reply(channel);
+        }
         if let Some(newest) = messages.iter().max_by_key(|message| message.id) {
             self.note_reply(newest);
         }
@@ -806,12 +871,18 @@ impl Cache {
 
     fn ready(&mut self, ready: &Ready) {
         let version = self.version;
+        let activity_version = self.activity_version;
         let emoji_uses = std::mem::take(&mut self.emoji_uses).after_reconnect(ready.user.bot);
         let sticker_packs = std::mem::take(&mut self.sticker_packs);
         let unsent = std::mem::take(&mut self.unsent);
         let same_account = self.me.as_ref().is_some_and(|me| me.id == ready.user.id);
+        let metadata = (same_account
+            && self.me().is_some_and(|me| me.bot == ready.user.bot)
+            && ready.required_action.is_none())
+        .then(|| self.take_metadata());
+        let pins = std::mem::take(&mut self.pins);
         let chats = if same_account {
-            self.take_recent_chats()
+            self.take_chats()
         } else {
             Vec::new()
         };
@@ -830,6 +901,7 @@ impl Cache {
         };
         *self = Self {
             version,
+            activity_version,
             emoji_uses,
             sticker_packs,
             unsent,
@@ -858,8 +930,12 @@ impl Cache {
         for channel in &ready.private_channels {
             self.insert_channel(channel.clone());
         }
-        for presence in &ready.presences {
-            self.presences.insert(presence.user.id, presence.clone());
+        self.remember_presences(&ready.presences, None);
+        if let Some(merged) = &ready.merged_presences {
+            self.remember_merged_presences(merged);
+        }
+        if !ready.sessions.is_empty() {
+            self.own_sessions(&ready.sessions);
         }
         for entry in &ready.read_state.0 {
             if let Some(channel) = entry.channel() {
@@ -883,24 +959,19 @@ impl Cache {
         }
         self.restore_forums(forums);
         self.restore_chats(chats);
+        if let Some(metadata) = metadata {
+            self.restore_metadata(metadata);
+        }
+        if same_account {
+            self.pins = pins
+                .into_iter()
+                .filter(|(id, _)| self.can_restore_chat(*id))
+                .collect();
+        }
         self.show_all_unsent(None);
     }
 
     fn ready_supplemental(&mut self, data: &RawValue) {
-        #[derive(serde::Deserialize)]
-        struct Merged {
-            user_id: UserId,
-            status: Status,
-            #[serde(default)]
-            client_status: ClientStatus,
-            #[serde(default)]
-            activities: Vec<serde_json::Value>,
-        }
-        #[derive(serde::Deserialize)]
-        struct MergedPresences {
-            #[serde(default)]
-            friends: Vec<Merged>,
-        }
         #[derive(serde::Deserialize)]
         struct SupplementalGuild {
             id: GuildId,
@@ -910,7 +981,7 @@ impl Cache {
         #[derive(serde::Deserialize)]
         struct Supplemental {
             #[serde(default)]
-            merged_presences: Option<MergedPresences>,
+            merged_presences: Option<discidium_model::MergedPresences>,
             #[serde(default, deserialize_with = "discidium_model::lenient::vec")]
             guilds: Vec<SupplementalGuild>,
         }
@@ -922,21 +993,8 @@ impl Cache {
                 self.set_voice_state(guild.id, state);
             }
         }
-        for friend in supplemental
-            .merged_presences
-            .map(|merged| merged.friends)
-            .unwrap_or_default()
-        {
-            self.presences.insert(
-                friend.user_id,
-                Presence {
-                    user: PresenceUser { id: friend.user_id },
-                    status: friend.status,
-                    client_status: friend.client_status,
-                    activities: friend.activities,
-                    guild_id: None,
-                },
-            );
+        if let Some(merged) = &supplemental.merged_presences {
+            self.remember_merged_presences(merged);
         }
     }
 
@@ -992,20 +1050,29 @@ impl Cache {
             {
                 self.check_latest(channel.id, last);
             }
+            let latest = channel.most_recent_message.take();
             self.channels.insert(channel.id, channel);
+            if let Some(latest) = latest {
+                self.note_reply(&latest);
+            }
         }
         self.reset_voice(guild);
         for member in &guild.members {
             self.remember_guild_member(guild.id, member);
         }
-        for presence in &guild.presences {
-            self.presences.insert(presence.user.id, presence.clone());
-        }
+        self.remember_presences(&guild.presences, Some(guild.id));
         self.restore_forums(forums);
         self.build_member_list(guild.id);
+        self.restore_guild_chats(guild.id);
+        self.restore_guild_metadata(guild.id);
     }
 
     fn remove_guild(&mut self, id: GuildId) {
+        self.waiting_chats.remove(&id);
+        self.waiting_metadata.remove(&id);
+        self.member_lists.remove(&id);
+        self.member_channels.remove(&id);
+        self.asked_members.remove(&id);
         self.guild_order.retain(|guild| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
         self.profiles.forget_server(id);
@@ -1013,9 +1080,11 @@ impl Cache {
         if let Some(info) = self.guilds.remove(&id) {
             for channel in info.channels {
                 self.channels.remove(&channel);
+                self.clear_reply(channel);
                 self.loading_history.remove(&channel);
                 self.take_preview(channel);
                 self.messages.remove(&channel);
+                self.pins.remove(&channel);
                 self.forget_unsent_in(channel);
             }
         }
@@ -1036,13 +1105,16 @@ impl Cache {
         if channel.member.is_some() {
             self.joined_threads.insert(channel.id);
         }
-        self.channels.insert(channel.id, channel);
+        let id = channel.id;
+        self.channels.insert(id, channel);
+        self.restore_dm(id);
         if let Some(latest) = latest {
             self.note_reply(&latest);
         }
     }
 
     fn remove_channel(&mut self, id: ChannelId) {
+        self.forget_channel_metadata(id);
         if let Some(channel) = self.channels.remove(&id)
             && let Some(info) = channel
                 .guild_id
@@ -1050,12 +1122,14 @@ impl Cache {
         {
             info.channels.retain(|channel| *channel != id);
         }
+        self.forget_dm(id);
         self.loading_history.remove(&id);
         self.take_preview(id);
-        self.recent_chats.retain(|chat| *chat != id);
         self.messages.remove(&id);
+        self.pins.remove(&id);
         self.forget_unsent_in(id);
         self.joined_threads.remove(&id);
+        self.clear_reply(id);
         self.forums.forget(id);
         self.forget_call(id);
     }
@@ -1136,8 +1210,11 @@ pub use layout::RailEntry;
 pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
 mod notes;
+mod offline;
+mod reconnect;
 use members::GuildMember;
 pub use members::MemberCounts;
+pub use offline::OfflineSnapshot;
 mod cooldown;
 mod emoji_uses;
 pub use emoji_uses::KeptEmojiUses;
@@ -1148,11 +1225,13 @@ mod roster;
 pub use roster::BotAccess;
 mod passive;
 mod people;
+mod presences;
 mod previews;
 mod profiles;
 mod reactions;
 mod recent;
 mod roles;
+mod sessions;
 pub(crate) use reactions::ReactorQuery;
 pub use roles::Step;
 mod relationships;

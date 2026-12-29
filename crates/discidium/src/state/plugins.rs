@@ -169,7 +169,7 @@ impl State {
                     }
                 }
             }
-            Ask::RestoreStatus => self.restore_status(),
+            Ask::RestoreStatus => self.report_presence(),
             Ask::LoadReactors { channel, messages } => {
                 if let Some(client) = self.client()
                     && client.channel == Some(channel)

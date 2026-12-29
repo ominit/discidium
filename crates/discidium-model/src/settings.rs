@@ -1,11 +1,11 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{GuildId, Status};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuildFolder {
     pub id: Option<i64>,
     pub name: Option<String>,
@@ -13,10 +13,10 @@ pub struct GuildFolder {
     pub guilds: Vec<GuildId>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedStatus(proto::Status);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSettings {
     pub folders: Option<Vec<GuildFolder>>,
     pub custom_status: Option<String>,
@@ -170,6 +170,8 @@ impl UserSettings {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LegacyUserSettings {
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub status: Option<Status>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub guild_folders: Vec<LegacyFolder>,
     #[serde(default, deserialize_with = "crate::lenient::option")]
@@ -216,7 +218,7 @@ impl From<LegacyUserSettings> for UserSettings {
                 .filter(|text| !text.is_empty()),
             custom_status_expires_ms: None,
             has_status: true,
-            status: None,
+            status: legacy.status.filter(|status| status.name().is_some()),
             status_expires_ms: None,
             saved_status: SavedStatus::default(),
         }
@@ -224,6 +226,8 @@ impl From<LegacyUserSettings> for UserSettings {
 }
 
 mod proto {
+    use serde::{Deserialize, Serialize};
+
     #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Preloaded {
         #[prost(message, optional, tag = "11")]
@@ -240,7 +244,7 @@ mod proto {
         pub allow_voice_recording: Option<BoolValue>,
     }
 
-    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message, Serialize, Deserialize)]
     pub struct Status {
         #[prost(message, optional, tag = "1")]
         pub status: Option<StringValue>,
@@ -254,7 +258,7 @@ mod proto {
         pub status_created_at_ms: Option<UInt64Value>,
     }
 
-    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message, Serialize, Deserialize)]
     pub struct CustomStatus {
         #[prost(string, tag = "1")]
         pub text: String,
@@ -296,19 +300,19 @@ mod proto {
         pub value: i64,
     }
 
-    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message, Serialize, Deserialize)]
     pub struct UInt64Value {
         #[prost(uint64, tag = "1")]
         pub value: u64,
     }
 
-    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message, Serialize, Deserialize)]
     pub struct BoolValue {
         #[prost(bool, tag = "1")]
         pub value: bool,
     }
 
-    #[derive(Clone, PartialEq, Eq, prost::Message)]
+    #[derive(Clone, PartialEq, Eq, prost::Message, Serialize, Deserialize)]
     pub struct StringValue {
         #[prost(string, tag = "1")]
         pub value: String,

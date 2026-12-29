@@ -168,12 +168,20 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn require_online(&self) -> Result<(), Error> {
+        if self.cached_only.load(Ordering::Acquire) {
+            return Err(Error::Offline);
+        }
+        Ok(())
+    }
+
     pub(super) async fn request_checked(
         &self,
         id: ActionId,
         action: &'static str,
         endpoint: Endpoint,
     ) -> Result<Response, Error> {
+        self.require_online()?;
         let endpoint = self.middleware.run_request(endpoint).await?;
         let mut solved = Vec::new();
         let mut verified = None;
@@ -181,6 +189,7 @@ impl Shared {
         loop {
             let mut answers = std::mem::take(&mut solved);
             answers.extend(verified.clone());
+            self.require_online()?;
             match self.http.execute_with(&endpoint, &answers).await {
                 Err(discidium_http::Error::Captcha(captcha)) if captchas < CAPTCHA_ROUNDS => {
                     let Some(solve) = &self.solve_captcha else {
@@ -362,6 +371,20 @@ impl Session {
     pub fn manage(&self, request: ServerRequest, reason: Option<String>) -> ActionId {
         let id = next_action();
         let action = wording(&request);
+        if let Err(error) = self.shared.require_online() {
+            self.shared
+                .publish(&ClientEvent::Server(ServerEvent::Finished {
+                    id,
+                    action,
+                    result: Err(error.to_string()),
+                }));
+            return id;
+        }
+        if let ServerRequest::Invites { guild } = request {
+            self.shared.cache_mut().set_invites(guild, Listing::Loading);
+        } else if let ServerRequest::Bans { guild, after: None } = request {
+            self.shared.cache_mut().set_bans(guild, Listing::Loading);
+        }
         let reason = reason
             .map(|reason| reason.trim().to_owned())
             .filter(|reason| !reason.is_empty());
@@ -392,14 +415,10 @@ impl Session {
     }
 
     pub fn load_invites(&self, guild: GuildId) {
-        self.shared.cache_mut().set_invites(guild, Listing::Loading);
         self.manage(ServerRequest::Invites { guild }, None);
     }
 
     pub fn load_bans(&self, guild: GuildId, after: Option<UserId>) {
-        if after.is_none() {
-            self.shared.cache_mut().set_bans(guild, Listing::Loading);
-        }
         self.manage(ServerRequest::Bans { guild, after }, None);
     }
 

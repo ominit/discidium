@@ -13,7 +13,6 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Desk {
     images: Images,
-    inbox: Receiver<Inbox>,
     woken: Receiver<()>,
     asked: Arc<AtomicUsize>,
     start: Instant,
@@ -22,6 +21,10 @@ struct Desk {
 
 impl Desk {
     fn answering(answers: Vec<(u16, Option<&'static str>)>) -> Self {
+        Self::serving(answers, "picture")
+    }
+
+    fn serving(answers: Vec<(u16, Option<&'static str>)>, body: &'static str) -> Self {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let asked = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&asked);
@@ -31,7 +34,7 @@ impl Desk {
                 .copied()
                 .unwrap_or((200, None));
             let headers = wait.map(|wait| [("retry-after", wait)]);
-            (StatusCode::from_u16(status).unwrap(), headers, "picture")
+            (StatusCode::from_u16(status).unwrap(), headers, body)
         };
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -42,21 +45,18 @@ impl Desk {
                 .await
                 .unwrap();
         });
-        let (inbox_tx, inbox) = channel();
         let (waker, woken) = channel();
         let wake: Wake = Arc::new(move || {
             let _ = waker.send(());
         });
         let images = Images::new(
             runtime.handle().clone(),
-            inbox_tx,
             wake,
             Some(Transport::bot().unwrap()),
             Some(format!("http://{address}")),
         );
         Self {
             images,
-            inbox,
             woken,
             asked,
             start: Instant::now(),
@@ -71,6 +71,18 @@ impl Desk {
     fn ask(&mut self) {
         self.images.request(URL, AVATAR_PT);
         self.woken.recv_timeout(PATIENCE).unwrap();
+    }
+
+    fn wait_for_image(&mut self) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.images.is_loaded(URL) {
+            self.woken
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            self.images.artwork_ready();
+        }
+        self.images.get(URL).unwrap().wait().unwrap();
+        self.images.finish_cache();
     }
 
     fn asked(&self) -> usize {
@@ -104,7 +116,9 @@ fn a_failed_picture_can_be_asked_for_again_after_a_wait() {
     assert!(!desk.images.is_expected(URL));
     assert_eq!(desk.next(2), None);
     desk.ask();
-    let Ok(Inbox::Avatar { url, bytes }) = desk.inbox.try_recv() else {
+    let Ok(Inbox::Avatar { url, bytes }) =
+        desk.images.replies.try_recv().map(|reply| reply.message)
+    else {
         panic!("the picture never arrived");
     };
     assert_eq!((url.as_str(), bytes.as_slice()), (URL, &b"picture"[..]));
@@ -185,7 +199,9 @@ fn failed_artwork_falls_back_at_once_without_a_retry() {
     let mut desk = Desk::failing(1);
     desk.images.request_art(URL);
     desk.woken.recv_timeout(PATIENCE).unwrap();
-    let Ok(Inbox::Artwork { url, bytes: None }) = desk.inbox.try_recv() else {
+    let Ok(Inbox::Artwork { url, bytes: None }) =
+        desk.images.replies.try_recv().map(|reply| reply.message)
+    else {
         panic!("the artwork did not fail");
     };
     desk.images.artwork_loaded(url, None);
@@ -207,4 +223,100 @@ async fn a_stalled_image_download_can_be_retried() {
     .unwrap()
     .unwrap_err();
     assert!(failure.temporary);
+}
+
+const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>";
+
+#[test]
+fn downloaded_art_is_available_offline_and_corruption_is_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("images");
+    let mut desk = Desk::serving(vec![], SVG);
+    desk.images.set_cache(Some(folder.clone()));
+    desk.images.request_art(URL);
+    desk.wait_for_image();
+    assert_eq!(desk.asked(), 1);
+    let path = std::fs::read_dir(&folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+
+    desk.images.set_cache(None);
+    desk.images.set_online(false);
+    desk.images.set_cache(Some(folder.clone()));
+    desk.images.request(URL, AVATAR_PT);
+    desk.wait_for_image();
+    assert_eq!(desk.asked(), 1);
+
+    desk.images.set_cache(None);
+    std::fs::write(&path, b"broken").unwrap();
+    desk.images.set_cache(Some(folder.clone()));
+    desk.images.request(URL, AVATAR_PT);
+    desk.images.finish_cache();
+    assert_eq!(desk.asked(), 1);
+    desk.images.set_online(true);
+    desk.wait_for_image();
+    assert_eq!(desk.asked(), 2);
+
+    desk.images.set_cache(None);
+    desk.images.fetch.transport = None;
+    desk.images.set_cache(Some(folder));
+    desk.images.request(URL, AVATAR_PT);
+    desk.wait_for_image();
+}
+
+#[test]
+fn going_online_during_a_disk_miss_never_loses_or_duplicates_the_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = Desk::serving(vec![], SVG);
+    desk.images.set_cache(Some(dir.path().join("images")));
+    desk.images.set_online(false);
+    desk.images.request(URL, AVATAR_PT);
+    desk.images.set_online(true);
+    desk.images.request(URL, AVATAR_PT);
+    desk.wait_for_image();
+    assert_eq!(desk.asked(), 1);
+}
+
+#[test]
+fn switching_accounts_drops_queued_replies_and_forgetting_orders_after_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("one");
+    let second = dir.path().join("two");
+    let mut desk = Desk::serving(vec![], SVG);
+    desk.images.set_cache(Some(first.clone()));
+    let old = desk.images.fetch.inbox.clone();
+    desk.ask();
+    desk.images.set_cache(Some(second.clone()));
+    assert!(old.is_closed());
+    assert!(!desk.images.artwork_ready());
+    assert!(!desk.images.is_expected(URL));
+    desk.images.finish_cache();
+    assert!(!first.exists());
+    assert!(!second.exists());
+
+    desk.ask();
+    assert!(desk.images.artwork_ready());
+    assert!(desk.images.is_loaded(URL));
+    desk.images.forget_cache(&second);
+    desk.images.finish_cache();
+    assert!(!desk.images.is_loaded(URL));
+    assert!(!second.exists());
+}
+
+#[test]
+fn unsuccessful_responses_and_undecodable_bodies_never_reach_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = Desk::failing(1);
+    desk.images.set_cache(Some(dir.path().to_owned()));
+    desk.ask();
+    desk.release(0);
+    assert!(desk.release(2));
+    desk.ask();
+    assert!(desk.images.artwork_ready());
+    desk.images.finish_cache();
+    assert_eq!(desk.asked(), 2);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

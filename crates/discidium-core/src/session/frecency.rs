@@ -121,12 +121,29 @@ pub(super) async fn load(shared: &Shared) -> Result<(), Error> {
     if loaded {
         return Ok(());
     }
-    let stored: Stored = shared
+    let stored: Stored = match shared
         .request(Endpoint::GetSettingsProto {
             kind: FRECENCY_SETTINGS,
         })
-        .await?
-        .json()?;
+        .await
+    {
+        Ok(response) => response.json()?,
+        Err(error) => {
+            if matches!(
+                error,
+                Error::Http(discidium_http::Error::Api {
+                    status: 403 | 404,
+                    ..
+                })
+            ) {
+                shared
+                    .cache_mut()
+                    .set_favorite_gifs(FavoriteGifs::default());
+                shared.publish(&ClientEvent::FavoriteGifsChanged);
+            }
+            return Err(error);
+        }
+    };
     let gifs = FavoriteGifs::from_proto(&stored.settings)
         .ok_or(Error::UnreadableFavorites)?
         .unwrap_or_default();

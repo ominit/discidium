@@ -32,7 +32,7 @@ fn load_200_servers() {
     load_account(200);
 }
 
-fn load_account(servers: u16) {
+fn account_frame(servers: u16) -> String {
     let mut guilds = Vec::new();
     let mut members = Vec::new();
     let mut reads = Vec::new();
@@ -64,11 +64,14 @@ fn load_account(servers: u16) {
             "recipient_ids": [user]
         }));
     }
-    let frame = ready(json!({
+    ready(json!({
         "guilds": guilds, "merged_members": members, "users": users, "private_channels": dms,
         "read_state": {"entries": reads}, "user_guild_settings": {"entries": settings}
-    }));
+    }))
+}
 
+fn load_account(servers: u16) {
+    let frame = account_frame(servers);
     let mut cache = Cache::default();
     let (rail, conversations) = section(|| {
         let result = dispatch(&mut cache, &frame);
@@ -93,6 +96,64 @@ fn load_account(servers: u16) {
     );
     assert_eq!(conversations.len(), 300);
     assert_eq!(conversations.first().map(String::as_str), Some("friend299"));
+}
+
+fn populated_account() -> Result<Cache, Box<dyn std::error::Error>> {
+    let mut cache = Cache::default();
+    dispatch(&mut cache, &account_frame(100))?;
+    for guild in 100..200 {
+        let channel = ChannelId::new(guild * 100);
+        let mut page = Vec::with_capacity(50);
+        for i in 0..50 {
+            let mut row: Message = serde_json::from_value(message(guild * 1000 + i))?;
+            row.channel_id = channel;
+            page.push(row);
+        }
+        cache.merge_history(channel, page, false);
+    }
+    Ok(cache)
+}
+
+#[test]
+fn restore_offline_account() {
+    let cache = populated_account().unwrap();
+    let bytes = cache.offline_snapshot().unwrap().encode().unwrap();
+    drop(cache);
+    let restored = section(|| Cache::from_offline(&bytes, UserId::new(1)).unwrap());
+    assert_eq!(restored.rail().len(), 100);
+    assert_eq!(restored.private_channels().len(), 300);
+    for guild in 100..200 {
+        let messages = restored.messages(ChannelId::new(guild * 100)).unwrap();
+        assert!(messages.needs_refresh());
+        assert_eq!(messages.entries().len(), 50);
+        assert!(restored.messages(ChannelId::new(guild * 100 + 1)).is_none());
+    }
+}
+
+#[test]
+fn typing_and_presence_with_saved_history() {
+    let mut cache = populated_account().unwrap();
+    let events = (1000..1300).flat_map(|user| {
+        let user = user.to_string();
+        [
+            json!({"op":0, "t":"PRESENCE_UPDATE", "d":{"user":{"id":user}, "status":"online"}}).to_string(),
+            json!({"op":0, "t":"TYPING_START", "d":{"channel_id":"10000", "user_id":user, "timestamp":1}}).to_string(),
+        ]
+    }).collect::<Vec<_>>();
+    let before = std::time::Instant::now();
+    let initial = cache.version();
+    let saved = cache.offline_revision();
+    section(|| {
+        for batch in events.chunks(100) {
+            for frame in batch {
+                dispatch(&mut cache, frame).unwrap();
+            }
+            assert_eq!(cache.offline_revision(), saved);
+        }
+    });
+    assert_eq!(cache.version() - initial, 600);
+    assert!(cache.presence(UserId::new(1299)).is_some());
+    assert_eq!(cache.typing(ChannelId::new(10000), before).len(), 300);
 }
 
 #[test]

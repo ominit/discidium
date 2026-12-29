@@ -22,6 +22,96 @@ async fn finished(events: &mut UnboundedReceiver<ClientEvent>, wanted: ActionId)
 }
 
 #[tokio::test]
+async fn offline_actions_do_not_replace_lists_or_run_after_reconnect() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    session.load_invites(GUILD);
+    session.load_bans(GUILD, None);
+    for _ in 0..2 {
+        wait_for(&mut events, |event| {
+            matches!(
+                event,
+                ClientEvent::Server(ServerEvent::Finished { result: Ok(()), .. })
+            )
+        })
+        .await;
+    }
+    let before = fake.requests().len();
+    session
+        .shared
+        .publish(&ClientEvent::Connection(ConnectionState::Reconnecting {
+            reason: "disconnected".to_owned(),
+        }));
+    session.load_invites(GUILD);
+    session.load_bans(GUILD, None);
+    let id = session.manage(
+        ServerRequest::Kick {
+            guild: GUILD,
+            user: ADA,
+        },
+        None,
+    );
+    session
+        .shared
+        .publish(&ClientEvent::Connection(ConnectionState::Connected));
+    assert_eq!(
+        finished(&mut events, id).await,
+        Some(Error::Offline.to_string())
+    );
+    assert!(matches!(
+        session.cache().invites(GUILD),
+        Some(Listing::Ready(_))
+    ));
+    assert!(matches!(
+        session.cache().bans(GUILD),
+        Some(Listing::Ready(_))
+    ));
+    assert_eq!(fake.requests().len(), before);
+}
+
+#[tokio::test]
+async fn a_disconnect_while_waiting_for_verification_stops_the_retry() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let path = "/guilds/2000/members/1001";
+    fake.respond(
+        "DELETE",
+        path,
+        401,
+        json!({ "code": 60003, "mfa": { "ticket": "t", "methods": [{ "type": "totp" }] } }),
+    );
+    let (session, mut events) = connected(&fake, AccountKind::User).await;
+    let id = session.manage(
+        ServerRequest::Kick {
+            guild: GUILD,
+            user: ADA,
+        },
+        None,
+    );
+    wait_for(&mut events, |event| {
+        matches!(event, ClientEvent::Server(ServerEvent::CheckNeeded(_)))
+    })
+    .await;
+    session
+        .shared
+        .publish(&ClientEvent::Connection(ConnectionState::Reconnecting {
+            reason: "disconnected".to_owned(),
+        }));
+    let waiting = session.shared.waiting_check().take().unwrap();
+    waiting.answer.send("proof".to_owned()).unwrap();
+    assert_eq!(
+        finished(&mut events, id).await,
+        Some(Error::Offline.to_string())
+    );
+    assert_eq!(
+        fake.requests()
+            .iter()
+            .filter(|request| request.path == path)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_ban_carries_its_reason_and_shows_in_the_list() {
     let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
     let (session, mut events) = connected(&fake, AccountKind::User).await;

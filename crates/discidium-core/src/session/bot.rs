@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use discidium_http::Endpoint;
-use discidium_model::gateway::{Command, Event, RequestGuildMembers};
+use discidium_model::gateway::{Command, RequestGuildMembers};
 use discidium_model::{Channel, ChannelId, GuildId};
 use serde::Deserialize;
 use tracing::debug;
@@ -76,25 +76,47 @@ impl Session {
 
     pub fn restore_conversations(&self, channels: Vec<ChannelId>) {
         let shared = Arc::clone(&self.shared);
+        let token = shared.cache_mut().begin_conversations(&channels);
         self.runtime.spawn(async move {
             for id in channels {
-                let known = shared.cache().channel(id).is_some();
-                if known {
-                    continue;
-                }
-                match channel(&shared, id).await {
-                    Ok(channel) => {
-                        shared
-                            .cache_mut()
-                            .apply(&Event::ChannelCreate(Box::new(channel)));
-                        shared.publish(&ClientEvent::ConversationRestored { channel: id });
-                    }
-                    Err(error) => debug!(%error, "conversation not restored"),
+                if restore_dm(&shared, &token, id).await {
+                    shared.publish(&ClientEvent::ConversationRestored { channel: id });
                 }
             }
-            shared.publish(&ClientEvent::ConversationsRestored);
+            if shared.cache_mut().finish_conversations(&token) {
+                shared.publish(&ClientEvent::ConversationsRestored);
+            }
         });
     }
+}
+
+async fn restore_dm(shared: &Shared, token: &Arc<()>, id: ChannelId) -> bool {
+    if !shared.cache().restoring_dm(token, id) {
+        return false;
+    }
+    let known = shared.cache().channel(id).is_some();
+    let info = if known {
+        None
+    } else {
+        match channel(shared, id).await {
+            Ok(info) => Some(info),
+            Err(error) => {
+                debug!(%error, "conversation not restored");
+                if !matches!(
+                    error,
+                    Error::Http(discidium_http::Error::Api {
+                        status: 403 | 404,
+                        ..
+                    })
+                ) && shared.cache().channel(id).is_none()
+                {
+                    return false;
+                }
+                None
+            }
+        }
+    };
+    shared.cache_mut().finish_dm(token, id, info)
 }
 
 #[cfg(test)]

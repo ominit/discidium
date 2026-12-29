@@ -33,7 +33,9 @@ impl State {
             submenus: Submenus::new(MENU),
         });
         let me = client.session.cache().me().map(|me| me.id);
-        if let Some(me) = me {
+        if client.online()
+            && let Some(me) = me
+        {
             client.session.load_profile(me, None);
         }
         client.refresh();
@@ -113,7 +115,7 @@ impl State {
         }
         client.session.set_custom_status(text);
         client.refresh();
-        self.report_game();
+        self.report_presence();
     }
 
     pub fn set_status(&mut self, status: Status, lasting: Option<Duration>) {

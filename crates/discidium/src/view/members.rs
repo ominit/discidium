@@ -9,6 +9,7 @@ use super::palette;
 use crate::icons;
 use crate::images::{AVATAR_PT, Images};
 use crate::palette::{CHANNEL, Palette, SMALL, SMALL_STRONG, TIME};
+use crate::settings::Settings;
 use crate::snapshot::MemberRow;
 use crate::state::{ClientScreen, Spot, State};
 
@@ -31,51 +32,63 @@ fn loading(index: usize, p: &Palette) -> El {
         .child(el().size(width, 12.0).radius(6.0).fill(p.selected))
 }
 
-fn member(member: &MemberRow, role_colors: bool, images: &Images, p: &Palette) -> El {
-    let (id, name, initials, status, avatar, color, tag, activity, owner, bot) = match member {
-        MemberRow::Note(note) => {
-            return row()
-                .w_full()
-                .pt(16.0)
-                .px(8.0)
-                .child(text(*note).font(SMALL).color(p.muted).wrap());
-        }
-        MemberRow::Group { label, color, .. } => {
-            let color = color
-                .filter(|_| role_colors)
-                .and_then(super::discord_color)
-                .unwrap_or(p.muted);
-            return row().w_full().pt(16.0).pb(4.0).px(8.0).child(
-                text(label.as_str())
-                    .font(SMALL_STRONG)
-                    .color(color)
-                    .truncate(),
-            );
-        }
-        MemberRow::Member {
-            id,
-            name,
-            initials,
-            status,
-            avatar,
-            color,
-            tag,
-            activity,
-            owner,
-            bot,
-        } => (
-            *id, name, initials, *status, avatar, *color, tag, activity, *owner, *bot,
-        ),
-    };
+fn member(member: &MemberRow, settings: &Settings, images: &Images, p: &Palette) -> El {
+    let (id, name, initials, status, platforms, avatar, color, tag, activity, owner, bot) =
+        match member {
+            MemberRow::Note(note) => {
+                return row()
+                    .w_full()
+                    .pt(16.0)
+                    .px(8.0)
+                    .child(text(*note).font(SMALL).color(p.muted).wrap());
+            }
+            MemberRow::Group { label, color, .. } => {
+                let color = color
+                    .filter(|_| settings.role_colors)
+                    .and_then(super::discord_color)
+                    .unwrap_or(p.muted);
+                return row().w_full().pt(16.0).pb(4.0).px(8.0).child(
+                    text(label.as_str())
+                        .font(SMALL_STRONG)
+                        .color(color)
+                        .truncate(),
+                );
+            }
+            MemberRow::Member {
+                id,
+                name,
+                initials,
+                status,
+                platforms,
+                avatar,
+                color,
+                tag,
+                activity,
+                owner,
+                bot,
+            } => (
+                *id, name, initials, *status, platforms, avatar, *color, tag, activity, *owner,
+                *bot,
+            ),
+        };
     let offline = matches!(status, Status::Offline | Status::Invisible);
-    let mut heading = row().gap(6.0).center_y().child(
-        text(name.as_str())
-            .font(CHANNEL)
-            .color(color.and_then(super::discord_color).unwrap_or(p.text))
-            .truncate()
-            .shrink()
-            .min_w(0.0),
-    );
+    let mut heading = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(
+            text(name.as_str())
+                .font(CHANNEL)
+                .color(color.and_then(super::discord_color).unwrap_or(p.text))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .children(controls::platform_badges(
+            settings.platform_indicators,
+            platforms,
+            p,
+        ));
     if bot {
         heading = heading.child(controls::tag("APP", p.accent));
     }
@@ -180,12 +193,10 @@ fn row_at(s: &State, index: usize) -> El {
         .map_or_else(
             || loading(index, palette()),
             |item| {
-                col().w_full().pb(1.0).child(member(
-                    item,
-                    s.settings.role_colors,
-                    &s.images,
-                    palette(),
-                ))
+                col()
+                    .w_full()
+                    .pb(1.0)
+                    .child(member(item, &s.settings, &s.images, palette()))
             },
         )
 }

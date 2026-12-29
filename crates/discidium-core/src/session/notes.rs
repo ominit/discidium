@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use discidium_http::Endpoint;
 use discidium_model::UserId;
@@ -6,8 +7,6 @@ use serde::Deserialize;
 use tracing::debug;
 
 use super::{AccountKind, ClientEvent, Error, Session};
-
-const NOT_FOUND: u16 = 404;
 
 #[derive(Deserialize)]
 struct Note {
@@ -17,30 +16,29 @@ struct Note {
 
 impl Session {
     pub fn load_note(&self, user: UserId) {
-        if self.kind() == AccountKind::Bot || !self.shared.cache_mut().ask_note(user) {
+        let asked = Instant::now();
+        if self.kind() == AccountKind::Bot || !self.shared.cache_mut().ask_note(user, asked) {
             return;
         }
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             let loaded = match shared.request(Endpoint::GetNote { user }).await {
                 Ok(response) => response.json::<Note>().map_err(Error::from),
-                Err(Error::Http(discidium_http::Error::Api { status, .. }))
-                    if status == NOT_FOUND =>
-                {
-                    Ok(Note {
-                        note: String::new(),
-                    })
-                }
+                Err(Error::Http(discidium_http::Error::Api {
+                    status: 403 | 404, ..
+                })) => Ok(Note {
+                    note: String::new(),
+                }),
                 Err(error) => Err(error),
             };
             match loaded {
                 Ok(note) => {
-                    shared.cache_mut().set_note(user, note.note);
+                    shared.cache_mut().finish_note(user, asked, Some(note.note));
                     shared.publish(&ClientEvent::NoteLoaded { user });
                 }
                 Err(error) => {
                     debug!(%error, "note not loaded");
-                    shared.cache_mut().forget_note(user);
+                    shared.cache_mut().finish_note(user, asked, None);
                 }
             }
         });

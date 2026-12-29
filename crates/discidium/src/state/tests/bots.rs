@@ -229,3 +229,68 @@ fn a_bot_waits_for_its_conversations_before_opening_the_latest() {
             .any(|hit| hit.target == Target::Channel(ChannelId::new(8800)))
     );
 }
+
+#[test]
+fn restoring_bot_dms_refreshes_only_the_selected_conversation() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    let fake = h.state().backend.replay.as_ref().unwrap();
+    for (id, message, user) in [("8800", "8901", "1001"), ("8801", "8900", "1002")] {
+        let author = json!({"id":user, "username":"friend"});
+        fake.dispatch(
+            "MESSAGE_CREATE",
+            json!({
+                "id":message, "channel_id":id, "author":author, "content":"cached",
+                "timestamp":"2026-11-30T12:00:00+00:00",
+            }),
+        );
+        fake.respond(
+            "GET",
+            &format!("/channels/{id}"),
+            200,
+            json!({
+                "id":id, "type":1, "recipients":[author], "last_message_id":message,
+            }),
+        );
+    }
+    let selected = ChannelId::new(8801);
+    let other = ChannelId::new(8800);
+    let path = "/channels/8801/messages?limit=50";
+    fake.respond("GET", path, 200, json!([]));
+    let file = data.path().join("bot-conversations.json");
+    h.frames_until(|_| {
+        std::fs::read_to_string(&file)
+            .is_ok_and(|text| text.contains("8801") && text.contains("8800"))
+    });
+    h.change(|state| state.open_direct(selected));
+    let session = h.state().client().unwrap().session.clone();
+    h.frames_until(|_| {
+        session
+            .cache()
+            .messages(selected)
+            .is_some_and(|m| m.history_loaded)
+    });
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "READY",
+        json!({
+            "user":{"id":"1000","username":"bot","bot":true}, "session_id":"reconnected",
+        }),
+    );
+    h.frames_until(|rt| {
+        posted(rt, "GET", path).len() == 2
+            && session
+                .cache()
+                .messages(selected)
+                .is_some_and(|m| m.history_loaded)
+    });
+    assert!(session.cache().history_stale(other));
+    assert!(!session.history_loading(other));
+    assert_eq!(h.state().client().unwrap().channel, Some(selected));
+    assert!(posted(&h.rt, "GET", "/channels/8800/messages?limit=50").is_empty());
+    assert_eq!(
+        session.cache().messages(other).unwrap().entries()[0]
+            .message
+            .content,
+        "cached"
+    );
+}

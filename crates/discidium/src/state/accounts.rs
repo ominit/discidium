@@ -5,11 +5,12 @@ use discidium_core::model::{ChannelId, GuildId, MessageId, UserId, UserSettings}
 use discidium_core::{Account, AccountKind, ClientEvent, ConnectionState, SessionId};
 
 use super::last_place::Arrival;
+use super::offline;
 use super::polls::PollDraft;
 use super::posts::PostDialog;
 use super::recording::VoiceNote;
 use super::unsent::{Keeping, Unsent, interrupted};
-use super::{ClientScreen, Screen, State};
+use super::{AccountSource, ClientScreen, Screen, State};
 use crate::images::AVATAR_PT;
 use crate::settings::Address;
 use crate::snapshot::AVATAR_SIZE;
@@ -30,9 +31,11 @@ pub struct KnownAccount {
     pub picture: Option<String>,
     pub seed: u64,
     pub bot: bool,
+    pub suffix: Option<String>,
 }
 
 pub(super) struct Kept {
+    warm: Option<offline::Warm>,
     place: Address,
     last_channels: BTreeMap<GuildId, ChannelId>,
     open_folders: BTreeSet<i64>,
@@ -57,7 +60,14 @@ impl From<SavedAccount> for Parked {
 }
 
 impl Parked {
-    fn user_id(&self) -> Option<UserId> {
+    pub(super) fn warm(&self) -> Option<Box<offline::Saved>> {
+        let saved = self.kept.as_ref()?.warm.as_ref()?.try_recv().ok()?;
+        let me = saved.cache.me()?;
+        (me.id == self.user_id()? && me.bot == (self.saved.account.kind == AccountKind::Bot))
+            .then_some(saved)
+    }
+
+    pub(super) fn user_id(&self) -> Option<UserId> {
         let kept = self.kept.as_ref().and_then(|kept| kept.keeping.account);
         kept.or_else(|| self.saved.account.user_id())
     }
@@ -67,7 +77,9 @@ impl ClientScreen {
     fn user_id(&self) -> Option<UserId> {
         let kept = self.kept.as_ref().and_then(|kept| kept.keeping.account);
         let known = self.keeping.account.or(kept);
-        known.or_else(|| self.account().account.user_id())
+        known
+            .or_else(|| self.session.cache().me().map(|me| me.id))
+            .or_else(|| self.account().account.user_id())
     }
 
     fn account(&self) -> SavedAccount {
@@ -81,7 +93,7 @@ impl ClientScreen {
         }
     }
 
-    fn set_aside(mut self) -> Parked {
+    fn set_aside(mut self, warm: Option<offline::Warm>) -> Parked {
         if let Some(kept) = self.kept.take() {
             return Parked {
                 saved: self.account(),
@@ -102,6 +114,7 @@ impl ClientScreen {
         Parked {
             saved: self.account(),
             kept: Some(Kept {
+                warm,
                 place,
                 last_channels: self.last_channels,
                 open_folders: self.open_folders,
@@ -117,13 +130,29 @@ impl ClientScreen {
     }
 
     pub(super) fn pick_up(&mut self, arrival: Option<Arrival>) {
-        let first = !std::mem::replace(&mut self.connected_once, true);
+        let first = self.source == AccountSource::Waiting;
+        let preview = self.source == AccountSource::Provisional;
+        self.source = if self.online() {
+            AccountSource::Live
+        } else {
+            AccountSource::Saved
+        };
+        if preview {
+            self.reconcile_landing(arrival);
+            return;
+        }
         let Some(kept) = self.kept.take() else {
             match arrival.filter(|_| first) {
                 Some(Arrival::At(place)) => self.return_to(place),
                 Some(Arrival::LatestConversation) => self.await_conversations(),
                 Some(Arrival::Asking) => self.open_switcher(Errand::Visit, ""),
                 None => {}
+            }
+            if !self.online() {
+                if matches!(arrival, Some(Arrival::LatestConversation)) {
+                    self.conversations_restored();
+                }
+                self.source = AccountSource::Provisional;
             }
             return;
         };
@@ -166,11 +195,41 @@ impl State {
     pub fn accounts(&self) -> Vec<KnownAccount> {
         let current = self.client().map(|client| (None, client.account()));
         let parked = self.parked.iter().enumerate();
-        current
+        let mut accounts: Vec<_> = current
             .into_iter()
             .chain(parked.map(|(index, other)| (Some(index), other.saved.clone())))
             .map(|(parked, saved)| self.recognise(parked, saved))
-            .collect()
+            .collect();
+        accounts.sort_by_cached_key(|account| {
+            let saved = account.parked.is_none_or(|index| {
+                self.parked
+                    .get(index)
+                    .is_some_and(|other| other.saved.name.is_some())
+            });
+            let name = saved.then(|| account.name.to_lowercase());
+            (!saved, name, account.seed, account.bot)
+        });
+        let mut names = BTreeMap::new();
+        for account in &accounts {
+            names
+                .entry(account.name.clone())
+                .or_insert_with(BTreeSet::new)
+                .insert(account.seed);
+        }
+        for account in &mut accounts {
+            if let Some(ids) = names.get(&account.name).filter(|ids| ids.len() > 1) {
+                let tail = account.seed % 10_000;
+                let collision = ids
+                    .iter()
+                    .any(|id| *id != account.seed && id % 10_000 == tail);
+                account.suffix = Some(if collision {
+                    account.seed.to_string()
+                } else {
+                    format!("{tail:04}")
+                });
+            }
+        }
+        accounts
     }
 
     fn recognise(&self, parked: Option<usize>, saved: SavedAccount) -> KnownAccount {
@@ -179,10 +238,10 @@ impl State {
             mut name,
             mut picture,
         } = saved;
-        let me = || Some(self.client()?.session.cache().me()?.id);
-        let id = account
-            .user_id()
-            .or_else(|| parked.is_none().then(me).flatten());
+        let id = match parked {
+            Some(index) => self.parked.get(index).and_then(Parked::user_id),
+            None => self.client().and_then(ClientScreen::user_id),
+        };
         if name.is_none()
             && let Some(client) = self.client()
             && let Some(user) = id.and_then(|id| client.session.cache().user(id).cloned())
@@ -196,6 +255,7 @@ impl State {
             picture,
             seed: id.map_or(0, discidium_core::model::UserId::get),
             bot: account.kind == AccountKind::Bot,
+            suffix: None,
         }
     }
 
@@ -234,6 +294,7 @@ impl State {
     fn forget_account(&mut self, account: Option<UserId>) {
         if let Some(account) = account {
             self.forget_unsent(account);
+            self.forget_cached(account);
             self.last_places.forget(account);
             self.change_settings(|settings| {
                 settings.chosen_landings.remove(&account);
@@ -253,9 +314,16 @@ impl State {
         let accounts = self
             .everyone()
             .map(ClientScreen::account)
+            .chain(self.opening.iter().map(|account| account.saved.clone()))
             .chain(waiting.map(|pending| pending.account.saved.clone()))
             .chain(self.parked.iter().map(|other| other.saved.clone()));
         keychain::save(accounts.collect());
+    }
+
+    fn clear_account_media(&mut self) {
+        self.stop_listening();
+        self.listening = super::listening::Desk::default();
+        self.call_screen = super::stage::CallScreen::default();
     }
 
     pub(super) fn set_current_aside(&mut self) -> Option<Parked> {
@@ -267,7 +335,15 @@ impl State {
             Screen::Client(client) => Some(client),
             Screen::Starting | Screen::Login(_) => self.behind.take(),
         };
-        current.map(|client| client.set_aside())
+        let current = current?;
+        self.clear_account_media();
+        for parked in &mut self.parked {
+            if let Some(kept) = &mut parked.kept {
+                kept.warm = None;
+            }
+        }
+        let warm = self.offline.as_ref().map(|store| store.park(&current));
+        Some(current.set_aside(warm))
     }
 
     pub(super) fn background_event(
@@ -309,7 +385,16 @@ impl State {
                 self.load_unsent(session);
                 self.report_presence();
             }
-            ConnectionState::Failed { .. } if !client.connected_once => {
+            ConnectionState::Failed { .. }
+                if client.source == AccountSource::Waiting
+                    || client.session.credentials_rejected() =>
+            {
+                if client.session.credentials_rejected() {
+                    let id = client.session.cache().me().map(|me| me.id);
+                    if let Some(id) = id {
+                        self.forget_cached(id);
+                    }
+                }
                 self.behind = None;
                 self.save_accounts();
             }
@@ -332,7 +417,7 @@ impl State {
         if let Some(previous) = self.behind.take() {
             self.screen = Screen::Client(previous);
         } else if let Some(next) = self.parked.pop() {
-            self.start_session(next, false);
+            self.start_saved(next, None);
         }
     }
 
@@ -341,10 +426,7 @@ impl State {
             return;
         }
         let next = self.parked.remove(index);
-        if let Some(current) = self.set_current_aside() {
-            self.parked.insert(index, current);
-        }
-        self.start_session(next, false);
+        self.start_saved(next, Some(index));
         self.save_accounts();
     }
 
@@ -353,10 +435,12 @@ impl State {
             self.leave_voice();
         }
         self.discard_recording();
+        self.clear_account_media();
         self.forget_account(self.client().and_then(ClientScreen::user_id));
+        self.images.set_cache(None);
         self.screen = Screen::Starting;
         match self.parked.pop() {
-            Some(next) => self.start_session(next, false),
+            Some(next) => self.start_saved(next, None),
             None => self.show_login(None),
         }
         self.save_accounts();

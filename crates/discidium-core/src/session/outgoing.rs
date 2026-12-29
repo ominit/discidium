@@ -236,7 +236,19 @@ impl Session {
                     shared.cache_mut().set_pins(channel, pins);
                 }
                 Err(error) => {
-                    shared.cache_mut().set_pins(channel, Vec::new());
+                    let mut cache = shared.cache_mut();
+                    if cache.pins(channel).is_none()
+                        || matches!(
+                            error,
+                            Error::Http(discidium_http::Error::Api {
+                                status: 403 | 404,
+                                ..
+                            })
+                        )
+                    {
+                        cache.set_pins(channel, Vec::new());
+                    }
+                    drop(cache);
                     shared.publish(&ClientEvent::RequestFailed {
                         action: "load the pinned messages".to_owned(),
                         error: error.to_string(),

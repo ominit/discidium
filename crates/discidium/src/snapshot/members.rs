@@ -17,6 +17,7 @@ pub enum MemberRow {
         name: String,
         initials: String,
         status: Status,
+        platforms: Platforms,
         avatar: Option<String>,
         color: Option<u32>,
         tag: Option<ServerTag>,
@@ -102,6 +103,7 @@ pub(super) fn member_rows(cache: &Cache, guild: GuildId) -> MemberRows {
                 status: cache
                     .presence(member.user.id)
                     .map_or(unknown_status, |presence| presence.status),
+                platforms: platforms(cache, member.user.id),
                 avatar: member.user.avatar_url(AVATAR_SIZE),
                 tag: member.user.server_tag(),
                 activity: activity_line(cache, member.user.id),

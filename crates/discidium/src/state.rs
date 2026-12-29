@@ -56,6 +56,10 @@ pub enum Inbox {
         event: ClientEvent,
     },
     StoredAccounts(Option<Vec<SavedAccount>>),
+    Cached {
+        id: discidium_core::model::UserId,
+        saved: Option<Box<offline::Saved>>,
+    },
     Properties(Box<ClientProperties>),
     OpenChannel(ChannelId),
     CodeLogin {
@@ -238,6 +242,14 @@ pub enum SettingsPage {
     Plugins,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AccountSource {
+    Waiting,
+    Provisional,
+    Saved,
+    Live,
+}
+
 pub struct ClientScreen {
     pub session: Session,
     pub connection: ConnectionState,
@@ -303,6 +315,7 @@ pub struct ClientScreen {
     pub revealed_account: bool,
     pub open_plugin: Option<String>,
     seen_reactions: std::collections::BTreeSet<MessageId>,
+    seen_threads: std::collections::BTreeSet<ChannelId>,
     pub completion: Option<completion::Completion>,
     completion_key: Option<(String, (usize, usize))>,
     completion_dismissed: Option<usize>,
@@ -314,7 +327,9 @@ pub struct ClientScreen {
     counting_down: bool,
     last_draft: String,
     save_on_connect: bool,
-    connected_once: bool,
+    source: AccountSource,
+    shown_at: Instant,
+    waiting_for_visit: Option<tokio::sync::oneshot::Sender<ClientProperties>>,
     token: String,
     name: Option<String>,
     picture: Option<String>,
@@ -421,6 +436,9 @@ pub struct State {
     conversations: conversations::Saved,
     emoji_uses: emoji_uses::Saved,
     awaiting_properties: Option<Vec<PendingSession>>,
+    offline: Option<offline::Store>,
+    opening: Option<Parked>,
+    next_save: Instant,
     pub voice: voice::Desk,
     viewer: video::Viewer,
     pub call_screen: stage::CallScreen,
@@ -452,7 +470,6 @@ impl State {
         .ok();
         let images = Images::new(
             backend.runtime.clone(),
-            inbox_tx.clone(),
             Arc::clone(&backend.wake),
             transport
                 .clone()
@@ -491,7 +508,14 @@ impl State {
                 .map(|dir| dir.join("last-place.json")),
         );
         let (goodbye, goodbyes) = mpsc::channel(1);
+        let offline = backend
+            .data_dir
+            .as_ref()
+            .map(|dir| offline::Store::open(dir.join("cache")));
         let mut state = Self {
+            offline,
+            opening: None,
+            next_save: Instant::now() + Duration::from_secs(5),
             backend,
             inbox_tx,
             inbox,
@@ -622,7 +646,10 @@ impl State {
     }
 
     fn is_attentive(&self) -> bool {
-        self.focused && self.last_input.is_some_and(|at| at.elapsed() < WATCHING)
+        self.focused
+            && self.last_input.is_some_and(|at| {
+                at.elapsed() < WATCHING && self.client().is_some_and(|client| at > client.shown_at)
+            })
     }
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
@@ -648,6 +675,7 @@ impl State {
         self.follow_listening();
         self.follow_recording();
         self.keep_unsent(tx);
+        self.checkpoint(tx);
         self.rejoin_call();
         for client in self.everyone_mut() {
             changed |= client.keep_returning();
@@ -749,6 +777,7 @@ impl State {
         }
         client.keep_lists();
         if client.pins_open
+            && client.online()
             && let Some(channel) = client.channel
             && client.session.cache().pins(channel).is_none()
         {
@@ -950,13 +979,20 @@ impl State {
                 let mut accounts = accounts.into_iter().map(Parked::from);
                 if let Some(first) = accounts.next() {
                     self.parked.extend(accounts);
-                    self.start_session(first, false);
+                    self.start_saved(first, None);
                 }
             }
+            Inbox::Cached { id, saved } => self.cached(id, saved),
             Inbox::Properties(properties) => {
                 self.properties = *properties;
+                let latest = self.properties.clone();
+                for client in self.everyone_mut() {
+                    if let Some(waiting) = client.waiting_for_visit.take() {
+                        let _ = waiting.send(latest.clone());
+                    }
+                }
                 for pending in self.awaiting_properties.take().unwrap_or_default() {
-                    self.start_session(pending.account, pending.save_on_connect);
+                    self.start_loaded(pending.account, pending.save_on_connect, None);
                 }
                 if self.login_form_mut().is_some() {
                     self.request_code();
@@ -986,7 +1022,7 @@ impl State {
             Inbox::GameList(games) => self.games.list_loaded(games),
             Inbox::RunningGame(game) => {
                 if self.games.observe(game, unix_ms()) {
-                    self.report_game();
+                    self.report_presence();
                 }
             }
             Inbox::Plugin(asked) => self.plugin_asked(asked),
@@ -1002,6 +1038,9 @@ impl State {
     }
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
+        if !self.everyone().any(|client| client.session.id() == session) {
+            return;
+        }
         let notifications = self.backend.notifications
             && self.settings.desktop_notifications
             && !self.plugins.silences_notifications();
@@ -1048,7 +1087,9 @@ impl State {
             self.own_profile_loaded();
             return;
         }
-        if matches!(event, ClientEvent::NoteLoaded { .. }) {
+        if matches!(event, ClientEvent::NoteLoaded { .. })
+            || matches!(&event, ClientEvent::Gateway(gateway) if matches!(gateway.as_ref(), Event::NoteUpdate(_)))
+        {
             client.fill_note();
             return;
         }
@@ -1130,14 +1171,40 @@ impl State {
             return;
         };
         let mut remember = false;
+        client.connection = connection.clone();
         match &connection {
             ConnectionState::Connected => {
                 client.pick_up(arrival);
                 client.load_open_channel();
+                if client.pins_open
+                    && let Some(channel) = client.channel
+                {
+                    client.session.load_pins(channel);
+                }
+                if let Some(profile) = &client.profile {
+                    let here = client.guild_here(&client.session.cache());
+                    client.session.load_profile(profile.user, here);
+                }
+                if let Some(note) = &client.note {
+                    client.session.load_note(note.user);
+                }
+                for &thread in &client.seen_threads {
+                    client.session.load_latest_reply(thread);
+                }
                 remember = client.learn_face() || std::mem::take(&mut client.save_on_connect);
             }
-            ConnectionState::Failed { reason } if !client.connected_once => {
+            ConnectionState::Failed { reason }
+                if client.source == AccountSource::Waiting
+                    || client.session.credentials_rejected() =>
+            {
                 let reason = reason.clone();
+                if client.session.credentials_rejected() {
+                    let id = client.session.cache().me().map(|me| me.id);
+                    if let Some(id) = id {
+                        self.forget_cached(id);
+                    }
+                    self.images.set_cache(None);
+                }
                 self.show_login(Some(reason));
                 self.save_accounts();
                 return;
@@ -1148,11 +1215,12 @@ impl State {
             | ConnectionState::Reconnecting { .. } => {}
         }
         let connected = connection == ConnectionState::Connected;
-        client.connection = connection;
+        self.images.set_online(connected);
         if remember {
             self.save_accounts();
         }
         if connected {
+            self.cache_images();
             self.images.reconnected();
             self.load_unsent(session);
             self.report_presence();
@@ -1198,7 +1266,7 @@ impl State {
             self.cancel_add_account();
         } else {
             let account = Account { kind, token };
-            self.start_session(
+            self.start_loaded(
                 SavedAccount {
                     account,
                     name: None,
@@ -1206,6 +1274,7 @@ impl State {
                 }
                 .into(),
                 true,
+                None,
             );
         }
     }
@@ -1216,8 +1285,15 @@ impl State {
         }
     }
 
-    fn start_session(&mut self, account: Parked, save_on_connect: bool) {
-        if let Some(waiting) = &mut self.awaiting_properties {
+    fn start_loaded(
+        &mut self,
+        account: Parked,
+        save_on_connect: bool,
+        mut cached: Option<Box<offline::Saved>>,
+    ) {
+        if cached.is_none()
+            && let Some(waiting) = &mut self.awaiting_properties
+        {
             waiting.push(PendingSession {
                 account,
                 save_on_connect,
@@ -1254,9 +1330,18 @@ impl State {
         }
         let known_id = Arc::new(std::sync::OnceLock::new());
         config.solve_captcha = Some(self.server_captcha_solver(Arc::clone(&known_id)));
+        let (waiting_for_visit, pending) = self
+            .awaiting_properties
+            .as_ref()
+            .map(|_| tokio::sync::oneshot::channel())
+            .unzip();
         let started = {
             let _entered = self.backend.runtime.enter();
-            Session::start(config)
+            let cache = cached
+                .as_mut()
+                .map(|saved| saved.take_cache())
+                .unwrap_or_default();
+            Session::start_with_cache(config, cache, pending)
         };
         let session = match started {
             Ok(session) => session,
@@ -1279,7 +1364,8 @@ impl State {
                 wake();
             }
         });
-        let client = ClientScreen {
+        let mut client = ClientScreen {
+            waiting_for_visit,
             session,
             connection: ConnectionState::Connecting,
             place: Place::Home,
@@ -1346,6 +1432,7 @@ impl State {
             revealed_account: false,
             open_plugin: None,
             seen_reactions: std::collections::BTreeSet::new(),
+            seen_threads: std::collections::BTreeSet::new(),
 
             completion: None,
             completion_key: None,
@@ -1360,7 +1447,8 @@ impl State {
             counting_down: false,
             last_draft: String::new(),
             save_on_connect,
-            connected_once: false,
+            source: AccountSource::Waiting,
+            shown_at: Instant::now(),
             token,
             name,
             picture,
@@ -1369,11 +1457,20 @@ impl State {
         if let Some(previous) = self.set_current_aside() {
             self.parked.push(previous);
         }
+        let restored = cached.is_some();
+        if let Some(saved) = cached {
+            saved.restore(&mut client);
+        }
         self.screen = Screen::Client(Box::new(client));
+        if restored {
+            self.show_saved(id);
+        }
     }
 
     pub fn quit(&mut self) {
         self.save_unsent();
+        self.save_cached();
+        self.images.finish_cache();
         self.remember_places();
         self.remember_call();
         self.updating.quitting();
@@ -1381,6 +1478,9 @@ impl State {
         self.backend.plugins.close();
         if let Some((client, _)) = self.call() {
             client.session.leave_call();
+        }
+        if let Some(store) = &self.offline {
+            store.finish();
         }
         self.goodbye = None;
         self.behind = None;
@@ -1446,7 +1546,11 @@ impl ClientScreen {
         let Some(channel) = self.channel else {
             return;
         };
-        if self.hold_ack == Some(channel) || self.is_locked() || self.hides_chat() {
+        if self.connection != ConnectionState::Connected
+            || self.hold_ack == Some(channel)
+            || self.is_locked()
+            || self.hides_chat()
+        {
             return;
         }
         if attentive && self.at_bottom && self.session.ack_visible(channel) {
@@ -1493,6 +1597,7 @@ impl ClientScreen {
     }
 
     pub(super) fn leave_channel(&mut self) {
+        self.keep_landing();
         self.returning = None;
         let Some(previous) = self.channel.take() else {
             return;
@@ -1509,6 +1614,7 @@ impl ClientScreen {
     }
 
     fn open(&mut self, channel: ChannelId) {
+        self.keep_landing();
         if self.channel == Some(channel) {
             self.settings = None;
             self.composer.focused = !self.hides_chat();
@@ -1516,7 +1622,8 @@ impl ClientScreen {
             return;
         }
         self.show(channel);
-        if self.composer.focused && self.at_bottom {
+        if self.connection == ConnectionState::Connected && self.composer.focused && self.at_bottom
+        {
             self.session.ack_visible(channel);
         }
     }
@@ -1525,6 +1632,7 @@ impl ClientScreen {
         self.leave_channel();
         self.show_blocked = false;
         self.seen_reactions.clear();
+        self.seen_threads.clear();
         self.emoji = None;
         self.attach_menu = false;
         self.ballots.clear();
@@ -1555,7 +1663,7 @@ impl ClientScreen {
         let Some(channel) = self.channel else {
             return;
         };
-        if self.is_locked() {
+        if !self.online() || self.is_locked() || self.waiting_for_latest_dm() {
             return;
         }
         self.history_error = None;
@@ -1604,7 +1712,7 @@ impl ClientScreen {
             self.jump = None;
             return false;
         };
-        if !view.history_loaded {
+        if !view.history_loaded && (self.online() || view.messages.is_empty()) {
             return false;
         }
         match jump {
@@ -1638,6 +1746,11 @@ impl ClientScreen {
                 if !self.show_blocked && self.is_folded(channel, id) {
                     self.show_blocked = true;
                     self.refresh();
+                    return true;
+                }
+                if !self.online() {
+                    self.jump = None;
+                    self.notice = Some("That message isn't available offline.".to_owned());
                     return true;
                 }
                 if self.session.history_loading(channel) {
@@ -1691,7 +1804,10 @@ impl ClientScreen {
             self.completion = None;
             return;
         }
-        if commanding && let Some(channel) = self.channel {
+        if commanding
+            && self.online()
+            && let Some(channel) = self.channel
+        {
             self.session.load_commands(channel);
         }
         let cache = self.session.cache();
@@ -1756,11 +1872,15 @@ impl ClientScreen {
         if self.composer.text == self.last_draft {
             return;
         }
+        self.keep_landing();
         self.last_draft.clone_from(&self.composer.text);
         let Some(channel) = self.channel else {
             return;
         };
-        if silent || self.composer.text.trim().is_empty() {
+        if self.connection != ConnectionState::Connected
+            || silent
+            || self.composer.text.trim().is_empty()
+        {
             return;
         }
         self.session.start_typing(channel);
@@ -1806,6 +1926,7 @@ pub mod listening;
 mod messages;
 mod navigation;
 pub mod notes;
+mod offline;
 mod password_login;
 pub mod pictures;
 mod plugins;

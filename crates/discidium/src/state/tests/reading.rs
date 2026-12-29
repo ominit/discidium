@@ -3,13 +3,13 @@ use super::*;
 const NEWS: ChannelId = ChannelId::new(2103);
 
 fn reading() -> Harness {
-    scroll_back(49, 980.0)
+    scroll_back(49, 980.0, None)
 }
 
 const OLDER: &str = "/channels/2103/messages?before=4000&limit=50";
 
-fn scroll_back(count: u64, distance: f32) -> Harness {
-    let mut h = Harness::demo();
+pub(super) fn scroll_back(count: u64, distance: f32, data: Option<PathBuf>) -> Harness {
+    let mut h = Harness::build_in(Recording::demo(), None, data);
     h.frames_until(connected);
     let rows: Vec<_> = (4000..4000 + count).rev().map(|id| json!({
         "id":id.to_string(), "channel_id":"2103", "content":format!("Message {id}\nSome more text."), "timestamp":"",
@@ -48,7 +48,7 @@ fn scroll_back(count: u64, distance: f32) -> Harness {
     h
 }
 
-fn visible(h: &Harness) -> Vec<(String, f32)> {
+pub(super) fn visible(h: &Harness) -> Vec<(String, f32)> {
     let [_, top, _, height] = area(h, "conversation").unwrap();
     let mut rows: Vec<_> =
         h.rt.elements()
@@ -65,7 +65,7 @@ fn visible(h: &Harness) -> Vec<(String, f32)> {
     rows
 }
 
-fn check(h: &Harness, row: &(String, f32)) {
+pub(super) fn check(h: &Harness, row: &(String, f32)) {
     let rows = visible(h);
     assert!(
         rows.iter()
@@ -179,7 +179,7 @@ fn returning_after_a_resize_preserves_the_first_visible_message() {
 
 #[test]
 fn a_new_older_page_does_not_move_the_message_below_the_header() {
-    let mut h = scroll_back(50, 10_000.0);
+    let mut h = scroll_back(50, 10_000.0, None);
     h.frames_until(|rt| rt.find("retry-older").is_some());
     h.rt.frame(0.5);
     let rows = visible(&h);

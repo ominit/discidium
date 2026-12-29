@@ -3,8 +3,8 @@ use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text, text_inp
 
 use super::artwork;
 use super::controls::{
-    Face, Tone, button, divider, empty, face, icon_button, note, section, server_tag, strong,
-    with_scroll_bar,
+    Face, Tone, button, divider, empty, face, icon_button, note, platform_badges, section,
+    server_tag, strong, with_scroll_bar,
 };
 use crate::format::elapsed;
 use crate::icons;
@@ -147,19 +147,26 @@ fn friend_row(
                 .min_w(0.0)
                 .child(
                     row()
+                        .w_full()
                         .gap(8.0)
                         .center_y()
-                        .child(text(friend.name.as_str()).font(NAME).color(p.heading))
-                        .children(friend.tag.as_ref().map(|tag| server_tag(tag, images, p)))
-                        .children(
-                            (platforms && !friend.platforms.is_empty())
-                                .then(|| super::sidebar::platform_badges(&friend.platforms, p)),
+                        .child(
+                            text(friend.name.as_str())
+                                .font(NAME)
+                                .color(p.heading)
+                                .truncate()
+                                .shrink()
+                                .min_w(0.0),
                         )
+                        .children(friend.tag.as_ref().map(|tag| server_tag(tag, images, p)))
+                        .children(platform_badges(platforms, &friend.platforms, p))
                         .child(
                             text(friend.username.as_str())
                                 .font(SMALL)
                                 .color(p.faint)
                                 .truncate()
+                                .shrink()
+                                .min_w(0.0)
                                 .group_opacity(0.0, 1.0),
                         ),
                 )

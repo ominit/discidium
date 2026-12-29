@@ -49,6 +49,7 @@ impl Session {
             self.request_members(guild);
             return;
         }
+        self.shared.cache_mut().watch_member_channel(guild, channel);
         let first = vec![block(0)];
         let mut subscriptions = subscription(guild, channel, &first);
         if let Some(Value::Object(details)) = subscriptions.get_mut(&guild.to_string()) {

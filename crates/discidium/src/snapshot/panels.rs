@@ -17,7 +17,7 @@ pub struct FriendItem {
     pub initials: String,
     pub avatar: Option<String>,
     pub status: Status,
-    pub platforms: Vec<Platform>,
+    pub platforms: Platforms,
     pub tag: Option<ServerTag>,
     pub playing: Option<Playing>,
     pub activity: Option<String>,
@@ -29,7 +29,7 @@ impl FriendItem {
         match tab {
             FriendsTab::Online => {
                 self.kind == RelationshipKind::Friend
-                    && !matches!(self.status, Status::Offline | Status::Invisible)
+                    && (self.status.active() || self.platforms.iter().next().is_some())
             }
             FriendsTab::Add => false,
             FriendsTab::All => self.kind == RelationshipKind::Friend,

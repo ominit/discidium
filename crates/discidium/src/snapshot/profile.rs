@@ -23,7 +23,7 @@ pub struct ProfileView {
     pub accent: Option<u32>,
     pub theme: Option<[u32; 2]>,
     pub status: Option<Status>,
-    pub platforms: Vec<Platform>,
+    pub platforms: Platforms,
     pub roles: Vec<(String, Option<u32>)>,
     pub created: String,
     pub bot: bool,

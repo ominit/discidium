@@ -1,8 +1,8 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{GuildId, User, UserId};
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub user: Option<ProfileUser>,
@@ -22,7 +22,7 @@ pub struct Profile {
     pub connected_accounts: Vec<ConnectedAccount>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileUser {
     #[serde(default)]
     pub banner: Option<String>,
@@ -30,7 +30,7 @@ pub struct ProfileUser {
     pub accent_color: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileText {
     #[serde(default)]
     pub bio: Option<String>,
@@ -44,7 +44,7 @@ pub struct ProfileText {
     pub theme_colors: Option<[u32; 2]>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileMember {
     #[serde(default)]
     pub avatar: Option<String>,
@@ -52,21 +52,21 @@ pub struct ProfileMember {
     pub banner: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileBadge {
     pub description: String,
     #[serde(default)]
     pub icon: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MutualGuild {
     pub id: GuildId,
     #[serde(default)]
     pub nick: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectedAccount {
     #[serde(rename = "type")]
     pub service: String,

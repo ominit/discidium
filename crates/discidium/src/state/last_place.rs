@@ -99,6 +99,50 @@ impl ClientScreen {
         }
     }
 
+    pub(super) fn keep_landing(&mut self) {
+        if self.source == AccountSource::Provisional {
+            self.source = AccountSource::Saved;
+        }
+    }
+
+    pub(super) fn reconcile_landing(&mut self, arrival: Option<Arrival>) {
+        if self.settings.is_some()
+            || self.profile.is_some()
+            || self.pins_open
+            || self.search.is_some()
+            || self
+                .switcher
+                .as_ref()
+                .is_some_and(|switcher| !switcher.query.text.is_empty())
+        {
+            return;
+        }
+        self.returning = None;
+        match arrival {
+            Some(Arrival::At(to)) => {
+                self.switcher = None;
+                if to == self.last_place()
+                    && let Some(channel) = self.channel
+                    && self.can_reopen(channel)
+                {
+                    self.pick_reading_place(channel);
+                } else {
+                    self.return_to(to);
+                }
+            }
+            Some(Arrival::LatestConversation) => self.await_conversations(),
+            Some(Arrival::Asking) if self.switcher.is_none() => {
+                self.open_switcher(Errand::Visit, "")
+            }
+            None if self.channel.is_some() => {
+                self.leave_channel();
+                self.place = Place::Home;
+                self.refresh();
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn return_to(&mut self, to: Address) {
         self.go_back(Some(to));
         self.keep_returning();
@@ -116,10 +160,7 @@ impl ClientScreen {
     }
 
     pub(super) fn conversations_restored(&mut self) {
-        if self
-            .returning
-            .is_none_or(|returning| returning.to.is_some())
-        {
+        if !self.waiting_for_latest_dm() {
             return;
         }
         self.returning = None;
@@ -135,6 +176,17 @@ impl ClientScreen {
         }
     }
 
+    pub(super) fn waiting_for_latest_dm(&self) -> bool {
+        self.returning.is_some_and(|pending| pending.to.is_none())
+    }
+
+    fn can_reopen(&self, id: ChannelId) -> bool {
+        let cache = self.session.cache();
+        cache
+            .channel(id)
+            .is_some_and(|channel| channel.kind.is_private() || cache.can_view(channel))
+    }
+
     pub(super) fn keep_returning(&mut self) -> bool {
         let Some(Returning { to, until }) = self.returning else {
             return false;
@@ -143,11 +195,8 @@ impl ClientScreen {
             self.returning.take_if(|_| until <= Instant::now());
             return false;
         };
+        let channel = to.channel.filter(|id| self.can_reopen(*id));
         let cache = self.session.cache();
-        let channel = to.channel.filter(|channel| {
-            let known = cache.channel(*channel);
-            known.is_some_and(|channel| channel.kind.is_private() || cache.can_view(channel))
-        });
         let ready = match to.guild {
             Some(guild) => cache.guild(guild).is_some_and(|guild| !guild.unavailable),
             None => channel == to.channel,
@@ -162,6 +211,7 @@ impl ClientScreen {
         if let Some(next) = channel.or_else(|| self.entrance(to.guild?)) {
             self.show(next);
         } else {
+            self.leave_channel();
             self.refresh();
         }
         true
@@ -212,7 +262,9 @@ impl State {
     }
 
     pub(super) fn remember_places(&mut self) {
-        let clients = self.everyone().filter(|client| client.connected_once);
+        let clients = self
+            .everyone()
+            .filter(|client| matches!(client.source, AccountSource::Saved | AccountSource::Live));
         let places = clients.filter_map(|client| {
             let me = client.session.cache().me()?.id;
             Some((me, client.last_place()))

@@ -27,9 +27,11 @@ impl Animations {
         }
     }
 
-    pub fn load(&mut self, url: String, bytes: Vec<u8>) {
+    pub fn load(&mut self, url: String, bytes: Arc<[u8]>) -> Lottie {
         let animation = self.cache.load(bytes);
-        self.loaded.insert(url, (animation, OnceCell::new()));
+        self.loaded
+            .insert(url, (animation.clone(), OnceCell::new()));
+        animation
     }
 
     pub fn get(&self, url: &str) -> Option<&LottieControl> {

@@ -1,6 +1,7 @@
 use discidium_model::gateway::{ThreadListSync, ThreadMembersUpdate};
 use discidium_model::{ForumTag, ThreadMember};
 
+use super::reconnect::Fetch;
 use super::*;
 
 const HIDDEN_AFTER_MINUTES: u64 = 4_320;
@@ -34,8 +35,46 @@ impl Cache {
         self.latest_replies.get(&thread)
     }
 
-    pub(crate) fn ask_latest_reply(&mut self, thread: ChannelId) -> bool {
-        !self.latest_replies.contains_key(&thread) && self.asked_replies.insert(thread)
+    pub(crate) fn ask_latest_reply(&mut self, thread: ChannelId, asked: Instant) -> bool {
+        if self.asked_replies.contains_key(&thread) || !self.can_restore_chat(thread) {
+            return false;
+        }
+        self.asked_replies.insert(thread, Fetch::Loading(asked));
+        true
+    }
+
+    pub(crate) fn finish_latest_reply(
+        &mut self,
+        thread: ChannelId,
+        asked: Instant,
+        page: Option<&[Message]>,
+    ) {
+        if self.asked_replies.get(&thread) != Some(&Fetch::Loading(asked)) {
+            return;
+        }
+        self.asked_replies.remove(&thread);
+        if let Some(page) = page {
+            self.clear_reply(thread);
+            if self.can_restore_chat(thread)
+                && let Some(reply) = page.first().filter(|reply| reply.channel_id == thread)
+            {
+                self.note_reply(reply);
+            }
+            self.asked_replies.insert(thread, Fetch::Current);
+        }
+    }
+
+    pub(super) fn clear_reply(&mut self, thread: ChannelId) {
+        self.asked_replies.remove(&thread);
+        if self.latest_replies.remove(&thread).is_some() {
+            self.version = self.version.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn discard_stale_reply(&mut self, thread: ChannelId) {
+        if self.asked_replies.get(&thread) != Some(&Fetch::Current) {
+            self.clear_reply(thread);
+        }
     }
 
     pub(crate) fn note_reply(&mut self, message: &Message) {
@@ -46,15 +85,22 @@ impl Cache {
         let newer = self
             .latest_replies
             .get(&message.channel_id)
-            .is_none_or(|latest| latest.id < message.id);
+            .is_none_or(|latest| {
+                latest.id < message.id
+                    || latest.id == message.id
+                        && self.asked_replies.get(&message.channel_id) != Some(&Fetch::Current)
+            });
         if in_thread && newer && message.kind != THREAD_STARTER {
             self.version = self.version.wrapping_add(1);
+            self.asked_replies
+                .insert(message.channel_id, Fetch::Current);
             self.latest_replies
                 .insert(message.channel_id, message.clone());
         }
     }
 
     pub(super) fn forget_reply(&mut self, thread: ChannelId, message: MessageId) {
+        self.forget_waiting_reply(thread, message);
         if let Some(count) = self
             .channels
             .get_mut(&thread)
@@ -69,12 +115,17 @@ impl Cache {
         {
             return;
         }
-        self.latest_replies.remove(&thread);
-        self.asked_replies.remove(&thread);
+        self.clear_reply(thread);
         let before = self
             .messages
             .get(&thread)
-            .and_then(|messages| messages.entries.back())
+            .and_then(|messages| {
+                messages
+                    .entries
+                    .iter()
+                    .rev()
+                    .find(|row| row.state == MessageState::Sent)
+            })
             .map(|entry| entry.message.clone());
         if let Some(before) = before {
             self.note_reply(&before);
@@ -119,6 +170,9 @@ impl Cache {
             if thread.member.is_none() {
                 thread.member = previous.member;
             }
+        }
+        if thread.message_count == Some(0) {
+            self.clear_reply(thread.id);
         }
         self.insert_channel(thread);
     }
@@ -177,6 +231,9 @@ impl Cache {
         }
         if update.removed_member_ids.contains(&me) {
             self.joined_threads.remove(&update.id);
+            if !self.can_restore_chat(update.id) {
+                self.clear_reply(update.id);
+            }
         }
     }
 }

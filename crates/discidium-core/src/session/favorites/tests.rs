@@ -78,3 +78,19 @@ async fn a_favorite_discord_refuses_is_taken_back() {
     .await;
     assert!(urls(&session).is_empty());
 }
+
+#[tokio::test]
+async fn stale_favorites_refresh_before_use_and_clear_when_access_is_denied() {
+    let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+    let (session, _events) = connected(&fake, AccountKind::User).await;
+    let saved = FavoriteGifs::default().with(gif("old")).unwrap();
+    session.shared.cache_mut().set_favorite_gifs(saved);
+    fake.respond("GET", PATH, 403, json!({"message":"Forbidden"}));
+    let current = FavoriteGifs::default().with(gif("latest")).unwrap();
+    fake.respond("GET", PATH, 200, json!({"settings": current.to_proto()}));
+
+    assert!(load(&session.shared).await.is_err());
+    assert!(urls(&session).is_empty());
+    load(&session.shared).await.unwrap();
+    assert_eq!(urls(&session), ["https://example.com/latest"]);
+}

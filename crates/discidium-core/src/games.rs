@@ -124,13 +124,19 @@ pub fn running_game(games: &[Game]) -> Option<Game> {
 }
 
 impl Session {
-    pub fn report_game(&self, playing: Option<(&Game, u64)>) -> Result<(), Error> {
-        let custom = self
-            .cache()
-            .settings()
-            .custom_activity(crate::session::now_ms());
+    pub fn report_presence(&self, playing: Option<(&Game, u64)>) -> Result<(), Error> {
+        let (saved, custom) = {
+            let cache = self.cache();
+            (
+                cache.saved_status(),
+                cache.settings().custom_activity(crate::session::now_ms()),
+            )
+        };
         let game = playing.map(|(game, started)| activity(game, started));
         self.update_presence(|presence| {
+            if let Some(status) = saved {
+                presence.status = status;
+            }
             presence.activities = custom.into_iter().chain(game).collect();
         })
     }

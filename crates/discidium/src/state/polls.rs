@@ -265,6 +265,9 @@ impl State {
     }
 
     pub fn send_poll(&mut self) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(client) = self.client_mut() else {
             return;
         };

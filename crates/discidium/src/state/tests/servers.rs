@@ -43,6 +43,52 @@ fn no_dialog(rt: &Runtime<State>) -> bool {
 }
 
 #[test]
+fn server_lists_wait_for_reconnection_and_actions_stay_unsent() {
+    let mut h = in_server();
+    let guild = GuildId::new(2000);
+    let session = h.state().client().unwrap().session.clone();
+    let connection = |state| Inbox::Client {
+        session: session.id(),
+        event: ClientEvent::Connection(state),
+    };
+    h.change(|state| {
+        state.receive(connection(ConnectionState::Reconnecting {
+            reason: "disconnected".to_owned(),
+        }));
+        state.open_server(guild, ServerTab::Invites);
+    });
+    h.rt.frame(0.0);
+    assert!(session.cache().invites(guild).is_none());
+    h.change(|state| {
+        state.open_server(guild, ServerTab::Bans);
+        state.more_bans(guild);
+        state.open_member_task(guild, ADA, crate::state::servers::MemberTask::Kick);
+        state.submit_member_task();
+    });
+    h.rt.frame(0.0);
+    assert!(session.cache().bans(guild).is_none());
+    let manage = &h.state().client().unwrap().manage;
+    assert!(manage.busy.is_none());
+    assert!(manage.error.is_some());
+    h.change(|state| {
+        state.close_dialog();
+        state.receive(connection(ConnectionState::Connected));
+    });
+    h.frames_until(|_| {
+        matches!(
+            session.cache().bans(guild),
+            Some(discidium_core::Listing::Ready(_))
+        )
+    });
+    assert_eq!(
+        asked(h.state(), "GET", "/guilds/2000/bans?limit=1000").len(),
+        1
+    );
+    assert!(asked(h.state(), "GET", "/guilds/2000/invites").is_empty());
+    assert!(asked(h.state(), "DELETE", "/guilds/2000/members/1001").is_empty());
+}
+
+#[test]
 fn an_invite_is_made_changed_and_sent_to_a_friend() {
     let mut h = in_server();
     h.click("sidebar-header");

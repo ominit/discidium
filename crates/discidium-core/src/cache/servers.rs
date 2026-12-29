@@ -28,7 +28,7 @@ pub struct Bans {
 pub(super) struct Servers {
     invites: BTreeMap<GuildId, Listing<Vec<Invite>>>,
     bans: BTreeMap<GuildId, Listing<Bans>>,
-    timed_out: BTreeMap<(GuildId, UserId), u64>,
+    pub(super) timed_out: BTreeMap<(GuildId, UserId), u64>,
 }
 
 fn now_ms() -> u64 {

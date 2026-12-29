@@ -1,37 +1,32 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{ClientStatus, GuildId, RoleId, Status, TimeOut, User};
+use crate::{GuildId, PartialPresence, RoleId, TimeOut, User};
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListGroup {
     pub id: String,
     #[serde(default)]
     pub count: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct ListPresence {
-    pub status: Status,
-    #[serde(default)]
-    pub client_status: Option<ClientStatus>,
-    #[serde(default)]
-    pub activities: Option<Vec<serde_json::Value>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListMember {
     pub user: User,
     #[serde(default)]
     pub roles: Vec<RoleId>,
     #[serde(default)]
     pub nick: Option<String>,
-    #[serde(default, deserialize_with = "crate::lenient::present")]
+    #[serde(
+        default,
+        deserialize_with = "crate::lenient::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub communication_disabled_until: Option<TimeOut>,
-    #[serde(default)]
-    pub presence: Option<ListPresence>,
+    #[serde(default, deserialize_with = "crate::lenient::option", skip_serializing)]
+    pub presence: Option<PartialPresence>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ListItem {
     #[serde(rename = "group")]
     Group(ListGroup),

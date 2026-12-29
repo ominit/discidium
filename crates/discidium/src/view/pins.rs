@@ -27,7 +27,7 @@ fn pin(item: &PinItem, images: &Images, p: &Palette) -> El {
         .child(small_rendered(&item.content, images, p))
 }
 
-pub fn view(pins: Option<&[PinItem]>, images: &Images, p: &Palette) -> El {
+pub fn view(pins: Option<&[PinItem]>, online: bool, images: &Images, p: &Palette) -> El {
     let panel = col()
         .key("pins")
         .w(340.0)
@@ -43,6 +43,12 @@ pub fn view(pins: Option<&[PinItem]>, images: &Images, p: &Palette) -> El {
             |s: &mut State| s.toggle_pins(),
         ));
     panel.child(match pins {
+        None if !online => empty(
+            &icons::PIN,
+            "Not available offline",
+            "Connect to Discord to load pinned messages.",
+            p,
+        ),
         None => col().w_full().grow(1.0).center().child(spinner(24.0, p)),
         Some([]) => empty(
             &icons::PIN,

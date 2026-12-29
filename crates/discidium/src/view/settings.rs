@@ -317,6 +317,7 @@ fn account(client: &ClientScreen, p: &Palette) -> El {
     let shown = |value: &Option<String>| match value {
         Some(value) if revealed => value.clone(),
         Some(value) => masked(value),
+        None if client.using_saved_account() => "Unavailable offline".to_owned(),
         None => "None".to_owned(),
     };
     let mut page = col()

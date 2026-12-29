@@ -39,7 +39,7 @@ pub fn view(s: &State, client: &ClientScreen, around: Around, p: &Palette) -> Ve
     let mut layers = Vec::new();
     match open.full {
         Some(tab) => {
-            let note = client.note.as_ref();
+            let note = super::note::block(client, p);
             layers.push(full::view(&profile, tab, note, platforms, &s.images, p));
         }
         None => layers.extend(place(
@@ -153,7 +153,7 @@ fn card(
             p,
         ));
     }
-    body = body.children(client.note.as_ref().map(|note| super::note::block(note, p)));
+    body = body.children(super::note::block(client, p));
     let card = popover("profile", p)
         .w(WIDTH)
         .max_h(TALLEST)

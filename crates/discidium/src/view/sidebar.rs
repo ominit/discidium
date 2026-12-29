@@ -2,13 +2,15 @@ use discidium_core::ConnectionState;
 use discidium_core::model::{ChannelId, Permissions};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
-use super::controls::{Face, face, icon_button, server_tag, side_list, tag, talking_ring};
+use super::controls::{
+    Face, face, icon_button, platform_badges, server_tag, side_list, tag, talking_ring,
+};
 use super::title_bar::HEIGHT;
 use super::{avatar, badge, rail};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{CHANNEL, CHANNEL_UNREAD, LABEL, NAME, Palette, SMALL, SMALL_STRONG, TIME};
-use crate::snapshot::{CallMark, ChannelItem, ChannelLook, Place, Platform, VoiceUser};
+use crate::snapshot::{CallMark, ChannelItem, ChannelLook, Place, VoiceUser};
 use crate::state::stage::Spotted;
 use crate::state::{ClientScreen, ContextTarget, Popover, Pressed, SettingsPage, Spot, State};
 
@@ -79,7 +81,6 @@ pub(super) fn view(s: &State, client: &ClientScreen, window: f32, p: &Palette) -
 }
 
 fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
-    let images = &s.images;
     let snapshot = &client.snapshot;
     let mut channels = col()
         .key(crate::state::video::CHANNELS)
@@ -140,7 +141,6 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
             );
         }
     }
-    let platforms = s.settings.platform_indicators;
     let sorting = match client.place {
         Place::Guild(guild) => Sorting {
             allowed: client
@@ -156,7 +156,7 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         snapshot
             .channels
             .iter()
-            .map(|item| sortable(channel_row(s, item, platforms, images, p), item, sorting, p)),
+            .map(|item| sortable(channel_row(s, item, width, p), item, sorting, p)),
     );
     col()
         .key("sidebar")
@@ -362,7 +362,8 @@ fn category(item: &ChannelItem, p: &Palette) -> El {
         )
 }
 
-fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, p: &Palette) -> El {
+fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
+    let images = &s.images;
     let id = item.id;
     let joinable = item.joinable;
     if item.look == ChannelLook::Category {
@@ -415,12 +416,38 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
         .gap(6.0)
         .center_y()
         .child(label.shrink().min_w(0.0))
-        .children(item.tag.as_ref().map(|tag| server_tag(tag, images, p)));
-    let names = col().grow(1.0).shrink().min_w(0.0).child(title).children(
-        item.detail
-            .as_ref()
-            .map(|detail| text(detail.as_str()).font(TIME).color(p.faint).truncate()),
-    );
+        .children(
+            item.tag
+                .as_ref()
+                .filter(|_| !direct || width >= 220.0)
+                .map(|tag| server_tag(tag, images, p)),
+        );
+    let detail = item.detail.as_ref().map(|detail| {
+        text(detail.as_str())
+            .font(TIME)
+            .color(p.faint)
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+    });
+    let detail = match platform_badges(s.settings.platform_indicators, &item.platforms, p) {
+        Some(badges) => Some(
+            row()
+                .w_full()
+                .h(16.0)
+                .gap(6.0)
+                .center_y()
+                .child(badges)
+                .children(detail),
+        ),
+        None => detail,
+    };
+    let names = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(title)
+        .children(detail);
     let mut entry = row()
         .key(format!("channel-{id}"))
         .w_full()
@@ -451,9 +478,6 @@ fn channel_row(s: &State, item: &ChannelItem, platforms: bool, images: &Images, 
             None,
             None,
         ));
-    }
-    if platforms && !item.platforms.is_empty() {
-        entry = entry.child(platform_badges(&item.platforms, p));
     }
     if let Some(call) = &item.call {
         entry = entry.child(call_mark(call, p));
@@ -721,21 +745,5 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .child(
             icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
                 .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
-        )
-}
-
-pub fn platform_badges(platforms: &[Platform], p: &Palette) -> El {
-    let names: Vec<&str> = platforms.iter().map(|platform| platform.name()).collect();
-    let label = format!("Online on {}", names.join(", "));
-    row()
-        .gap(3.0)
-        .center_y()
-        .role("img")
-        .label(label.clone())
-        .help(label)
-        .children(
-            platforms
-                .iter()
-                .map(|platform| icon(platform.glyph(), 13.0).color(p.online)),
         )
 }

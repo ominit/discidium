@@ -133,6 +133,9 @@ impl State {
     }
 
     pub fn submit_post(&mut self) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(client) = self.client() else {
             return;
         };

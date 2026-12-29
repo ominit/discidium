@@ -110,3 +110,153 @@ fn the_member_list_shows_real_counts_and_games() {
     );
     h.frames_until(|rt| has_text(rt, "Playing Celeste"));
 }
+
+fn update_platforms(h: &Harness, web: &str) {
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "PRESENCE_UPDATE",
+        json!({
+            "user": {"id": "1001"}, "guild_id": "2000", "status": "online",
+            "client_status": {"desktop": "online", "mobile": "idle", "web": web, "embedded": "online"},
+        }),
+    );
+}
+
+fn indicator(rt: &Runtime<State>, row: &str, label: &str) -> Option<rune::ElementInfo> {
+    rt.elements().into_iter().find(|e| {
+        !e.exiting
+            && e.role == "img"
+            && e.path.contains(row)
+            && e.accessible_name.as_deref() == Some(label)
+    })
+}
+
+fn check_indicators(rt: &Runtime<State>, row: &str) -> f32 {
+    let p = crate::palette::Palette::dark();
+    let mut right = 0.0;
+    for (label, color) in [
+        ("Desktop: Online", p.online),
+        ("Mobile: Idle", p.idle),
+        ("Web: Do not disturb", p.dnd),
+        ("Console: Online", p.online),
+    ] {
+        let badge = indicator(rt, row, label).unwrap();
+        assert_eq!(badge.text_color, Some(color), "{label} in {row}");
+        let [x, _, width, _] = badge.visible;
+        assert!(
+            width >= 12.0 && x >= right,
+            "{label} in {row}: {:?}",
+            badge.visible
+        );
+        right = x + width;
+    }
+    right
+}
+
+#[test]
+fn platform_indicators_follow_each_session_in_member_and_message_rows() {
+    let mut h = in_general();
+    h.frames_until(|rt| rt.find("member-1001").is_some());
+    h.change(|state| state.change_settings(|settings| settings.platform_indicators = true));
+    let rows = ["member-1001/", "msg-3003/"];
+    update_platforms(&h, "dnd");
+    h.frames_until(|rt| indicator(rt, rows[0], "Web: Do not disturb").is_some());
+    h.rt.frame(0.5);
+    for row in rows {
+        check_indicators(&h.rt, row);
+    }
+    h.change(|state| state.change_settings(|settings| settings.compact = true));
+    h.rt.frame(0.5);
+    check_indicators(&h.rt, rows[1]);
+    update_platforms(&h, "idle");
+    h.frames_until(|rt| {
+        rows.iter()
+            .all(|row| indicator(rt, row, "Web: Idle").is_some())
+    });
+    for row in rows {
+        assert!(indicator(&h.rt, row, "Web: Do not disturb").is_none());
+    }
+    h.change(|state| state.change_settings(|settings| settings.platform_indicators = false));
+    h.rt.frame(0.5);
+    for row in rows {
+        assert!(indicator(&h.rt, row, "Web: Idle").is_none());
+        assert!(indicator(&h.rt, row, "Desktop: Online").is_none());
+    }
+}
+
+#[test]
+fn platform_indicators_fit_in_the_narrowest_dm_sidebar() {
+    let mut h = Harness::demo();
+    h.frames_until(|rt| rt.find("friend-1001").is_some());
+    h.change(|state| {
+        state.change_settings(|settings| {
+            settings.platform_indicators = true;
+            settings.sidebar_width = 180;
+        })
+    });
+    update_platforms(&h, "dnd");
+    h.frames_until(|rt| indicator(rt, "channel-5000/", "Console: Online").is_some());
+    h.rt.frame(0.5);
+    let [close, ..] = area(&h, "close-dm-5000").unwrap();
+    assert!(check_indicators(&h.rt, "channel-5000/") <= close);
+    let name =
+        h.rt.elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting && e.path.contains("channel-5000/") && e.text.as_deref() == Some("Ada")
+            })
+            .unwrap();
+    assert!(name.visible[2] >= 24.0);
+    check_indicators(&h.rt, "friend-1001/");
+}
+
+#[test]
+fn a_server_owners_name_and_tag_fit_with_four_devices() {
+    let mut h = in_general();
+    h.frames_until(|rt| rt.find("member-1000").is_some());
+    h.change(|state| state.change_settings(|settings| settings.platform_indicators = true));
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "GUILD_MEMBER_LIST_UPDATE",
+        json!({
+            "guild_id":"2000", "id":"everyone",
+            "ops":[{"op":"SYNC","range":[0,99],"items":[
+                {"group":{"id":"online", "count":1}},
+                {"member":{"user":{"id":"1000","username":"owner","primary_guild":{
+                    "identity_guild_id":"2000","identity_enabled":true,"tag":"RUST","badge":"00"
+                }}, "roles":[], "presence":{"status":"online","client_status":{
+                    "desktop":"online","mobile":"idle","web":"dnd","embedded":"online"
+                }}}}
+            ]}]
+        }),
+    );
+    h.frames_until(|rt| indicator(rt, "member-1000/", "Console: Online").is_some());
+    h.rt.frame(0.5);
+    check_indicators(&h.rt, "member-1000/");
+    for label in ["owner", "RUST"] {
+        let item = h
+            .rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting && e.path.contains("member-1000/") && e.text.as_deref() == Some(label)
+            })
+            .unwrap();
+        assert!(
+            item.visible[2] >= 28.0,
+            "{label} has width {}",
+            item.visible[2]
+        );
+    }
+}
+
+#[test]
+fn device_only_updates_do_not_show_an_offline_dot() {
+    let mut h = in_general();
+    h.change(|s| s.change_settings(|settings| settings.platform_indicators = true));
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "PRESENCE_UPDATE",
+        json!({"user":{"id":"1003"}, "client_status":{"desktop":"online","web":"dnd"}}),
+    );
+    h.frames_until(|rt| indicator(rt, "member-1003/", "Web: Do not disturb").is_some());
+    assert!(indicator(&h.rt, "member-1003/", "Desktop: Online").is_some());
+    assert!(indicator(&h.rt, "member-1003/", "Offline").is_none());
+}

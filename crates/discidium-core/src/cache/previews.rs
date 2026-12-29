@@ -39,15 +39,19 @@ impl Cache {
     }
 
     pub(crate) fn begin_preview(&mut self, channel: ChannelId) {
+        self.restore_preview(channel, Vec::new());
+    }
+
+    pub(super) fn restore_preview(&mut self, channel: ChannelId, ids: Vec<MessageId>) {
         if self.previews.iter().any(|(id, _)| *id == channel) {
             return;
         }
-        if self.previews.len() == KEEP
+        while self.previews.len() >= KEEP
             && let Some((old, ids)) = self.previews.pop_front()
         {
             self.discard_preview(old, &ids);
         }
-        self.previews.push_back((channel, Vec::new()));
+        self.previews.push_back((channel, ids));
     }
 
     fn discard_preview(&mut self, channel: ChannelId, ids: &[MessageId]) {
@@ -58,7 +62,7 @@ impl Cache {
             if messages.entries.is_empty() {
                 self.messages.remove(&channel);
             } else {
-                messages.invalidate();
+                messages.discard_page();
             }
         }
     }

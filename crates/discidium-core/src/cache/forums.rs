@@ -1,10 +1,11 @@
 use discidium_model::ThreadMember;
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
 const FRESH_FOR: Duration = Duration::from_mins(1);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum PostList {
     Forum(ChannelId),
     Guild(GuildId),
@@ -53,7 +54,36 @@ impl Known {
 #[derive(Default)]
 pub(super) struct Forums(BTreeMap<PostList, Known>);
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct SavedForums(Vec<(PostList, GuildId)>);
+
+impl SavedForums {
+    pub(super) fn restore(self) -> Forums {
+        let mut forums = Forums::default();
+        for (list, guild) in self.0 {
+            forums.0.insert(
+                list,
+                Known {
+                    loaded: true,
+                    ..Known::new(guild)
+                },
+            );
+        }
+        forums
+    }
+}
+
 impl Forums {
+    pub(super) fn saved(&self) -> SavedForums {
+        SavedForums(
+            self.0
+                .iter()
+                .filter(|(_, known)| known.loaded)
+                .map(|(&list, known)| (list, known.guild))
+                .collect(),
+        )
+    }
+
     pub(super) fn forget_server(&mut self, guild: GuildId) {
         self.0.retain(|_, known| known.guild != guild);
     }
@@ -130,12 +160,18 @@ impl Cache {
     }
 
     pub fn forum_loaded(&self, forum: ChannelId) -> bool {
-        let guild = self.channels.get(&forum).and_then(|forum| forum.guild_id);
-        [Some(PostList::Forum(forum)), guild.map(PostList::Guild)]
+        let Some(guild) = self
+            .channels
+            .get(&forum)
+            .filter(|channel| channel.kind.has_posts() && self.can_view(channel))
+            .and_then(|channel| channel.guild_id)
+        else {
+            return false;
+        };
+        [PostList::Forum(forum), PostList::Guild(guild)]
             .into_iter()
-            .flatten()
             .filter_map(|list| self.forums.0.get(&list))
-            .any(|known| known.loaded)
+            .any(|known| known.loaded && known.guild == guild)
     }
 
     pub(crate) fn start_posts(

@@ -29,14 +29,16 @@ pub use favorites::{FavoriteGif, FavoriteGifs};
 pub use guild::{Guild, GuildEmoji, GuildSticker, StickerPack};
 pub use id::{ChannelId, GuildId, Id, MessageId, RoleId, UserId};
 pub use invite::{Ban, Invite};
-pub use member_list::{ListGroup, ListItem, ListMember, ListOp, ListPresence, MemberListUpdate};
+pub use member_list::{ListGroup, ListItem, ListMember, ListOp, MemberListUpdate};
 pub use message::{
     Application, Attachment, Message, MessageInteraction, MessageSnapshot, MessageUpdate, Reaction,
     ReactionCounts, ReactionEmoji, SnapshotMessage, StickerItem, VOICE_MESSAGE,
 };
 pub use permissions::{Overwrite, Permissions, Viewer};
 pub use poll::{Poll, PollAnswer, PollCount, PollMedia, PollResults, PollVote};
-pub use presence::{ClientStatus, Presence, PresenceUser, Status};
+pub use presence::{
+    ClientStatus, MergedPresences, PartialPresence, Presence, PresenceUser, Status,
+};
 pub use profile::{
     ConnectedAccount, MutualGuild, Profile, ProfileBadge, ProfileMember, ProfileText, ProfileUser,
 };

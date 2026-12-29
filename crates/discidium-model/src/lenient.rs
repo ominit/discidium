@@ -8,10 +8,32 @@ where
     T: DeserializeOwned,
 {
     let items: Option<Vec<serde_json::Value>> = Option::deserialize(deserializer)?;
-    Ok(items
-        .unwrap_or_default()
+    Ok(entries(items.unwrap_or_default()))
+}
+
+fn entries<T: DeserializeOwned>(items: Vec<serde_json::Value>) -> Vec<T> {
+    items
         .into_iter()
         .filter_map(|item| T::deserialize(item).ok())
+        .collect()
+}
+
+pub fn nested_vec<'de, D, T>(deserializer: D) -> Result<Vec<Vec<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let groups: Option<Vec<serde_json::Value>> = Option::deserialize(deserializer)?;
+    Ok(groups
+        .unwrap_or_default()
+        .into_iter()
+        .map(|group| {
+            if let serde_json::Value::Array(items) = group {
+                entries(items)
+            } else {
+                Vec::new()
+            }
+        })
         .collect())
 }
 

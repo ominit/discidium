@@ -13,8 +13,7 @@ const PIXEL: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height=
 
 fn images() -> (tokio::runtime::Runtime, Images) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (inbox, _received) = std::sync::mpsc::channel();
-    let images = Images::new(runtime.handle().clone(), inbox, Arc::new(|| {}), None, None);
+    let images = Images::new(runtime.handle().clone(), Arc::new(|| {}), None, None);
     (runtime, images)
 }
 

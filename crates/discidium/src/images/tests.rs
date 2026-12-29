@@ -22,9 +22,8 @@ const TWO_FRAMES: &[u8] = b"\
 #[test]
 fn moving_pictures_move_whatever_their_address_ends_with() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (inbox, _received) = std::sync::mpsc::channel();
     let wake: Wake = Arc::new(|| {});
-    let mut images = Images::new(runtime.handle().clone(), inbox, wake, None, None);
+    let mut images = Images::new(runtime.handle().clone(), wake, None, None);
     for url in ["https://example.com/cat.webp?animated=true", "staged:1"] {
         images.loaded(url.to_owned(), TWO_FRAMES.to_vec());
         let image = images.get(url).unwrap();

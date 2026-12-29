@@ -312,8 +312,13 @@ fn a_bot_keeps_its_timed_status_here() {
 
     h.change(|state| state.sign_in(AccountKind::User, "person".to_owned()));
     h.frames_until(ready);
-    let bot = h.state().accounts().iter().position(|known| known.bot);
-    h.change(|state| state.switch_account(bot.unwrap() - 1));
+    let bot = h
+        .state()
+        .accounts()
+        .into_iter()
+        .find(|known| known.bot)
+        .unwrap();
+    h.change(|state| state.switch_account(bot.parked.unwrap()));
     h.frames_until(ready);
     h.frames_until(|rt| told(rt, "dnd"));
     let client = h.state().client().unwrap();
@@ -397,4 +402,179 @@ fn a_song_moves_once_a_second_and_only_while_it_shows() {
     h.click("profile-tab-about");
     h.rt.frame(0.5);
     assert_eq!(redraws(&mut h), 0);
+}
+
+fn status_recording(sessions: serde_json::Value, status: Option<Status>) -> Recording {
+    let mut recording = Recording::demo();
+    for entry in &mut recording.entries {
+        if let discidium_replay::Entry::GatewayReceived { payload } = entry
+            && payload["t"] == "READY"
+        {
+            let data = &mut payload["d"];
+            data["session_id"] = json!("here");
+            data["sessions"] = sessions.clone();
+            data["user_settings_proto"] = json!(
+                UserSettings {
+                    has_status: true,
+                    status,
+                    custom_status: Some("still here".to_owned()),
+                    ..UserSettings::default()
+                }
+                .to_proto()
+            );
+        }
+    }
+    recording
+}
+
+fn with_status_sessions(sessions: serde_json::Value, status: Option<Status>) -> Harness {
+    Harness::with(status_recording(sessions, status))
+}
+
+fn first_report(h: &mut Harness) -> serde_json::Value {
+    h.frames_until(|rt| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .sent()
+            .iter()
+            .any(|payload| payload["op"] == 3)
+    });
+    h.state()
+        .backend
+        .replay
+        .as_ref()
+        .unwrap()
+        .sent()
+        .into_iter()
+        .find(|payload| payload["op"] == 3)
+        .unwrap()["d"]
+        .clone()
+}
+
+#[test]
+fn the_first_activity_uses_the_saved_status_instead_of_a_stale_session_status() {
+    let mut h = with_status_sessions(
+        json!([
+            {"session_id":"desktop", "status":"online"},
+            {"session_id":"here", "status":"dnd"}
+        ]),
+        Some(Status::Online),
+    );
+    let first = first_report(&mut h);
+    assert_eq!(first["status"], "online");
+    assert_eq!(first["activities"][0]["state"], "still here");
+    assert!(saved(&h.rt).is_empty());
+}
+
+#[test]
+fn another_session_is_not_used_as_our_own_status() {
+    let mut h = with_status_sessions(
+        json!([
+            {"session_id":"desktop", "status":"dnd"},
+            {"session_id":"all", "status":"dnd"}
+        ]),
+        None,
+    );
+    h.frames_until(connected);
+    assert_eq!(
+        h.state().client().unwrap().session.presence().status,
+        Status::Unknown
+    );
+    assert!(saved(&h.rt).is_empty());
+    h.change(|s| s.set_status(Status::Invisible, None));
+    assert_eq!(first_report(&mut h)["status"], "invisible");
+}
+
+#[test]
+fn an_invisible_session_does_not_announce_itself_as_online() {
+    let mut h = with_status_sessions(
+        json!([
+            {"session_id":"desktop", "status":"online"},
+            {"session_id":"here", "status":"offline"}
+        ]),
+        None,
+    );
+    assert_eq!(first_report(&mut h)["status"], "invisible");
+    assert!(saved(&h.rt).is_empty());
+}
+
+#[test]
+fn a_plugin_chosen_login_status_does_not_become_the_account_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::settings::Store::at(dir.path().join("settings.json"));
+    let mut settings = Settings::default();
+    settings.plugins.entry(DND_IDLE.to_owned()).or_default().on = true;
+    store.save(&settings);
+    let recording = status_recording(
+        json!([
+            {"session_id":"here", "status":"dnd", "client_info":{"client":"web"}},
+            {"session_id":"desktop", "status":"online", "client_info":{"client":"desktop"}}
+        ]),
+        None,
+    );
+    let mut h = Harness::build_with(recording, None, None, store, Pictures::Off);
+    assert_eq!(first_report(&mut h)["status"], "dnd");
+    h.change(|s| s.toggle_plugin(DND_IDLE));
+    h.frames_until(|rt| told(rt, "online"));
+    assert!(saved(&h.rt).is_empty());
+}
+
+#[test]
+fn my_card_distinguishes_this_session_from_the_public_status() {
+    let mut h = with_status_sessions(
+        json!([
+            {"session_id":"all", "status":"online", "client_info":{"client":"unknown"}},
+            {"session_id":"here", "status":"dnd", "client_info":{"client":"web"}},
+            {"session_id":"other", "status":"online", "client_info":{"client":"desktop"}}
+        ]),
+        Some(Status::Dnd),
+    );
+    h.frames_until(connected);
+    h.change(|s| s.change_settings(|settings| settings.platform_indicators = true));
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("member-1000").is_some());
+    h.click("status-picker");
+    let icon = |rt: &Runtime<State>, name: &str| {
+        rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.path.contains("user-card/")
+                && element.accessible_name.as_deref() == Some(name)
+        })
+    };
+    h.frames_until(|rt| icon(rt, "Desktop: Online") && icon(rt, "Web: Do not disturb"));
+    assert!(h.texts().iter().any(|text| text == "Others see: Online"));
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "SESSIONS_REPLACE",
+        json!([
+            {"session_id":"here","status":"dnd","client_info":{"client":"web"}}
+        ]),
+    );
+    h.frames_until(|rt| !icon(rt, "Desktop: Online"));
+    assert!(icon(&h.rt, "Web: Do not disturb"));
+    assert!(!h.texts().iter().any(|text| text == "Others see: Online"));
+    assert_eq!(
+        h.state().client().unwrap().session.presence().status,
+        Status::Dnd
+    );
+    assert!(saved(&h.rt).is_empty());
+}
+
+#[test]
+fn a_combined_status_does_not_hide_when_the_local_status_ends() {
+    let mut h = with_status_sessions(
+        json!([
+            {"session_id":"here","status":"online"},
+            {"session_id":"all","status":"invisible"}
+        ]),
+        Some(Status::Online),
+    );
+    h.frames_until(connected);
+    h.change(|s| s.set_status(Status::Dnd, Some(Duration::from_mins(60))));
+    h.click("status-picker");
+    let shown = h.texts();
+    assert!(shown.iter().any(|text| text == "Others see: Offline"));
+    assert!(shown.iter().any(|text| text.starts_with("Until ")));
 }

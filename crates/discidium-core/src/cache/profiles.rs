@@ -1,4 +1,5 @@
 use discidium_model::{Profile, ProfileMember, ProfileText};
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
@@ -15,6 +16,19 @@ struct Known {
 #[derive(Default)]
 pub(super) struct Profiles(BTreeMap<(UserId, Option<GuildId>), Known>);
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct SavedProfiles(Vec<(UserId, Option<GuildId>, Profile)>);
+
+impl SavedProfiles {
+    pub(super) fn restore(self) -> Profiles {
+        let mut profiles = Profiles::default();
+        for (user, guild, profile) in self.0 {
+            profiles.0.entry((user, guild)).or_default().profile = Some(profile);
+        }
+        profiles
+    }
+}
+
 fn without_server(profile: &Profile) -> Profile {
     Profile {
         user: profile.user.clone(),
@@ -29,6 +43,15 @@ fn without_server(profile: &Profile) -> Profile {
 }
 
 impl Profiles {
+    pub(super) fn saved(&self) -> SavedProfiles {
+        SavedProfiles(
+            self.0
+                .iter()
+                .filter_map(|(&(user, guild), known)| Some((user, guild, known.profile.clone()?)))
+                .collect(),
+        )
+    }
+
     fn of(&mut self, user: UserId) -> impl Iterator<Item = &mut Known> {
         self.0
             .range_mut((user, None)..=(user, Some(GuildId::new(u64::MAX))))
@@ -102,6 +125,13 @@ impl Profiles {
 
     pub(super) fn forget_server(&mut self, guild: GuildId) {
         self.0.retain(|(_, place), _| *place != Some(guild));
+        for profile in self
+            .0
+            .values_mut()
+            .filter_map(|known| known.profile.as_mut())
+        {
+            profile.mutual_guilds.retain(|mutual| mutual.id != guild);
+        }
     }
 
     pub(super) fn unfriended(&mut self, friend: UserId) {

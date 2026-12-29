@@ -7,7 +7,6 @@ use crate::images::Images;
 use crate::palette::{BODY_STRONG, Palette, SMALL, SMALL_STRONG};
 use crate::snapshot::ProfileView;
 use crate::state::State;
-use crate::state::notes::NoteEdit;
 use crate::state::profile::ProfileTab;
 
 const WIDTH: f32 = 600.0;
@@ -16,7 +15,7 @@ const HEIGHT: f32 = 680.0;
 pub(super) fn view(
     profile: &ProfileView,
     tab: ProfileTab,
-    note: Option<&NoteEdit>,
+    note: Option<El>,
     platforms: bool,
     images: &Images,
     p: &Palette,
@@ -165,7 +164,7 @@ fn tabs(profile: &ProfileView, current: ProfileTab, p: &Palette) -> El {
         }))
 }
 
-fn details(profile: &ProfileView, note: Option<&NoteEdit>, images: &Images, p: &Palette) -> El {
+fn details(profile: &ProfileView, note: Option<El>, images: &Images, p: &Palette) -> El {
     let words = |value: String| text(value).font(SMALL).color(p.text).wrap_anywhere();
     let mut list = col().w_full().gap(16.0);
     if let Some(bio) = &profile.bio {
@@ -175,7 +174,7 @@ fn details(profile: &ProfileView, note: Option<&NoteEdit>, images: &Images, p: &
             p,
         ));
     }
-    list = list.children(note.map(|note| super::super::note::block(note, p)));
+    list = list.children(note);
     list = list.child(parts::block(
         "On Discord since",
         words(profile.created.clone()),

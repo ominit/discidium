@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::super::tests::{event, message, ready_cache, user};
+use super::super::tests::{event, message, ready, ready_cache, user};
 use super::*;
 
 #[test]
@@ -51,4 +51,29 @@ fn eviction_keeps_messages_from_the_gateway_and_channels_we_opened() {
     assert_eq!(left.entries().len(), 1);
     assert!(left.get(MessageId::new(101)).is_some());
     assert!(cache.messages(opened).unwrap().history_loaded);
+}
+
+#[test]
+fn ready_preserves_the_preview_budget_without_evicting_a_visited_chat() {
+    let mut cache = ready_cache();
+    let direct = ChannelId::new(200);
+    let opened = ChannelId::new(201);
+    for channel in [direct, opened] {
+        let row = message("1", &channel.to_string(), &user("2", "friend"), "fetched");
+        let page = vec![serde_json::from_value(row).unwrap()];
+        cache.begin_preview(channel);
+        cache.remember_preview(channel, &page);
+        cache.merge_history(channel, page, true);
+    }
+    cache.visit_chat(opened);
+    cache.apply(&ready());
+    assert_eq!(cache.previews.len(), 1);
+    assert!(cache.history_stale(direct));
+    assert!(cache.start_history(opened, true).is_none());
+    for id in 0..KEEP {
+        cache.begin_preview(ChannelId::new(1000 + id as u64));
+    }
+    assert!(cache.messages(direct).is_none());
+    assert_eq!(cache.messages(opened).unwrap().entries().len(), 1);
+    assert!(cache.start_history(opened, false).is_some());
 }

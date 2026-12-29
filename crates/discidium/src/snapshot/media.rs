@@ -12,6 +12,7 @@ pub struct Preview {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Lightbox {
     pub image: Preview,
+    pub preview: Option<String>,
     pub original: Option<String>,
     pub name: String,
 }
@@ -30,6 +31,7 @@ impl Lightbox {
                 width: FULL_WIDTH,
                 height: FULL_HEIGHT,
             },
+            preview: None,
             original: None,
             name,
         }
@@ -189,6 +191,7 @@ pub(super) fn lightbox(
     let original = link.or_else(|| media.get("url")?.as_str())?;
     Some(Lightbox {
         image: scaled(media, FULL_WIDTH, FULL_HEIGHT)?,
+        preview: media_preview(media).map(|preview| preview.url),
         original: Some(original.to_owned()),
         name: name.to_owned(),
     })

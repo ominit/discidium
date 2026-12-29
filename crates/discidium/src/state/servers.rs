@@ -251,6 +251,9 @@ impl ClientScreen {
     }
 
     fn load_tab(&self, guild: GuildId, tab: ServerTab) {
+        if !self.online() {
+            return;
+        }
         match tab {
             ServerTab::Overview | ServerTab::Roles => {}
             ServerTab::Invites => self.session.load_invites(guild),
@@ -258,7 +261,25 @@ impl ClientScreen {
         }
     }
 
+    fn can_manage(&mut self) -> bool {
+        if self.online() {
+            return true;
+        }
+        let problem = Some(discidium_core::Error::Offline.to_string());
+        if let Some(check) = &mut self.manage.check {
+            check.error = problem;
+        } else if self.manage.dialog.is_some() || self.manage.page.is_some() {
+            self.manage.error = problem;
+        } else {
+            self.notice = problem;
+        }
+        false
+    }
+
     pub(super) fn run(&mut self, request: ServerRequest, reason: Option<String>) {
+        if !self.can_manage() {
+            return;
+        }
         self.manage.error = None;
         self.manage.busy = Some(self.session.manage(request, reason));
     }
@@ -367,6 +388,11 @@ fn code_field(method: Option<CheckMethod>) -> TextEdit {
 }
 
 impl State {
+    fn managing_client(&mut self) -> Option<&mut ClientScreen> {
+        let client = self.client_mut()?;
+        client.can_manage().then_some(client)
+    }
+
     pub(super) fn server_captcha_solver(&self, session: Arc<OnceLock<SessionId>>) -> CaptchaSolver {
         let inbox = self.inbox_tx.clone();
         let wake = Arc::clone(&self.backend.wake);
@@ -428,7 +454,7 @@ impl State {
     }
 
     pub fn invite_people(&mut self, guild: GuildId, channel: Option<ChannelId>) {
-        let Some(client) = self.client_mut() else {
+        let Some(client) = self.managing_client() else {
             return;
         };
         client.context = None;
@@ -468,13 +494,13 @@ impl State {
     }
 
     pub fn renew_invite(&mut self) {
-        if let Some(client) = self.client_mut() {
+        if let Some(client) = self.managing_client() {
             client.make_invite();
         }
     }
 
     pub fn send_invite(&mut self, user: UserId) {
-        let Some(client) = self.client_mut() else {
+        let Some(client) = self.managing_client() else {
             return;
         };
         let session = client.session.clone();
@@ -552,7 +578,7 @@ impl State {
     }
 
     pub fn more_bans(&mut self, guild: GuildId) {
-        if let Some(client) = self.client() {
+        if let Some(client) = self.managing_client() {
             let last = match client.session.cache().bans(guild) {
                 Some(Listing::Ready(bans)) => bans.people.keys().next_back().copied(),
                 Some(Listing::Loading | Listing::Failed(_)) | None => None,
@@ -562,7 +588,7 @@ impl State {
     }
 
     fn act(&mut self, request: ServerRequest) {
-        if let Some(client) = self.client_mut() {
+        if let Some(client) = self.managing_client() {
             client.context = None;
             client.manage.error = None;
             client.session.manage(request, None);
@@ -664,7 +690,7 @@ impl State {
     }
 
     pub fn set_member_role(&mut self, role: RoleId, given: bool) {
-        let Some(client) = self.client_mut() else {
+        let Some(client) = self.managing_client() else {
             return;
         };
         let Some(dialog) = client.manage.member_mut() else {
@@ -715,7 +741,7 @@ impl State {
     }
 
     pub fn submit_check(&mut self) {
-        let Some(client) = self.client_mut() else {
+        let Some(client) = self.managing_client() else {
             return;
         };
         let Some(check) = client.manage.check.as_mut() else {
@@ -744,7 +770,7 @@ impl State {
     }
 
     pub fn text_check_code(&mut self) {
-        if let Some(client) = self.client_mut()
+        if let Some(client) = self.managing_client()
             && let Some(check) = client.manage.check.as_mut()
         {
             check.error = None;

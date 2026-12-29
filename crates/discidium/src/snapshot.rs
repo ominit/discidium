@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use crate::clock::{Moment, Today};
 use discidium_core::model::{
-    Channel, ChannelId, ChannelKind, GuildId, MessageId, Permissions, RelationshipKind, RoleId,
-    ServerTag, Status, User, UserId,
+    Channel, ChannelId, ChannelKind, ClientStatus, GuildId, MessageId, Permissions,
+    RelationshipKind, RoleId, ServerTag, Status, User, UserId,
 };
 use discidium_core::{Cache, GuildInfo, MemberCounts, MessageState, RailEntry};
 use discidium_plugin::Face;
@@ -82,44 +82,39 @@ pub enum Platform {
     Console,
 }
 
-impl Platform {
-    pub const fn glyph(self) -> &'static rune::Icon {
-        match self {
-            Self::Desktop => &crate::icons::DESKTOP,
-            Self::Mobile => &crate::icons::MOBILE,
-            Self::Web => &crate::icons::WEB,
-            Self::Console => &crate::icons::CONSOLE,
-        }
-    }
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Platforms(ClientStatus);
 
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Desktop => "desktop",
-            Self::Mobile => "mobile",
-            Self::Web => "web",
-            Self::Console => "console",
+impl Platforms {
+    pub fn iter(&self) -> impl Iterator<Item = (Platform, Status)> {
+        [
+            (Platform::Desktop, self.0.desktop),
+            (Platform::Mobile, self.0.mobile),
+            (Platform::Web, self.0.web),
+            (Platform::Console, self.0.embedded),
+        ]
+        .into_iter()
+        .filter_map(|(platform, status)| match status? {
+            status @ (Status::Online | Status::Idle | Status::Dnd) => Some((platform, status)),
+            Status::Offline | Status::Invisible | Status::Unknown => None,
+        })
+    }
+}
+
+impl Hash for Platforms {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for (platform, status) in self.iter() {
+            (platform, std::mem::discriminant(&status)).hash(state);
         }
     }
 }
 
-pub fn platforms(cache: &Cache, user: UserId) -> Vec<Platform> {
-    let Some(presence) = cache.presence(user) else {
-        return Vec::new();
-    };
-    let online = |status: Option<Status>| {
-        status.is_some_and(|status| !matches!(status, Status::Offline | Status::Invisible))
-    };
-    let client = &presence.client_status;
-    [
-        (client.desktop, Platform::Desktop),
-        (client.mobile, Platform::Mobile),
-        (client.web, Platform::Web),
-        (client.embedded, Platform::Console),
-    ]
-    .into_iter()
-    .filter(|(status, _)| online(*status))
-    .map(|(_, platform)| platform)
-    .collect()
+fn platforms(cache: &Cache, user: UserId) -> Platforms {
+    cache
+        .presence(user)
+        .filter(|presence| !matches!(presence.status, Status::Offline | Status::Invisible))
+        .map(|presence| Platforms(presence.client_status.clone()))
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +140,7 @@ pub struct ChannelItem {
     pub selected: bool,
     pub openable: bool,
     pub status: Option<Status>,
-    pub platforms: Vec<Platform>,
+    pub platforms: Platforms,
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
@@ -266,7 +261,7 @@ pub struct MessageItem {
     pub poll: Option<PollItem>,
     pub thread: Option<ThreadItem>,
     pub components: Vec<ComponentItem>,
-    pub platforms: Vec<Platform>,
+    pub platforms: Platforms,
     pub version: u64,
 }
 
@@ -724,7 +719,7 @@ fn dm_item(
             ),
             platforms(cache, only.id),
         ),
-        _ => (None, Vec::new()),
+        _ => (None, Platforms::default()),
     };
     ChannelItem {
         id: channel.id,
@@ -788,7 +783,7 @@ fn guild_item(
         selected: selected == Some(channel.id),
         openable: channel.kind.has_text() || channel.kind.has_posts(),
         status: None,
-        platforms: Vec::new(),
+        platforms: Platforms::default(),
         unread: channel.kind.has_text() && !cache.is_muted(channel) && cache.is_unread(channel),
         mentions: cache.mentions(channel.id),
         muted: cache.is_channel_muted(channel.id),

@@ -188,7 +188,8 @@ fn chat(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) ->
         .fill(p.chat)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.separator);
     match &client.snapshot.pins {
-        Some(pinned) => panel.child(super::pins::view(pinned.as_deref(), &s.images, p).w_full()),
+        Some(pinned) => panel
+            .child(super::pins::view(pinned.as_deref(), client.online(), &s.images, p).w_full()),
         None => panel
             .child(header)
             .child(super::chat::beside_call(s, client, channel, p)),

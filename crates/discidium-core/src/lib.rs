@@ -14,8 +14,8 @@ pub use account::{Account, AccountKind, Capabilities};
 pub use cache::{
     ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING, Bans, BotAccess, Cache, ChannelEntry, ChannelMove,
     ChannelPowers, FileSource, GuildInfo, KeptEmojiUses, Listing, MemberCounts, MemberPowers,
-    MessageEntry, MessageState, Messages, OngoingCall, Outgoing, OutgoingFile, RailEntry,
-    ServerPowers, Step, Unsent, VoiceClip,
+    MessageEntry, MessageState, Messages, OfflineSnapshot, OngoingCall, Outgoing, OutgoingFile,
+    RailEntry, ServerPowers, Step, Unsent, VoiceClip,
 };
 pub use commands::{AppCommand, CommandOption, OptionKind};
 pub use discidium_gateway as gateway;
@@ -32,8 +32,8 @@ pub use login::{CaptchaSolver, Fingerprint, Login, LoginError};
 pub use middleware::{Answer, Decision, Layers, Middleware, Outbound};
 pub use remote_auth::RemoteAuthStep;
 pub use session::{
-    ActionId, CallAudio, CallEnd, CallRefusal, CallState, CallVideo, CheckRequest, Endpoints,
-    Error, Feed, Gif, GifCategory, GifOverview, GifQuery, GifResults, NewPoll, PeopleSearch,
-    Picture, PostDraft, ProfileChanges, Refusal, ReplyTo, SearchScope, SendFailure, ServerEvent,
-    Session, SessionConfig, SessionId, StreamStage, StreamState, VOICE_FILE,
+    ActionId, CacheReader, CallAudio, CallEnd, CallRefusal, CallState, CallVideo, CheckRequest,
+    Endpoints, Error, Feed, Gif, GifCategory, GifOverview, GifQuery, GifResults, NewPoll,
+    PeopleSearch, Picture, PostDraft, ProfileChanges, Refusal, ReplyTo, SearchScope, SendFailure,
+    ServerEvent, Session, SessionConfig, SessionId, StreamStage, StreamState, VOICE_FILE,
 };

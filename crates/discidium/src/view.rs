@@ -258,7 +258,7 @@ fn main_pane(s: &State, client: &ClientScreen, room: f32, p: &Palette) -> El {
     body = if let Some(found) = &client.search {
         body.child(search::view(found, &s.images, p))
     } else if let Some(pinned) = &client.snapshot.pins {
-        body.child(pins::view(pinned.as_deref(), &s.images, p))
+        body.child(pins::view(pinned.as_deref(), client.online(), &s.images, p))
     } else if room >= ROOM_FOR_MEMBERS
         && s.settings.show_members
         && client.snapshot.members.count() > 0

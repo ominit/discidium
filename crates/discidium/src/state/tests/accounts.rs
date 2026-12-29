@@ -116,6 +116,7 @@ fn an_account_saved_without_a_name_borrows_it_from_people_already_known() {
     });
     let accounts = h.state().accounts();
     assert_eq!(accounts[1].name, "Ada");
+    assert_eq!(accounts[1].parked, Some(0));
     assert_eq!(accounts[1].seed, 1001);
     assert!(accounts[1].picture.as_ref().unwrap().contains("face-1001"));
 }
@@ -123,7 +124,12 @@ fn an_account_saved_without_a_name_borrows_it_from_people_already_known() {
 #[test]
 fn a_parked_account_keeps_its_name_and_picture() {
     let mut h = with_two_accounts();
-    let parked = h.state().accounts()[1].clone();
+    let parked = h
+        .state()
+        .accounts()
+        .into_iter()
+        .find(|a| a.parked.is_some())
+        .unwrap();
     assert_eq!(parked.name, "You");
     assert!(parked.picture.unwrap().contains("face-1000"));
     h.state().backend.replay.as_ref().unwrap().dispatch(
@@ -158,4 +164,37 @@ fn logging_out_of_another_account_keeps_this_one() {
     });
     h.rt.frame(0.5);
     assert!(h.rt.find("accounts").is_none());
+}
+
+#[test]
+fn duplicate_display_names_have_distinct_switch_and_logout_labels() {
+    let mut h = in_general();
+    h.change(|state| {
+        state.parked.push(
+            SavedAccount {
+                account: Account {
+                    kind: AccountKind::User,
+                    token: "MTAwMQ.a.b".to_owned(),
+                },
+                name: Some("You".into()),
+                picture: None,
+            }
+            .into(),
+        );
+    });
+    h.click("status-picker");
+    h.click("user-accounts");
+    let label = |h: &Harness, key: &str| {
+        h.rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .accessible_name
+            .unwrap()
+    };
+    assert_eq!(label(&h, "account-current"), "You · 1000");
+    assert_eq!(label(&h, "account-0"), "You · 1001");
+    h.click("manage-accounts");
+    assert_eq!(label(&h, "log-out-current"), "Log out of You · 1000");
+    assert_eq!(label(&h, "log-out-0"), "Log out of You · 1001");
 }

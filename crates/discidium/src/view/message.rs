@@ -9,7 +9,7 @@ use discidium_plugin::{Author, Message, Reaction, Slot};
 
 use super::avatar;
 use super::components::Voting;
-use super::controls::{icon_button, mention, moment, open_url, text_button};
+use super::controls::{icon_button, mention, moment, open_url, platform_badges, text_button};
 use super::pieces::{self, Brush, Buttons, Drawn};
 use crate::clock::Moment;
 use crate::icons;
@@ -94,17 +94,24 @@ fn author_name(message: &MessageItem, p: &Palette) -> El {
     let author = message.author_id;
     super::prefetch(el(), super::Destination::Profile(author))
         .key(format!("author-{}", message.id))
+        .shrink()
+        .min_w(0.0)
         .cursor(Cursor::Pointer)
         .role("button")
         .label(message.author.clone())
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(author, Pressed::of(tx)))
         .child(
-            text(message.author.as_str()).font(NAME).color(
-                message
-                    .author_color
-                    .and_then(super::discord_color)
-                    .unwrap_or(p.heading),
-            ),
+            text(message.author.as_str())
+                .font(NAME)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+                .color(
+                    message
+                        .author_color
+                        .and_then(super::discord_color)
+                        .unwrap_or(p.heading),
+                ),
         )
 }
 
@@ -455,9 +462,7 @@ fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
         .label(format!("Open the thread {}", thread.name))
         .on_press(move |s: &mut State| s.select_channel(id))
         .on_visible(move |s: &mut State, visible, _tx: &mut Tx| {
-            if visible {
-                s.see_thread(id);
-            }
+            s.see_thread(id, visible);
         })
         .child(title)
         .children(
@@ -609,16 +614,18 @@ fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &
         );
     }
     if message.header && !view.compact {
-        let mut heading = row().gap(8.0).center_y().child(author_name(message, p));
+        let mut heading = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(author_name(message, p));
         if message.bot {
             heading = heading.child(super::controls::tag("APP", p.accent));
         }
         if let Some(tag) = &message.author_tag {
             heading = heading.child(super::controls::server_tag(tag, view.images, p));
         }
-        if view.show_platforms && !message.platforms.is_empty() {
-            heading = heading.child(super::sidebar::platform_badges(&message.platforms, p));
-        }
+        heading = heading.children(platform_badges(view.show_platforms, &message.platforms, p));
         body = body.gap(2.0).child(heading.child(moment(&message.time, p)));
     }
     if message.forwarded {
@@ -631,7 +638,14 @@ fn body(message: &MessageItem, shown: Option<&Message>, view: &RowView<'_>, p: &
         );
     }
     if view.compact {
-        let mut line = row().gap(8.0).child(author_name(message, p));
+        let mut line = row()
+            .w_full()
+            .gap(8.0)
+            .child(author_name(message, p).max_w_frac(0.35))
+            .children(
+                platform_badges(view.show_platforms, &message.platforms, p)
+                    .map(|badges| badges.mt(3.5)),
+            );
         let words = text_pieces(message, shown, view, p);
         if !words.is_empty() {
             line = line.child(col().gap(4.0).grow(1.0).shrink().min_w(0.0).children(words));

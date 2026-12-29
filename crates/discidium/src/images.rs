@@ -1,16 +1,17 @@
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 
 use discidium_core::model::{Application, Id};
 use discidium_core::net::Transport;
 use rune::Pixels;
 use rune::image::{Image, ImageCache, ImageLimits};
 use tokio::runtime::Handle;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::state::{Inbox, Wake};
 
+mod disk;
 mod games;
 mod lottie;
 mod retry;
@@ -25,7 +26,9 @@ const SCALE: f32 = 2.0;
 const STREAM_OVER: u64 = 1 << 20;
 
 pub struct Images {
-    fetch: Option<Fetch>,
+    fetch: Fetch,
+    disk: disk::Disk,
+    replies: mpsc::UnboundedReceiver<Reply>,
     cache: ImageCache,
     images: HashMap<String, Image>,
     game_icons: HashMap<Id<Application>, Option<String>>,
@@ -38,11 +41,17 @@ pub struct Images {
     pub animations: Animations,
 }
 
+struct Reply {
+    message: Inbox,
+    cached: bool,
+}
+
 struct Fetch {
-    transport: Transport,
+    transport: Option<Transport>,
     runtime: Handle,
-    inbox: Sender<Inbox>,
+    inbox: mpsc::UnboundedSender<Reply>,
     wake: Wake,
+    online: watch::Sender<bool>,
     limit: Arc<Semaphore>,
     stand_in: Option<String>,
 }
@@ -50,24 +59,28 @@ struct Fetch {
 impl Images {
     pub fn new(
         runtime: Handle,
-        inbox: Sender<Inbox>,
         wake: Wake,
         transport: Option<Transport>,
         stand_in: Option<String>,
     ) -> Self {
-        let redraw = Arc::clone(&wake);
-        let animations = Animations::new(Arc::clone(&wake));
-        let fetch = transport.map(|transport| Fetch {
+        let disk = disk::Disk::default();
+        let decoded = disk.waker(Arc::clone(&wake));
+        let animations = Animations::new(Arc::clone(&decoded));
+        let (inbox, replies) = mpsc::unbounded_channel();
+        let fetch = Fetch {
             transport,
             runtime,
             inbox,
             wake,
+            online: watch::channel(true).0,
             limit: Arc::new(Semaphore::new(PARALLEL_FETCHES)),
             stand_in,
-        });
+        };
         Self {
             fetch,
-            cache: ImageCache::new(Arc::new(move || redraw())),
+            disk,
+            replies,
+            cache: ImageCache::new(decoded),
             images: HashMap::new(),
             game_icons: HashMap::new(),
             failed_art: HashSet::new(),
@@ -78,6 +91,40 @@ impl Images {
             tints: HashMap::new(),
             animations,
         }
+    }
+
+    pub fn set_online(&mut self, online: bool) {
+        self.fetch.online.send_replace(online);
+    }
+
+    pub fn set_cache(&mut self, folder: Option<PathBuf>) {
+        if self.disk.folder() == folder.as_deref() {
+            return;
+        }
+        self.disk.select(folder);
+        let online = *self.fetch.online.borrow();
+        self.fetch.online = watch::channel(online).0;
+        (self.fetch.inbox, self.replies) = mpsc::unbounded_channel();
+        self.images.clear();
+        self.game_icons.clear();
+        self.failed_art.clear();
+        self.decoding_art.clear();
+        self.requested.clear();
+        self.retries = retry::Retries::new();
+        self.faces.clear();
+        self.tints.clear();
+        self.animations = Animations::new(self.disk.waker(Arc::clone(&self.fetch.wake)));
+    }
+
+    pub fn forget_cache(&mut self, folder: &Path) {
+        if self.disk.folder() == Some(folder) {
+            self.set_cache(None);
+        }
+        self.disk.forget(folder);
+    }
+
+    pub fn finish_cache(&self) {
+        self.disk.finish();
     }
 
     pub fn get(&self, url: &str) -> Option<&Image> {
@@ -119,10 +166,12 @@ impl Images {
     }
 
     fn download(&mut self, url: &str, size_pt: f32, artwork: bool) {
-        let Some(fetch) = &self.fetch else {
-            return;
-        };
+        let fetch = &self.fetch;
         if self.requested.contains_key(url) {
+            return;
+        }
+        let read = self.disk.read(url);
+        if read.is_none() && fetch.transport.is_none() {
             return;
         }
         self.requested.insert(url.to_owned(), size_pt);
@@ -136,31 +185,70 @@ impl Images {
         let wake = Arc::clone(&fetch.wake);
         let limit = Arc::clone(&fetch.limit);
         let failures = self.retries.sender.clone();
+        let mut online = fetch.online.subscribe();
         fetch.runtime.spawn(async move {
-            let Ok(_permit) = limit.acquire().await else {
-                return;
+            let bytes = if let Some(read) = read {
+                read.await.ok().flatten()
+            } else {
+                None
             };
-            let message =
-                match retry::download(&transport, &address, std::time::Duration::from_secs(15))
-                    .await
-                {
-                    Ok(bytes) if artwork => Inbox::Artwork {
-                        url,
-                        bytes: Some(bytes),
-                    },
-                    Ok(bytes) => Inbox::Avatar { url, bytes },
-                    Err(_) if artwork => Inbox::Artwork { url, bytes: None },
+            let cached = bytes.is_some();
+            let bytes = if let Some(bytes) = bytes {
+                Some(bytes)
+            } else if let Some(transport) = transport {
+                let Ok(_permit) = limit.acquire().await else {
+                    return;
+                };
+                if online.wait_for(|ready| *ready).await.is_err() || inbox.is_closed() {
+                    return;
+                }
+                let result = tokio::select! {
+                    () = inbox.closed() => return,
+                    result = retry::download(&transport, &address, std::time::Duration::from_secs(15)) => result,
+                };
+                match result {
+                    Ok(bytes) => Some(bytes),
+                    Err(_) if artwork => None,
                     Err(failure) => {
                         if failures.send((url, failure)).is_ok() {
                             wake();
                         }
                         return;
                     }
-                };
-            if inbox.send(message).is_ok() {
+                }
+            } else {
+                return;
+            };
+            let message = if artwork {
+                Inbox::Artwork { url, bytes }
+            } else if let Some(bytes) = bytes {
+                Inbox::Avatar { url, bytes }
+            } else {
+                return;
+            };
+            if inbox.send(Reply { message, cached }).is_ok() {
                 wake();
             }
         });
+    }
+
+    fn receive(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(Reply { message, cached }) = self.replies.try_recv() {
+            changed = true;
+            if let Inbox::Avatar { url, bytes } = message {
+                self.show(url, bytes, !cached, false);
+            } else if let Inbox::Artwork { url, bytes } = message {
+                if let Some(bytes) = bytes {
+                    self.show(url, bytes, !cached, true);
+                } else {
+                    self.failed_art.insert(url);
+                }
+            } else if let Inbox::GameIcon { application, url } = message {
+                self.game_icon_loaded(application, url);
+            }
+        }
+        changed
     }
 
     pub fn is_expected(&self, key: &str) -> bool {
@@ -172,17 +260,33 @@ impl Images {
     }
 
     pub fn loaded(&mut self, url: String, bytes: Vec<u8>) {
+        self.show(url, bytes, false, false);
+    }
+
+    fn show(&mut self, url: String, bytes: Vec<u8>, save: bool, artwork: bool) {
         self.retries.succeeded(&url);
         let size_pt = self.requested.get(&url).copied().unwrap_or(AVATAR_PT);
         let path = url.split('?').next().unwrap_or_default();
+        let bytes = Arc::<[u8]>::from(bytes);
         if path.ends_with(".json") {
-            self.animations.load(url, bytes);
+            let animation = self.animations.load(url.clone(), Arc::clone(&bytes));
+            if save {
+                self.disk
+                    .write(&url, bytes, disk::Decode::Sticker(animation));
+            }
             return;
         }
         let limits = ImageLimits::new().with_stream_animations_over(STREAM_OVER);
         let image = self
             .cache
-            .load_scaled_with_limits(bytes, size_pt, SCALE, limits);
+            .load_scaled_with_limits(Arc::clone(&bytes), size_pt, SCALE, limits);
+        if save {
+            self.disk
+                .write(&url, bytes, disk::Decode::Picture(image.clone()));
+        }
+        if artwork {
+            self.decoding_art.push(image.clone());
+        }
         self.images.insert(url, image);
     }
 }

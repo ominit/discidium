@@ -2,36 +2,91 @@ use discidium_model::{ListItem, ListMember, ListOp, MemberListUpdate};
 
 use super::*;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct GuildMember {
     pub(super) nick: Option<String>,
     pub(super) roles: Vec<RoleId>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct MemberList {
     id: String,
+    #[serde(default)]
+    channel: Option<ChannelId>,
+    #[serde(skip)]
+    stale: bool,
     items: Vec<Option<ListItem>>,
     counts: Option<MemberCounts>,
 }
 
 impl MemberList {
+    pub(super) fn scoped_to(&self, channel: ChannelId) -> bool {
+        self.id != "everyone" && self.channel == Some(channel)
+    }
+
     pub(super) const fn built(items: Vec<Option<ListItem>>, counts: Option<MemberCounts>) -> Self {
         Self {
             id: String::new(),
+            channel: None,
+            stale: false,
             items,
             counts,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MemberCounts {
     pub online: u32,
     pub total: u32,
 }
 
 impl Cache {
+    pub(crate) fn watch_member_channel(&mut self, guild: GuildId, channel: ChannelId) {
+        self.member_channels.insert(guild, channel);
+    }
+
+    pub(super) fn restore_member_list(&mut self, guild: GuildId, mut list: MemberList) {
+        if self.me().is_some_and(|me| me.bot) {
+            if !self.bot_access.is_some_and(|access| access.members)
+                || self.knows_everyone_in(guild)
+            {
+                return;
+            }
+        } else if list.id != "everyone"
+            && !list.channel.is_some_and(|id| {
+                self.channel(id).is_some_and(|channel| {
+                    channel.guild_id == Some(guild)
+                        && self.allowed_in(channel).contains(Permissions::VIEW_CHANNEL)
+                })
+            })
+        {
+            return;
+        }
+        for item in list.items.iter_mut().flatten() {
+            if let ListItem::Member(member) = item {
+                member.presence = None;
+                let current = self
+                    .users
+                    .entry(member.user.id)
+                    .or_insert_with(|| member.user.clone());
+                member.user.clone_from(current);
+            }
+        }
+        list.stale = true;
+        self.member_lists.insert(guild, list);
+    }
+
+    pub(super) fn forget_list_member(&mut self, guild: GuildId, user: UserId) {
+        if let Some(list) = self.member_lists.get_mut(&guild) {
+            for item in &mut list.items {
+                if matches!(item, Some(ListItem::Member(member)) if member.user.id == user) {
+                    *item = None;
+                }
+            }
+        }
+    }
+
     pub fn member_list(&self, guild: GuildId) -> Vec<&ListItem> {
         self.member_lists
             .get(&guild)
@@ -66,11 +121,17 @@ impl Cache {
             }
         }
         let list = self.member_lists.entry(update.guild_id).or_default();
-        if list.id != update.id {
+        if list.id != update.id
+            || list.stale
+                && update
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, ListOp::Sync { .. }))
+        {
             *list = MemberList {
                 id: update.id.clone(),
-                items: Vec::new(),
-                counts: None,
+                channel: self.member_channels.get(&update.guild_id).copied(),
+                ..MemberList::default()
             };
         }
         if let (Some(online), Some(total)) = (update.online_count, update.member_count) {
@@ -197,28 +258,7 @@ impl Cache {
             member.communication_disabled_until.as_ref(),
         );
         if let Some(presence) = &member.presence {
-            let current = self
-                .presences
-                .entry(member.user.id)
-                .or_insert_with(|| Presence {
-                    user: PresenceUser { id: member.user.id },
-                    status: presence.status,
-                    client_status: ClientStatus::default(),
-                    activities: Vec::new(),
-                    guild_id: Some(guild),
-                });
-            current.status = presence.status;
-            if matches!(presence.status, Status::Offline | Status::Invisible) {
-                current.client_status = ClientStatus::default();
-                current.activities.clear();
-            } else {
-                if let Some(devices) = &presence.client_status {
-                    current.client_status.clone_from(devices);
-                }
-                if let Some(activities) = &presence.activities {
-                    current.activities.clone_from(activities);
-                }
-            }
+            self.merge_presence(member.user.id, Some(guild), presence);
         }
     }
 }

@@ -102,6 +102,10 @@ fn a_gif_moves_opens_large_and_can_show_its_link() {
     h.frames_until(|rt| rt.find("lightbox").is_some());
     let open = h.state().client().unwrap().lightbox.clone().unwrap();
     assert_eq!((open.image.width, open.image.height), (480, 480));
+    assert_eq!(
+        open.preview.as_deref(),
+        Some("https://example.invalid/cat.webp?animated=true&width=600&height=600")
+    );
     assert!(open.image.url.contains("animated=true"), "{:?}", open.image);
     assert_eq!(open.original.as_deref(), Some(link));
 }

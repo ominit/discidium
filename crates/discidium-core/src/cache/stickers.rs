@@ -2,8 +2,9 @@ use discidium_model::StickerPack;
 
 use super::Cache;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Packs {
+    #[serde(skip)]
     asked: bool,
     known: Vec<StickerPack>,
 }

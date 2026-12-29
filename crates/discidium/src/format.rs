@@ -11,7 +11,8 @@ pub const fn status_label(status: Status) -> &'static str {
         Status::Idle => "Idle",
         Status::Dnd => "Do not disturb",
         Status::Invisible => "Invisible",
-        Status::Offline | Status::Unknown => "Offline",
+        Status::Offline => "Offline",
+        Status::Unknown => "Status unavailable",
     }
 }
 

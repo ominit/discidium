@@ -143,6 +143,9 @@ fn leaving_a_server_forgets_its_profiles() {
     happens(&mut cache, "GUILD_DELETE", &json!({"id": "100"}));
     assert_eq!(cache.profile(ADA, FIRST), None);
     assert_eq!(bio(&cache, None), Some("everywhere"));
+    let profile = cache.profile(ADA, None).unwrap();
+    assert_eq!(profile.mutual_guilds.len(), 1);
+    assert_eq!(profile.mutual_guilds.first().map(|guild| guild.id), SECOND);
 }
 
 #[test]
@@ -230,4 +233,45 @@ fn a_reconnect_keeps_the_request_for_an_open_card() {
     cache.set_profile(ADA, SECOND, page("shared", "local"), now);
     assert_eq!(bio(&cache, SECOND), Some("local"));
     assert_eq!(bio(&cache, FIRST), Some("only here"));
+}
+
+#[test]
+fn restored_profiles_keep_each_servers_details_and_refresh_immediately() {
+    let (mut cache, now) = known();
+    assert!(cache.start_profile(ADA, SECOND, now));
+    cache.set_profile(ADA, SECOND, page("everywhere", "second"), now);
+    assert!(cache.start_profile(ADA, None, now));
+    let later = now + FRESH_FOR;
+    assert!(cache.start_profile(ADA, FIRST, later));
+    let bytes = serde_json::to_vec(&cache.profiles.saved()).unwrap();
+    cache.profiles = serde_json::from_slice::<SavedProfiles>(&bytes)
+        .unwrap()
+        .restore();
+
+    cache.set_profile(ADA, FIRST, page("old", "late"), later);
+    assert_eq!(
+        cache.profile(ADA, FIRST),
+        Some(&page("everywhere", "only here"))
+    );
+    assert_eq!(
+        cache.profile(ADA, SECOND),
+        Some(&page("everywhere", "second"))
+    );
+    assert_eq!(bio(&cache, None), Some("everywhere"));
+    assert!(cache.profile(ADA, None).unwrap().guild_member.is_none());
+    for place in [FIRST, SECOND, None] {
+        assert!(cache.start_profile(ADA, place, now));
+    }
+    cache.set_profile(ADA, SECOND, page("updated", "second"), now);
+    assert_eq!(bio(&cache, None), Some("updated"));
+    assert_eq!(bio(&cache, FIRST), Some("only here"));
+}
+
+#[test]
+fn saved_profiles_exclude_denied_and_pending_only_cards() {
+    let (mut cache, now) = known();
+    assert!(cache.start_profile(ADA, SECOND, now));
+    cache.profile_denied(ADA, SECOND, now);
+    assert!(cache.start_profile(ME, None, now));
+    assert!(cache.profiles.saved().0.is_empty());
 }

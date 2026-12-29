@@ -3,10 +3,10 @@ use serde_json::value::RawValue;
 
 use crate::{
     CallDelete, CallUpdate, Channel, ChannelId, Entries, Guild, GuildEmoji, GuildId, GuildSettings,
-    GuildSticker, Invite, LegacyUserSettings, Member, MemberListUpdate, Message, MessageAck,
-    MessageId, MessageUpdate, PollVote, Presence, ReactionEmoji, ReadState, Relationship, Role,
-    RoleId, Status, StreamEvent, ThreadMember, TimeOut, User, UserId, UserSettings, VoiceServer,
-    VoiceState,
+    GuildSticker, Invite, LegacyUserSettings, Member, MemberListUpdate, MergedPresences, Message,
+    MessageAck, MessageId, MessageUpdate, PartialPresence, PollVote, ReactionEmoji, ReadState,
+    Relationship, Role, RoleId, Status, StreamEvent, ThreadMember, TimeOut, User, UserId,
+    UserSettings, VoiceServer, VoiceState,
 };
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -22,14 +22,16 @@ pub struct Ready {
     #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     pub users: Vec<User>,
     #[serde(default, deserialize_with = "crate::lenient::text_vec")]
-    pub presences: Vec<Presence>,
+    pub presences: Vec<PartialPresence>,
     #[serde(default)]
     pub merged_members: Vec<Vec<Member>>,
+    #[serde(default)]
+    pub merged_presences: Option<MergedPresences>,
     #[serde(default)]
     pub read_state: Entries<ReadState>,
     #[serde(default)]
     pub user_guild_settings: Entries<GuildSettings>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub sessions: Vec<SessionInfo>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub relationships: Vec<Relationship>,
@@ -44,6 +46,20 @@ pub struct Ready {
 }
 
 impl Ready {
+    pub fn session_status(&self) -> Option<Status> {
+        let current = self
+            .sessions
+            .iter()
+            .find(|session| session.session_id.as_deref() == Some(self.session_id.as_str()))?;
+        match current.status {
+            Status::Unknown => None,
+            Status::Offline => Some(Status::Invisible),
+            status @ (Status::Online | Status::Idle | Status::Dnd | Status::Invisible) => {
+                Some(status)
+            }
+        }
+    }
+
     pub fn settings(&self) -> Option<UserSettings> {
         self.user_settings_proto
             .as_deref()
@@ -77,6 +93,13 @@ pub struct SessionInfo {
     #[serde(default)]
     pub session_id: Option<String>,
     pub status: Status,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub client_info: Option<ClientInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ClientInfo {
+    pub client: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -182,7 +205,7 @@ pub struct GuildMembersChunk {
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub members: Vec<Member>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
-    pub presences: Vec<Presence>,
+    pub presences: Vec<PartialPresence>,
     #[serde(default)]
     pub chunk_index: u32,
     #[serde(default)]
@@ -335,7 +358,8 @@ pub enum Event {
     ReactionRemove(ReactionChange),
     ReactionRemoveAll(ReactionChange),
     TypingStart(TypingStart),
-    PresenceUpdate(Box<Presence>),
+    PresenceUpdate(Box<PartialPresence>),
+    SessionsReplace(Vec<SessionInfo>),
     PassiveUpdate(Box<PassiveUpdate>),
     UserUpdate(Box<User>),
     RequiredAction(RequiredActionUpdate),
@@ -423,6 +447,7 @@ impl Event {
             "MESSAGE_ACK" => Self::MessageAck(serde_json::from_str(json)?),
             "TYPING_START" => Self::TypingStart(serde_json::from_str(json)?),
             "PRESENCE_UPDATE" => Self::PresenceUpdate(serde_json::from_str(json)?),
+            "SESSIONS_REPLACE" => Self::SessionsReplace(serde_json::from_str(json)?),
             "USER_UPDATE" => Self::UserUpdate(serde_json::from_str(json)?),
             "USER_REQUIRED_ACTION_UPDATE" => Self::RequiredAction(serde_json::from_str(json)?),
             "PASSIVE_UPDATE_V2" => Self::PassiveUpdate(serde_json::from_str(json)?),
@@ -500,6 +525,7 @@ impl Event {
             Self::ReactionRemoveAll(_) => "MESSAGE_REACTION_REMOVE_ALL",
             Self::TypingStart(_) => "TYPING_START",
             Self::PresenceUpdate(_) => "PRESENCE_UPDATE",
+            Self::SessionsReplace(_) => "SESSIONS_REPLACE",
             Self::UserUpdate(_) => "USER_UPDATE",
             Self::RequiredAction(_) => "USER_REQUIRED_ACTION_UPDATE",
             Self::PassiveUpdate(_) => "PASSIVE_UPDATE_V2",

@@ -25,6 +25,20 @@ fn picture(s: &State, account: &KnownAccount, size: f32, p: &Palette) -> El {
     )
 }
 
+fn label(account: &KnownAccount) -> String {
+    match &account.suffix {
+        Some(suffix) => format!("{} · {suffix}", account.name),
+        None => account.name.clone(),
+    }
+}
+
+fn suffix(account: &KnownAccount, p: &Palette) -> Option<El> {
+    account
+        .suffix
+        .as_ref()
+        .map(|digits| text(format!("…{digits}")).font(SMALL).color(p.muted))
+}
+
 fn key(account: &KnownAccount) -> String {
     account
         .parked
@@ -34,7 +48,7 @@ fn key(account: &KnownAccount) -> String {
 pub(super) fn entry(s: &State, account: &KnownAccount, p: &Palette) -> El {
     let current = account.parked.is_none();
     let mut line =
-        super::profile::own::entry(&format!("account-{}", key(account)), &account.name, p)
+        super::profile::own::entry(&format!("account-{}", key(account)), &label(account), p)
             .role("menuitemradio")
             .checked(current)
             .child(picture(s, account, PICTURE, p))
@@ -46,6 +60,7 @@ pub(super) fn entry(s: &State, account: &KnownAccount, p: &Palette) -> El {
                     .shrink()
                     .min_w(0.0),
             );
+    line = line.children(suffix(account, p));
     if account.bot {
         line = line.child(tag("APP", p.accent));
     }
@@ -78,6 +93,7 @@ fn line(s: &State, account: &KnownAccount, p: &Palette) -> El {
             .shrink()
             .min_w(0.0),
     );
+    names = names.children(suffix(account, p));
     if account.bot {
         names = names.child(tag("APP", p.accent));
     }
@@ -101,7 +117,7 @@ fn line(s: &State, account: &KnownAccount, p: &Palette) -> El {
                 Tone::Secondary,
                 p,
             )
-            .label(format!("Log out of {}", account.name))
+            .label(format!("Log out of {}", label(account)))
             .on_press(move |s: &mut State| s.log_out_of(parked)),
         )
 }

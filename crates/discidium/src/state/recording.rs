@@ -146,6 +146,9 @@ impl State {
     }
 
     pub fn send_recording(&mut self) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(note) = self
             .client_mut()
             .and_then(|client| client.voice_note.as_mut())

@@ -1,5 +1,5 @@
 use discidium_model::gateway::{GuildMembersChunk, PresenceUpdate};
-use discidium_model::{ListGroup, ListItem, ListMember};
+use discidium_model::{ListGroup, ListItem, ListMember, PartialPresence};
 
 use super::*;
 
@@ -40,9 +40,10 @@ impl Cache {
     }
 
     fn is_online(&self, user: UserId) -> bool {
-        self.presences
-            .get(&user)
-            .is_some_and(|presence| !matches!(presence.status, Status::Offline | Status::Invisible))
+        self.presences.get(&user).is_some_and(|presence| {
+            presence.status.active()
+                || (presence.status == Status::Unknown && presence.client_status.any_active())
+        })
     }
 
     pub fn set_own_presence(&mut self, sent: &PresenceUpdate) {
@@ -68,6 +69,19 @@ impl Cache {
         let user = presence.user.id;
         let before = self.is_online(user);
         self.presences.insert(user, presence.clone());
+        self.refresh_rosters(user, before);
+    }
+
+    pub(super) fn apply_presence_update(&mut self, presence: &PartialPresence) {
+        let Some(user) = presence.id() else {
+            return;
+        };
+        let before = self.is_online(user);
+        self.merge_presence(user, None, presence);
+        self.refresh_rosters(user, before);
+    }
+
+    fn refresh_rosters(&mut self, user: UserId, before: bool) {
         if self.bot_access.is_some() && before != self.is_online(user) {
             let shared: Vec<GuildId> = self
                 .guild_order
@@ -85,9 +99,7 @@ impl Cache {
         for member in &chunk.members {
             self.remember_guild_member(chunk.guild_id, member);
         }
-        for presence in &chunk.presences {
-            self.presences.insert(presence.user.id, presence.clone());
-        }
+        self.remember_presences(&chunk.presences, Some(chunk.guild_id));
         if chunk.chunk_index + 1 >= chunk.chunk_count {
             self.build_member_list(chunk.guild_id);
         }

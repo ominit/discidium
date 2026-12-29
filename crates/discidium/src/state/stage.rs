@@ -592,7 +592,7 @@ impl ClientScreen {
         self.pick_reading_place(channel);
         self.composer.focused = true;
         self.refresh();
-        if self.at_bottom {
+        if self.online() && self.at_bottom {
             self.session.ack_visible(channel);
         }
         self.load_open_channel();

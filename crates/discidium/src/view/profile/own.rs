@@ -99,7 +99,13 @@ fn whole(s: &State, client: &ClientScreen, card: &UserCard, p: &Palette) -> El {
                 col()
                     .w_full()
                     .gap(4.0)
-                    .child(parts::name(profile, Stage::Card, false, &s.images, p))
+                    .child(parts::name(
+                        profile,
+                        Stage::Card,
+                        s.settings.platform_indicators,
+                        &s.images,
+                        p,
+                    ))
                     .child(parts::handle(profile, &s.images, p)),
             )
             .child(
@@ -273,13 +279,32 @@ fn group(
     let menu = branch(MENU);
     let status = client.session.presence().status;
     let label = status_label(status);
-    let (key, hint) = (STATUS, ending(client));
+    let key = STATUS;
+    let public = client
+        .session
+        .cache()
+        .combined_status()
+        .filter(|overall| client.online() && *overall != status && *overall != Status::Unknown)
+        .map(|overall| {
+            if overall == Status::Invisible {
+                Status::Offline
+            } else {
+                overall
+            }
+        })
+        .map(|overall| format!("Others see: {}", status_label(overall)));
     let shown = |hint: Option<String>| {
         entry(key, &format!("Status: {label}"), p)
             .min_h(40.0)
             .py(5.0)
             .child(row().w(16.0).center().child(status_glyph(status, 12.0, p)))
-            .child(words(label, hint, p))
+            .child(
+                words(label, hint, p).children(
+                    public
+                        .as_ref()
+                        .map(|text_here| text(text_here.as_str()).font(TIME).color(p.muted).wrap()),
+                ),
+            )
             .children((status == Status::Dnd).then(|| icon(&icons::BELL_OFF, 16.0).color(p.muted)))
     };
     let chooser = if let Some(plugin) = s.plugins.status_setter() {
@@ -293,18 +318,24 @@ fn group(
                     .focusable(false),
             )
             .child(
-                text(format!("The \"{plugin}\" plugin is choosing your status."))
-                    .key("status-chosen")
-                    .font(TIME)
-                    .color(p.muted)
-                    .wrap()
-                    .pl(36.0)
-                    .pr(10.0)
-                    .pb(8.0),
+                text(format!(
+                    "The \"{plugin}\" plugin sets your status here. Other devices can differ."
+                ))
+                .key("status-chosen")
+                .font(TIME)
+                .color(p.muted)
+                .wrap()
+                .pl(36.0)
+                .pr(10.0)
+                .pb(8.0),
             )
     } else {
         let open = card.submenus.is_open(STATUS);
-        menu.opener(STATUS, open, lit(shown(hint).child(chevron(p)), open, p))
+        menu.opener(
+            STATUS,
+            open,
+            lit(shown(ending(client)).child(chevron(p)), open, p),
+        )
     };
     let open = card.submenus.is_open(ACCOUNTS);
     let accounts = menu.opener(

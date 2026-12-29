@@ -207,7 +207,10 @@ fn a_server_that_comes_back_keeps_its_posts() {
 
 #[test]
 fn a_hidden_forum_loses_its_posts_after_a_reconnect() {
-    let (mut cache, _) = known(&[post(130, 230)]);
+    let (mut cache, now) = known(&[post(130, 230)]);
+    let list = PostList::Guild(GUILD);
+    assert!(cache.start_posts(list, GUILD, FORUM, true, now));
+    cache.finish_posts(list, now, found(&[post(130, 230)], true));
     let hidden = json!({
         "user": user("1", "me"),
         "session_id": "s",
@@ -236,4 +239,46 @@ fn a_server_wide_answer_covers_every_forum() {
     assert_eq!(answered, [FORUM, other]);
     assert!(cache.forum_loaded(FORUM) && cache.forum_loaded(other));
     assert_eq!(shown(&cache), [130]);
+}
+
+#[test]
+fn offline_forums_keep_posts_but_not_an_unfinished_refresh() {
+    let (mut cache, now) = known(&[post(130, 230)]);
+    let other = ChannelId::new(121);
+    let later = now + FRESH_FOR;
+    assert!(start(&mut cache, true, later));
+    assert!(cache.start_posts(PostList::Forum(other), GUILD, other, true, later));
+
+    let bytes = cache.offline_snapshot().unwrap().encode().unwrap();
+    let mut restored = Cache::from_offline(&bytes, UserId::new(1)).unwrap();
+    assert!(restored.forum_loaded(FORUM));
+    assert!(!restored.forum_loaded(other));
+    let stale = restored.finish_posts(LIST, later, found(&[post(131, 231)], true));
+    assert!(stale.is_empty());
+    assert_eq!(shown(&restored), [130]);
+    assert!(start(&mut restored, true, later));
+
+    restored.apply(&ready("1", &json!([])));
+    assert_eq!(shown(&restored), [130]);
+    load(&mut restored, later, &[], true);
+    assert!(shown(&restored).is_empty());
+}
+
+#[test]
+fn an_empty_server_wide_list_stays_loaded_until_access_changes() {
+    let (mut cache, now) = (Cache::default(), Instant::now());
+    cache.apply(&ready("1", &json!([])));
+    let list = PostList::Guild(GUILD);
+    assert!(cache.start_posts(list, GUILD, FORUM, true, now));
+    cache.finish_posts(list, now, found(&[], true));
+
+    let bytes = serde_json::to_vec(&cache.forums.saved()).unwrap();
+    cache.forums = serde_json::from_slice::<SavedForums>(&bytes)
+        .unwrap()
+        .restore();
+    assert!(cache.forum_loaded(FORUM));
+    assert!(cache.forum_loaded(ChannelId::new(121)));
+    assert!(cache.start_posts(list, GUILD, FORUM, true, now));
+    cache.apply(&event("GUILD_DELETE", &json!({"id":"100"})));
+    assert!(cache.forums.saved().0.is_empty());
 }

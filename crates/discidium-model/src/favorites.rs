@@ -17,6 +17,21 @@ pub struct FavoriteGif {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FavoriteGifs(proto::Gifs);
 
+impl serde::Serialize for FavoriteGifs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_proto())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FavoriteGifs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        Self::from_proto(&encoded)
+            .flatten()
+            .ok_or_else(|| serde::de::Error::custom("invalid favorite GIFs"))
+    }
+}
+
 impl FavoriteGifs {
     pub fn from_proto(encoded: &str) -> Option<Option<Self>> {
         let bytes = STANDARD.decode(encoded.trim()).ok()?;

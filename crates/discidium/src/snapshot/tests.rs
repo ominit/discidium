@@ -133,11 +133,23 @@ fn reports_where_people_are_online() {
         .iter()
         .find(|item| item.label == "Ada")
         .unwrap();
-    assert_eq!(ada.platforms, [Platform::Desktop]);
+    assert!(
+        ada.platforms
+            .iter()
+            .eq([(Platform::Desktop, Status::Online)])
+    );
     let cache = demo::cache(&Recording::demo());
-    assert_eq!(platforms(&cache, UserId::new(1002)), [Platform::Mobile]);
-    assert_eq!(platforms(&cache, UserId::new(1004)), [Platform::Web]);
-    assert!(platforms(&cache, UserId::new(1003)).is_empty());
+    assert!(
+        platforms(&cache, UserId::new(1002))
+            .iter()
+            .eq([(Platform::Mobile, Status::Idle)])
+    );
+    assert!(
+        platforms(&cache, UserId::new(1004))
+            .iter()
+            .eq([(Platform::Web, Status::Online)])
+    );
+    assert!(platforms(&cache, UserId::new(1003)).iter().next().is_none());
 }
 
 #[test]

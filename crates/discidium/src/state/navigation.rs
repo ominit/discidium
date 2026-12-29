@@ -27,6 +27,12 @@ impl ClientScreen {
         let Some(channel) = self.channel else {
             return;
         };
+        if let ClientEvent::ConversationRestored { channel: restored } = event {
+            if channel == *restored {
+                self.load_open_channel();
+            }
+            return;
+        }
         if let ClientEvent::HistoryFailed {
             channel: failed,
             error,
@@ -50,7 +56,11 @@ impl ClientScreen {
                 return;
             }
         }
-        if !self.hides_chat() && !self.is_locked() && self.session.cache().history_stale(channel) {
+        if self.online()
+            && !self.hides_chat()
+            && !self.is_locked()
+            && self.session.cache().history_stale(channel)
+        {
             self.session.open_history(channel);
         }
     }
@@ -69,6 +79,7 @@ impl ClientScreen {
 impl State {
     pub fn show_members(&self, rows: &std::ops::Range<usize>) {
         if let Some(client) = self.client()
+            && client.online()
             && let (Place::Guild(guild), Some(channel)) = (client.place, client.channel)
         {
             client.session.show_members(guild, channel, rows);
@@ -262,6 +273,9 @@ impl State {
 
     pub fn scrolled_to_bottom(&mut self, at_bottom: bool) {
         if let Some(client) = self.client_mut() {
+            if !at_bottom {
+                client.keep_landing();
+            }
             client.at_bottom = at_bottom;
         }
     }
@@ -287,6 +301,7 @@ impl State {
         };
         let picture = Lightbox {
             image,
+            preview: item.preview.as_ref().map(|preview| preview.url.clone()),
             original: Some(item.url.clone()),
             name: item.name.clone(),
         };
@@ -412,6 +427,7 @@ impl State {
         client.pins_open = !client.pins_open;
         client.hide_profile();
         if client.pins_open
+            && client.online()
             && let Some(channel) = client.channel
         {
             client.session.load_pins(channel);
@@ -513,6 +529,7 @@ impl State {
             return true;
         }
         if client.switcher.take().is_some() {
+            client.keep_landing();
             return true;
         }
         if client.settings.take().is_some() {

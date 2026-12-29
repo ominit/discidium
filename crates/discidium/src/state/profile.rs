@@ -189,6 +189,9 @@ impl State {
     }
 
     pub fn send_from_profile(&mut self) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(open) = self.client().and_then(|client| client.profile.as_ref()) else {
             return;
         };
@@ -232,7 +235,9 @@ impl ClientScreen {
             Place::Guild(guild) => Some(guild),
             Place::Home => None,
         };
-        self.session.load_profile(user, guild);
+        if self.online() {
+            self.session.load_profile(user, guild);
+        }
         self.refresh();
     }
 

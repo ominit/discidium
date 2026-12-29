@@ -599,6 +599,7 @@ impl Connection<'_> {
             | Event::ReactionRemoveAll(_)
             | Event::TypingStart(_)
             | Event::PresenceUpdate(_)
+            | Event::SessionsReplace(_)
             | Event::PassiveUpdate(_)
             | Event::UserUpdate(_)
             | Event::RequiredAction(_)

@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use rune::image::Image;
 use rune::{Color, Cursor, El, SurfaceFit, col, el, icon, row, text};
 
-use super::super::controls::{server_tag, status_dot, tag};
+use super::super::controls::{platform_badges, server_tag, status_dot, tag};
 use super::super::{avatar, avatar_color, discord_color};
 use crate::format::status_label;
 use crate::icons;
@@ -262,18 +262,23 @@ fn picture(profile: &ProfileView, stage: Stage, ring: Color, images: &Images, p:
                 .child(text("View").font(LABEL).color(Color::WHITE)),
         ),
     };
-    framed.children(profile.status.map(|status| {
-        let dot = size / 5.0;
-        let around = dot + 2.0 * edge;
-        let at = edge + size * 0.856 - around / 2.0;
-        el().size(around, around)
-            .radius(around / 2.0)
-            .center()
-            .fill(ring)
-            .absolute(at, at)
-            .help(status_label(status))
-            .child(status_dot(status, dot, ring, p))
-    }))
+    framed.children(
+        profile
+            .status
+            .filter(|status| *status != discidium_core::model::Status::Unknown)
+            .map(|status| {
+                let dot = size / 5.0;
+                let around = dot + 2.0 * edge;
+                let at = edge + size * 0.856 - around / 2.0;
+                el().size(around, around)
+                    .radius(around / 2.0)
+                    .center()
+                    .fill(ring)
+                    .absolute(at, at)
+                    .help(status_label(status))
+                    .child(status_dot(status, dot, ring, p))
+            }),
+    )
 }
 
 pub(super) fn more_button(p: &Palette) -> El {
@@ -318,13 +323,7 @@ pub(super) fn name(
     if let Some(tag) = &profile.tag {
         name = name.child(server_tag(tag, images, p));
     }
-    if platforms && !profile.platforms.is_empty() {
-        name = name.child(super::super::sidebar::platform_badges(
-            &profile.platforms,
-            p,
-        ));
-    }
-    name
+    name.children(platform_badges(platforms, &profile.platforms, p))
 }
 
 fn dot(p: &Palette) -> El {

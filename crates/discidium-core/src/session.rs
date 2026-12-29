@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -94,6 +94,8 @@ pub enum SearchScope {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("Not connected to Discord")]
+    Offline,
     #[error("blocked by the {by} plugin{}", because(why.as_deref()))]
     Blocked { by: String, why: Option<String> },
     #[error(transparent)]
@@ -137,9 +139,11 @@ struct Audience {
 
 struct Shared {
     kind: AccountKind,
+    cached_only: AtomicBool,
+    rejected: AtomicBool,
     http: Client,
     middleware: Layers,
-    cache: RwLock<Cache>,
+    cache: Arc<RwLock<Cache>>,
     audience: Mutex<Audience>,
     loading_pins: Mutex<BTreeSet<ChannelId>>,
     asked_commands: Mutex<BTreeMap<CommandScope, Option<Instant>>>,
@@ -166,6 +170,8 @@ impl Shared {
         let mut audience = self.audience.lock().unwrap_or_else(PoisonError::into_inner);
         if let ClientEvent::Connection(connection) = event {
             audience.connection.clone_from(connection);
+            self.cached_only
+                .store(*connection != ConnectionState::Connected, Ordering::Release);
         }
         audience
             .subscribers
@@ -191,6 +197,11 @@ impl Shared {
     }
 
     async fn request(&self, endpoint: Endpoint) -> Result<Response, Error> {
+        if self.cached_only.load(Ordering::Acquire)
+            && !matches!(endpoint, Endpoint::CurrentApplication)
+        {
+            return Err(Error::Offline);
+        }
         let endpoint = self.middleware.run_request(endpoint).await?;
         Ok(self.http.execute(&endpoint).await?)
     }
@@ -205,6 +216,17 @@ impl Shared {
     }
 }
 
+pub struct CacheReader {
+    pub session: SessionId,
+    cache: Arc<RwLock<Cache>>,
+}
+
+impl CacheReader {
+    pub fn read(&self) -> RwLockReadGuard<'_, Cache> {
+        self.cache.read().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[derive(Clone)]
 pub struct Session {
     id: SessionId,
@@ -215,6 +237,14 @@ pub struct Session {
 
 impl Session {
     pub fn start(config: SessionConfig) -> Result<Self, Error> {
+        Self::start_with_cache(config, Cache::default(), None)
+    }
+
+    pub fn start_with_cache(
+        config: SessionConfig,
+        cache: Cache,
+        pending: Option<tokio::sync::oneshot::Receiver<ClientProperties>>,
+    ) -> Result<Self, Error> {
         let runtime = Handle::try_current().map_err(|_outside| Error::NoRuntime)?;
         let kind = config.account.kind;
         let version = kind.api_version();
@@ -224,12 +254,13 @@ impl Session {
             status: discidium_model::Status::Online,
             afk: false,
         });
-        let mut identify =
-            Outbound::Gateway(Command::Identify(Box::new(config.properties.identify(
-                &config.account,
-                config.presence.clone(),
-                &config.liveness,
-            )?)));
+        let identify = config.properties.identify(
+            &config.account,
+            config.presence.clone(),
+            &config.liveness,
+        )?;
+        let requested_status = identify.presence.as_ref().map(|presence| presence.status);
+        let mut identify = Outbound::Gateway(Command::Identify(Box::new(identify)));
         config.middleware.run(&mut identify)?;
         let Outbound::Gateway(Command::Identify(identify)) = identify else {
             return Err(Error::Blocked {
@@ -238,6 +269,8 @@ impl Session {
             });
         };
 
+        let overridden =
+            identify.presence.as_ref().map(|presence| presence.status) != requested_status;
         let auth = match kind {
             AccountKind::User => Auth::User(config.account.token.clone()),
             AccountKind::Bot => Auth::Bot(config.account.token.clone()),
@@ -249,6 +282,7 @@ impl Session {
             }
             (None, AccountKind::Bot) => Transport::bot()?,
         };
+        let visited = Arc::new(std::sync::OnceLock::<ClientProperties>::new());
         let http = Client::new(HttpConfig {
             base_url: format!("{}/v{version}", config.endpoints.api.trim_end_matches('/')),
             auth,
@@ -256,7 +290,8 @@ impl Session {
             headers: {
                 let properties = config.properties.clone();
                 let liveness = Arc::clone(&config.liveness);
-                Arc::new(move || properties.headers(kind, &liveness))
+                let latest = Arc::clone(&visited);
+                Arc::new(move || latest.get().unwrap_or(&properties).headers(kind, &liveness))
             },
             tap: config.tap.clone(),
             max_retries: 3,
@@ -281,9 +316,11 @@ impl Session {
         }
         let shared = Arc::new(Shared {
             kind,
+            cached_only: AtomicBool::new(cache.me().is_some()),
+            rejected: AtomicBool::new(false),
             http,
             middleware: config.middleware,
-            cache: RwLock::new(Cache::default()),
+            cache: Arc::new(RwLock::new(cache)),
             audience: Mutex::new(Audience {
                 connection: ConnectionState::Connecting,
                 subscribers: Vec::new(),
@@ -311,16 +348,31 @@ impl Session {
         let (gateway, events) = {
             let _entered = runtime.enter();
             Gateway::spawn_when(async move {
+                if let Some(pending) = pending {
+                    let properties = pending.await.ok()?;
+                    if kind == AccountKind::User
+                        && let Some(fields) = gateway_config.identify.properties.as_object_mut()
+                    {
+                        fields.insert(
+                            "client_build_number".to_owned(),
+                            properties.client_build_number.into(),
+                        );
+                        if let Some(id) = &properties.installation_id {
+                            fields.insert("installation_id".to_owned(), id.clone().into());
+                        }
+                    }
+                    let _ = visited.set(properties);
+                }
                 if kind == AccountKind::Bot
                     && let Some(intents) = &mut gateway_config.identify.intents
                 {
                     *intents |= bot::allowed_intents(&access).await;
                 }
-                gateway_config
+                Some(gateway_config)
             })
         };
         let _ = shared.line.gateway.set(gateway.downgrade());
-        runtime.spawn(pump(events, Arc::clone(&shared)));
+        runtime.spawn(pump(events, Arc::clone(&shared), overridden));
         Ok(Self {
             id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
             gateway,
@@ -331,6 +383,17 @@ impl Session {
 
     pub const fn id(&self) -> SessionId {
         self.id
+    }
+
+    pub fn cache_reader(&self) -> CacheReader {
+        CacheReader {
+            session: self.id,
+            cache: Arc::clone(&self.shared.cache),
+        }
+    }
+
+    pub fn credentials_rejected(&self) -> bool {
+        self.shared.rejected.load(Ordering::Acquire)
     }
 
     pub fn kind(&self) -> AccountKind {
@@ -740,7 +803,10 @@ impl Session {
     }
 
     pub fn load_latest_reply(&self, thread: ChannelId) {
-        if self.kind() != AccountKind::Bot || !self.shared.cache_mut().ask_latest_reply(thread) {
+        let asked = Instant::now();
+        if self.kind() != AccountKind::Bot
+            || !self.shared.cache_mut().ask_latest_reply(thread, asked)
+        {
             return;
         }
         let shared = Arc::clone(&self.shared);
@@ -754,14 +820,21 @@ impl Session {
                 Ok(response) => response.json::<Vec<Message>>().map_err(Error::from),
                 Err(error) => Err(error),
             };
-            match loaded {
-                Ok(messages) => {
-                    if let Some(latest) = messages.first() {
-                        shared.cache_mut().note_reply(latest);
-                        shared.publish(&ClientEvent::LatestReplyLoaded { thread });
-                    }
+            let page = match loaded {
+                Ok(messages) => Some(messages),
+                Err(Error::Http(discidium_http::Error::Api {
+                    status: 403 | 404, ..
+                })) => Some(Vec::new()),
+                Err(error) => {
+                    debug!(%error, %thread, "could not load the latest reply");
+                    None
                 }
-                Err(error) => debug!(%error, %thread, "could not load the latest reply"),
+            };
+            shared
+                .cache_mut()
+                .finish_latest_reply(thread, asked, page.as_deref());
+            if page.is_some() {
+                shared.publish(&ClientEvent::LatestReplyLoaded { thread });
             }
         });
     }
@@ -800,11 +873,17 @@ impl Session {
     }
 
     pub fn send_command(&self, command: Command) -> Result<(), Error> {
+        if self.shared.cached_only.load(Ordering::Acquire) {
+            return Err(Error::Offline);
+        }
         let mut outbound = Outbound::Gateway(command);
         self.shared.middleware.run(&mut outbound)?;
         match outbound {
             Outbound::Gateway(command) => {
                 if let Command::PresenceUpdate(presence) = &command {
+                    if presence.status == discidium_model::Status::Unknown {
+                        return Ok(());
+                    }
                     let mut sent = self
                         .shared
                         .sent_presence
@@ -838,7 +917,11 @@ impl Session {
     }
 }
 
-async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) {
+async fn pump(
+    mut events: UnboundedReceiver<GatewayEvent>,
+    shared: Arc<Shared>,
+    status_overridden: bool,
+) {
     while let Some(event) = events.recv().await {
         match event {
             GatewayEvent::Dispatch { event, .. } => {
@@ -878,20 +961,18 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = Some(details.session_id.clone());
                 }
-                if let Event::Ready(details) = &event
-                    && let Some(current) = details
-                        .sessions
-                        .iter()
-                        .find(|session| {
-                            session.session_id.as_deref() == Some(details.session_id.as_str())
-                        })
-                        .or_else(|| details.sessions.first())
+                if shared.kind == AccountKind::User
+                    && !status_overridden
+                    && let Event::Ready(details) = &event
                 {
+                    let status = details
+                        .session_status()
+                        .unwrap_or(discidium_model::Status::Unknown);
                     shared
                         .presence
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .status = current.status;
+                        .status = status;
                 }
                 shared.cache_mut().apply(&event);
                 voice::observe(&shared, &event);
@@ -909,7 +990,10 @@ async fn pump(mut events: UnboundedReceiver<GatewayEvent>, shared: Arc<Shared>) 
             }
             GatewayEvent::Fatal { code, reason } => {
                 let reason = match code {
-                    4004 => "Discord rejected the token".to_owned(),
+                    4004 => {
+                        shared.rejected.store(true, Ordering::Release);
+                        "Discord rejected the token".to_owned()
+                    }
                     4013 | 4014 => format!(
                         "Discord rejected the bot's intents ({reason}). Enable the message content intent in the developer portal."
                     ),

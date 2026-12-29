@@ -18,6 +18,7 @@ mod login;
 mod members;
 mod mentions;
 mod microphone_test;
+mod offline;
 mod people;
 mod pickers;
 mod plugins;
@@ -1294,6 +1295,10 @@ fn clicking_an_image_opens_it_large() {
     h.frames_until(|rt| rt.find("lightbox").is_some());
     let lightbox = h.state().client().unwrap().lightbox.clone().unwrap();
     assert_eq!((lightbox.image.width, lightbox.image.height), (960, 540));
+    assert_eq!(
+        lightbox.preview.as_deref(),
+        Some("https://example.invalid/flamegraph.png?width=800&height=450")
+    );
     h.rt.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),

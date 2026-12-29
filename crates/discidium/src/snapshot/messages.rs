@@ -363,11 +363,7 @@ fn format_rows(
             .edited_timestamp
             .as_deref()
             .map(|at| parse_timestamp_ms(at).map_or_else(String::new, |at| today.moment(at).full));
-        let author_platforms = if header {
-            platforms(cache, message.author.id)
-        } else {
-            Vec::new()
-        };
+        let author_platforms = platforms(cache, message.author.id);
         let author_tag = header
             .then(|| {
                 cache

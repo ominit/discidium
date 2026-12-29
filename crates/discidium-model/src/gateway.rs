@@ -4,7 +4,8 @@ pub use event::{
     ChannelUnread, DebouncedReaction, Event, GuildBan, GuildEmojisUpdate, GuildMemberRemove,
     GuildMemberUpdate, GuildMembersChunk, GuildRole, GuildRoleDelete, GuildStickersUpdate,
     InviteDelete, MessageDelete, MessageDeleteBulk, PassiveUpdate, ReactionAddMany, ReactionChange,
-    Ready, SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate, TypingStart,
+    Ready, SessionInfo, SettingsProto, SettingsProtoUpdate, ThreadListSync, ThreadMembersUpdate,
+    TypingStart,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;

@@ -32,7 +32,7 @@ impl State {
             }
             return;
         }
-        if !focused || client.connection != ConnectionState::Connected || client.is_locked() {
+        if !focused || client.is_locked() {
             return;
         }
         let now = tx.clock();
@@ -57,7 +57,7 @@ impl State {
                     Place::Guild(guild) => Some(guild),
                     Place::Home => None,
                 };
-                if client.session.load_profile(id, guild) {
+                if client.online() && client.session.load_profile(id, guild) {
                     client.prefetch.next = now + PACE.as_secs_f64();
                 }
                 self.warm_profile_images(id);
@@ -76,19 +76,19 @@ impl State {
             .is_some_and(|info| info.kind.has_posts());
         let loaded = cache
             .messages(channel)
-            .is_some_and(|messages| messages.history_loaded);
+            .is_some_and(|messages| messages.history_loaded || messages.needs_refresh());
         if !forum && !loaded && cache.preview_waiting(channel) {
             tx.defer_hover_enter(Duration::from_millis(120));
             return;
         }
         drop(cache);
         if forum {
-            if client.session.prefetch_forum(channel) {
+            if client.online() && client.session.prefetch_forum(channel) {
                 client.prefetch.next = now + PACE.as_secs_f64();
             }
         } else if loaded {
             self.warm_chat_images(channel);
-        } else {
+        } else if client.online() {
             client.prefetch.chat = Some(channel);
             if client.session.prefetch_history(channel) {
                 client.prefetch.next = now + PACE.as_secs_f64();

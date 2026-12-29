@@ -14,7 +14,7 @@ mod status;
 mod submenu;
 
 pub(super) use mention::{mention, with_mentions};
-pub(super) use status::status_glyph;
+pub(super) use status::{platform_badges, status_glyph};
 pub(super) use submenu::Branch;
 
 const LIST_FADE: f32 = 24.0;
@@ -199,7 +199,7 @@ pub(super) struct Face<'a> {
 
 pub(super) fn face(face: &Face<'_>, size: f32, ring: Color, p: &Palette) -> El {
     let picture = avatar(face.initials, face.seed, size, face.image);
-    let Some(status) = face.status else {
+    let Some(status) = face.status.filter(|status| *status != Status::Unknown) else {
         return picture;
     };
     let dot = (size * 0.31).round().max(8.0);

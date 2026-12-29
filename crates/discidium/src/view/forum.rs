@@ -86,7 +86,7 @@ pub fn view(channel: ChannelId, forum: &Forum, p: &Palette) -> El {
 }
 
 fn posts(forum: &Forum, p: &Palette) -> El {
-    if !forum.loaded {
+    if !forum.loaded && forum.posts.is_empty() {
         return col().w_full().grow(1.0).center().child(spinner(28.0, p));
     }
     if forum.posts.is_empty() {

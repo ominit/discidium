@@ -20,6 +20,9 @@ use crate::state::{ClientScreen, State};
 pub(super) fn view(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let pane = pane().h_full();
     if let Some(forum) = &channel.forum {
+        if !forum.loaded && !client.online() && forum.posts.is_empty() {
+            return pane.child(offline(p));
+        }
         return pane.child(super::forum::view(channel.id, forum, p));
     }
     let pane = pane.on_layout(|s: &mut State, [_, _, width, height]| {
@@ -74,6 +77,10 @@ pub(super) fn notices(client: &ClientScreen, p: &Palette) -> Vec<El> {
     let mut bars = Vec::new();
     let connection = match &client.connection {
         ConnectionState::Connected => None,
+        ConnectionState::Connecting if client.snapshot.me.is_some() => Some((
+            "Showing saved messages. Connecting to Discord…".to_owned(),
+            false,
+        )),
         ConnectionState::Connecting => Some(("Connecting to Discord".to_owned(), false)),
         ConnectionState::Reconnecting { .. } => {
             Some(("Connection lost. Reconnecting".to_owned(), false))
@@ -252,10 +259,26 @@ fn row_at(s: &State, index: usize) -> El {
     )
 }
 
+fn offline(p: &Palette) -> El {
+    empty(
+        &icons::CHAT,
+        "Not available offline",
+        "Connect to Discord to load this conversation.",
+        p,
+    )
+    .key("not-cached")
+}
+
 fn messages(client: &ClientScreen, channel: &ChannelView, p: &Palette) -> El {
     let key = channel.list_key();
     let area = col().w_full().grow(1.0).shrink().min_h(0.0);
-    if !channel.history_loaded && channel.messages.is_empty() {
+    if !channel.history_loaded
+        && channel.messages.is_empty()
+        && (client.online() || !channel.reached_start)
+    {
+        if !client.online() {
+            return area.child(offline(p));
+        }
         let failed = client
             .history_error
             .as_ref()
@@ -394,7 +417,7 @@ fn jump_button(key: &str, label: &str, p: &Palette) -> El {
 }
 
 fn top_row(client: &ClientScreen, channel: &ChannelView, images: &Images, p: &Palette) -> El {
-    if !channel.history_loaded {
+    if !channel.history_loaded && client.online() || !client.online() && !channel.reached_start {
         return el().key(ChannelView::TOP_ROW).h(1.0);
     }
     if !channel.reached_start {

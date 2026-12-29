@@ -10,6 +10,48 @@ fn sent(h: &mut Harness) -> serde_json::Value {
 }
 
 #[test]
+fn picking_a_gif_or_sticker_while_disconnected_keeps_the_reply() {
+    for (tab, item) in [
+        ("picker-gifs", "gif-0"),
+        ("picker-stickers", "sticker-7101"),
+    ] {
+        let mut h = in_general();
+        h.change(|state| state.reply_to(MessageId::new(3005)));
+        let client = h.state().client().unwrap();
+        let session = client.session.id();
+        let reply = client.draft.clone();
+        assert!(matches!(reply, Draft::Reply { .. }));
+        h.click("emoji-button");
+        h.click(tab);
+        if tab == "picker-gifs" {
+            h.frames_until(|rt| rt.find("gif-trending").is_some());
+            h.click("gif-trending");
+        }
+        h.frames_until(|rt| rt.find(item).is_some());
+        h.change(|state| {
+            state.receive(Inbox::Client {
+                session,
+                event: ClientEvent::Connection(ConnectionState::Reconnecting {
+                    reason: "disconnected".to_owned(),
+                }),
+            });
+        });
+        h.click(item);
+        let client = h.state().client().unwrap();
+        assert_eq!(client.draft, reply);
+        assert!(client.emoji.is_some());
+        assert!(
+            client
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("offline"))
+        );
+        assert!(posted(&h.rt, "POST", MESSAGES).is_empty());
+        assert!(posted(&h.rt, "POST", "/gifs/select").is_empty());
+    }
+}
+
+#[test]
 fn picking_a_gif_sends_its_link_and_tells_discord() {
     let mut h = in_general();
     h.change(|state| state.composer_field().insert("half a thought"));

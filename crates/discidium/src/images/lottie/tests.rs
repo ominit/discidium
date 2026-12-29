@@ -13,8 +13,8 @@ const SPINNER: &str = r#"{"v":"5.5.0","fr":30,"ip":0,"op":60,"w":100,"h":100,"la
 #[test]
 fn an_animated_sticker_plays_only_while_it_is_shown() {
     let mut animations = Animations::new(Arc::new(|| {}));
-    animations.load("a.json".to_owned(), SPINNER.into());
-    animations.load("b.json".to_owned(), b"not an animation".to_vec());
+    animations.load("a.json".to_owned(), SPINNER.as_bytes().into());
+    animations.load("b.json".to_owned(), b"not an animation".as_slice().into());
     for name in ["a.json", "b.json"] {
         let _ = animations.loaded.get(name).unwrap().0.wait();
     }

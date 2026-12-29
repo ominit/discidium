@@ -207,6 +207,9 @@ impl State {
     }
 
     pub fn pick_gif(&mut self, index: usize) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(client) = self.client_mut() else {
             return;
         };
@@ -229,6 +232,9 @@ impl State {
     }
 
     pub fn pick_sticker(&mut self, sticker: Option<StickerItem>) {
+        if !self.can_submit() {
+            return;
+        }
         let Some(client) = self.client_mut() else {
             return;
         };
