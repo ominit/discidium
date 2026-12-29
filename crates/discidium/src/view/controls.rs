@@ -14,7 +14,9 @@ mod status;
 mod submenu;
 
 pub(super) use mention::{mention, with_mentions};
-pub(super) use status::{platform_badges, status_glyph};
+pub(super) use status::{
+    minimum_device_room, platform_badges, platform_badges_within, status_glyph,
+};
 pub(super) use submenu::Branch;
 
 const LIST_FADE: f32 = 24.0;

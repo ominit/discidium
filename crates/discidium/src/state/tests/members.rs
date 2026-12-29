@@ -183,30 +183,163 @@ fn platform_indicators_follow_each_session_in_member_and_message_rows() {
     }
 }
 
-#[test]
-fn platform_indicators_fit_in_the_narrowest_dm_sidebar() {
+const DM: &str = "channel-5000/";
+
+fn dm_with_devices(devices: serde_json::Value, activities: serde_json::Value) -> Harness {
     let mut h = Harness::demo();
     h.frames_until(|rt| rt.find("friend-1001").is_some());
-    h.change(|state| {
-        state.change_settings(|settings| {
-            settings.platform_indicators = true;
-            settings.sidebar_width = 180;
-        })
-    });
-    update_platforms(&h, "dnd");
-    h.frames_until(|rt| indicator(rt, "channel-5000/", "Console: Online").is_some());
+    h.change(|state| state.change_settings(|settings| settings.platform_indicators = true));
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "PRESENCE_UPDATE",
+        json!({
+            "user": {"id": "1001"}, "status": "online",
+            "client_status": devices, "activities": activities,
+        }),
+    );
+    h.frames_until(|rt| !in_dm(rt, is_device).is_empty());
     h.rt.frame(0.5);
-    let [close, ..] = area(&h, "close-dm-5000").unwrap();
-    assert!(check_indicators(&h.rt, "channel-5000/") <= close);
-    let name =
-        h.rt.elements()
-            .into_iter()
-            .find(|e| {
-                !e.exiting && e.path.contains("channel-5000/") && e.text.as_deref() == Some("Ada")
-            })
-            .unwrap();
-    assert!(name.visible[2] >= 24.0);
+    h
+}
+
+fn in_dm(
+    rt: &Runtime<State>,
+    wanted: impl Fn(&rune::ElementInfo) -> bool,
+) -> Vec<rune::ElementInfo> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.contains(DM) && wanted(e))
+        .collect()
+}
+
+fn is_device(element: &rune::ElementInfo) -> bool {
+    element.role == "img"
+        && element.accessible_name.as_deref().is_some_and(|name| {
+            ["Desktop: ", "Mobile: ", "Web: ", "Console: "]
+                .iter()
+                .any(|device| name.starts_with(device))
+        })
+}
+
+fn dm_text(h: &Harness, wanted: &str) -> [f32; 4] {
+    in_dm(&h.rt, |e| e.text.as_deref() == Some(wanted))
+        .first()
+        .unwrap()
+        .visible
+}
+
+fn middle([_, y, _, height]: [f32; 4]) -> f32 {
+    y + height / 2.0
+}
+
+#[track_caller]
+fn devices_beside_name(h: &Harness) -> Vec<String> {
+    let [row_x, _, row_width, _] = area(h, "channel-5000").unwrap();
+    let [close, _, close_width, _] = area(h, "close-dm-5000").unwrap();
+    assert!(close + close_width <= row_x + row_width);
+    let name = dm_text(h, "Ada");
+    assert!(name[2] >= 23.0, "the name is {} wide", name[2]);
+    let mut right = name[0] + name[2];
+    let mut labels = Vec::new();
+    for device in in_dm(&h.rt, is_device) {
+        let [x, _, width, _] = device.rect;
+        assert!(
+            (middle(device.rect) - middle(name)).abs() <= 1.0,
+            "{:?} is not on the line of {name:?}",
+            device.rect
+        );
+        assert!(x >= right && x + width <= close, "{:?}", device.rect);
+        assert_eq!(device.visible, device.rect);
+        right = x + width;
+        labels.extend(device.accessible_name);
+    }
+    labels
+}
+
+#[test]
+fn one_device_sits_beside_a_dm_name_without_adding_a_line() {
+    let h = dm_with_devices(json!({"desktop": "dnd"}), json!([]));
+    assert_eq!(devices_beside_name(&h), ["Desktop: Do not disturb"]);
+    let row = area(&h, "channel-5000").unwrap();
+    assert!((middle(dm_text(&h, "Ada")) - middle(row)).abs() <= 1.0);
+}
+
+#[test]
+fn many_devices_share_the_dm_name_line_above_the_activity() {
+    let mut h = dm_with_devices(
+        json!({"desktop": "online", "mobile": "idle", "web": "dnd", "embedded": "online"}),
+        json!([{"type": 0, "name": "Celeste"}]),
+    );
+    h.change(|state| state.change_settings(|settings| settings.sidebar_width = 320));
+    h.rt.frame(0.5);
+    assert_eq!(devices_beside_name(&h).len(), 4);
+    check_indicators(&h.rt, DM);
+    let name = dm_text(&h, "Ada");
+    let activity = dm_text(&h, "Playing Celeste");
+    assert!(activity[1] >= name[1] + name[3]);
+    assert_eq!(activity[0], name[0]);
+    dm_text(&h, "RUST");
+}
+
+#[test]
+fn widening_the_dm_sidebar_never_trades_devices_for_a_tag() {
+    let mut h = dm_with_devices(json!({"desktop": "online", "web": "idle"}), json!([]));
+    for width in [219, 220, 230, 248] {
+        h.change(|s| s.change_settings(|settings| settings.sidebar_width = width));
+        h.rt.frame(0.5);
+        assert_eq!(
+            devices_beside_name(&h),
+            ["Desktop: Online", "Web: Idle"],
+            "at {width}"
+        );
+    }
+    dm_text(&h, "RUST");
+}
+
+#[test]
+fn devices_that_do_not_fit_beside_a_dm_name_are_counted() {
+    let mut h = dm_with_devices(
+        json!({"desktop": "online", "mobile": "idle", "web": "dnd", "embedded": "online"}),
+        json!([]),
+    );
+    let rest = "Mobile: Idle, Web: Do not disturb, Console: Online";
+    for width in [248, 180] {
+        h.change(|state| state.change_settings(|settings| settings.sidebar_width = width));
+        h.rt.frame(0.5);
+        assert_eq!(devices_beside_name(&h), ["Desktop: Online", rest]);
+        dm_text(&h, "+3");
+    }
     check_indicators(&h.rt, "friend-1001/");
+}
+
+#[test]
+fn call_and_unread_marks_beside_a_dm_push_out_devices_before_the_name() {
+    let mut h = dm_with_devices(json!({"desktop": "dnd", "mobile": "idle"}), json!([]));
+    h.state()
+        .backend
+        .replay
+        .as_ref()
+        .unwrap()
+        .call_from("1001", "5000");
+    let calling = |e: &rune::ElementInfo| e.accessible_name.as_deref() == Some("Calling you");
+    let unread = |e: &rune::ElementInfo| e.accessible_name.as_deref() == Some("1 mentions");
+    h.frames_until(|rt| !in_dm(rt, calling).is_empty() && !in_dm(rt, unread).is_empty());
+    for (width, devices) in [
+        (180, &[][..]),
+        (200, &["Desktop: Do not disturb, Mobile: Idle"][..]),
+        (320, &["Desktop: Do not disturb", "Mobile: Idle"][..]),
+    ] {
+        h.change(|state| state.change_settings(|settings| settings.sidebar_width = width));
+        h.rt.frame(0.5);
+        assert_eq!(devices_beside_name(&h), devices, "at {width}");
+        let [close, ..] = area(&h, "close-dm-5000").unwrap();
+        let call = in_dm(&h.rt, calling).remove(0).rect;
+        let unread = in_dm(&h.rt, unread).remove(0).rect;
+        for device in in_dm(&h.rt, is_device) {
+            assert!(device.rect[0] + device.rect[2] <= call[0]);
+        }
+        assert!(call[0] + call[2] <= unread[0]);
+        assert!(unread[0] + unread[2] <= close);
+    }
 }
 
 #[test]

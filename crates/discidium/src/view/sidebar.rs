@@ -1,9 +1,10 @@
 use discidium_core::ConnectionState;
-use discidium_core::model::{ChannelId, Permissions};
+use discidium_core::model::{ChannelId, Permissions, ServerTag};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
 use super::controls::{
-    Face, face, icon_button, platform_badges, server_tag, side_list, tag, talking_ring,
+    Face, face, icon_button, minimum_device_room, platform_badges_within, server_tag, side_list,
+    tag, talking_ring,
 };
 use super::title_bar::HEIGHT;
 use super::{avatar, badge, rail};
@@ -21,6 +22,9 @@ const NARROWEST: f32 = 180.0;
 const WIDEST: f32 = 480.0;
 const ROOM_FOR_CHAT: f32 = 400.0;
 const GRIP: f32 = 6.0;
+const TITLE_GAP: f32 = 6.0;
+const MARK_GAP: f32 = 6.0;
+const DIRECT_GAP: f32 = 12.0;
 
 pub(super) fn width(s: &State, window: f32) -> f32 {
     let wanted = s.resizing.unwrap_or(s.settings.sidebar_width);
@@ -362,6 +366,51 @@ fn category(item: &ChannelItem, p: &Palette) -> El {
         )
 }
 
+fn dm_title_space(
+    item: &ChannelItem,
+    clock: bool,
+    width: f32,
+    devices: bool,
+) -> (Option<&ServerTag>, f32) {
+    const LIST: f32 = 17.0;
+    const ROW: f32 = 18.0 + 32.0 + 2.0 * DIRECT_GAP + 22.0;
+    const NAME: f32 = 24.0;
+    let mentions = match item.mentions {
+        0 => 0.0,
+        1..=9 => 16.0 + MARK_GAP,
+        10..=99 => 22.0 + MARK_GAP,
+        _ => 29.0 + MARK_GAP,
+    };
+
+    let call = if item.call.is_some() {
+        16.0 + MARK_GAP
+    } else {
+        0.0
+    };
+    let typing = if item.typing && !item.selected {
+        13.0 + MARK_GAP
+    } else {
+        0.0
+    };
+    let clock = if clock { 45.0 + DIRECT_GAP } else { 0.0 };
+    let room = width - LIST - ROW - NAME - TITLE_GAP - call - typing - mentions - clock;
+    let Some(tag) = item.tag.as_ref().filter(|_| width >= 220.0) else {
+        return (None, room);
+    };
+    let badge = if tag.badge.is_some() { 15.0 } else { 0.0 };
+    let with_tag = room - (8.0 + badge + 9.0 * tag.text.chars().count() as f32 + TITLE_GAP);
+    let needed = if devices {
+        minimum_device_room(&item.platforms)
+    } else {
+        0.0
+    };
+    if needed > 0.0 && with_tag < needed {
+        (None, room)
+    } else {
+        (Some(tag), with_tag)
+    }
+}
+
 fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
     let images = &s.images;
     let id = item.id;
@@ -411,17 +460,24 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
         .font(if unread { CHANNEL_UNREAD } else { CHANNEL })
         .color(ink)
         .truncate();
+    let in_call = s.call_here().is_some_and(|call| call.channel == id);
+    let (tag, room) = if direct {
+        dm_title_space(item, in_call, width, s.settings.platform_indicators)
+    } else {
+        (item.tag.as_ref(), f32::INFINITY)
+    };
     let title = row()
         .w_full()
-        .gap(6.0)
+        .gap(TITLE_GAP)
         .center_y()
         .child(label.shrink().min_w(0.0))
-        .children(
-            item.tag
-                .as_ref()
-                .filter(|_| !direct || width >= 220.0)
-                .map(|tag| server_tag(tag, images, p)),
-        );
+        .children(platform_badges_within(
+            s.settings.platform_indicators,
+            &item.platforms,
+            room,
+            p,
+        ))
+        .children(tag.map(|tag| server_tag(tag, images, p)));
     let detail = item.detail.as_ref().map(|detail| {
         text(detail.as_str())
             .font(TIME)
@@ -430,18 +486,6 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
             .shrink()
             .min_w(0.0)
     });
-    let detail = match platform_badges(s.settings.platform_indicators, &item.platforms, p) {
-        Some(badges) => Some(
-            row()
-                .w_full()
-                .h(16.0)
-                .gap(6.0)
-                .center_y()
-                .child(badges)
-                .children(detail),
-        ),
-        None => detail,
-    };
     let names = col()
         .grow(1.0)
         .shrink()
@@ -458,7 +502,7 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
             10.0
         })
         .pr(8.0)
-        .gap(if direct { 12.0 } else { 8.0 })
+        .gap(if direct { DIRECT_GAP } else { 8.0 })
         .center_y()
         .radius(8.0)
         .hover_group()
@@ -479,28 +523,34 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
             None,
         ));
     }
+    let mut marks = Vec::new();
     if let Some(call) = &item.call {
-        entry = entry.child(call_mark(call, p));
+        marks.push(call_mark(call, p));
     }
     if item.typing && !item.selected {
-        entry = entry.child(icon(&icons::PENCIL, 13.0).color(p.muted));
+        marks.push(icon(&icons::PENCIL, 13.0).color(p.muted));
     }
     if item.mentions > 0 {
-        entry = entry.child(badge(item.mentions, p));
+        marks.push(badge(item.mentions, p));
     }
     if direct {
-        entry = entry.child(
+        marks.push(
             icon_button(format!("close-dm-{id}"), "Close", &icons::CLOSE, 22.0, p)
                 .group_opacity(0.0, 1.0)
                 .focusable(false)
                 .on_press(move |s: &mut State| s.close_dm(id)),
         );
     }
+    entry = if direct {
+        entry.child(row().gap(MARK_GAP).center_y().children(marks))
+    } else {
+        entry.children(marks)
+    };
     entry = entry.on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
         s.open_context(ContextTarget::Channel(id), Spot::from(press));
     });
     let mut facts = Vec::new();
-    if s.call_here().is_some_and(|call| call.channel == id) {
+    if in_call {
         facts.push(super::voice_panel::clock(s, p.online_text));
     }
     if let Some(most) = item.capacity {
