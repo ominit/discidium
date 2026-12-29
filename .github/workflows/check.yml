@@ -33,6 +33,10 @@ jobs:
           choco install nasm --no-progress --yes
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+        timeout-minutes: 8
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
         with:
           cache-directories: '!~/.cargo/git'
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -122,6 +126,10 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/hdiutil"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+        timeout-minutes: 8
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
         with:
           cache-directories: '!~/.cargo/git'
           key: ${{ matrix.name }}
