@@ -3,7 +3,7 @@ mod ui;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use discidium_core::model::{ChannelId, MessageId, UserId};
 use discidium_core::{ClientEvent, Middleware};
@@ -30,9 +30,8 @@ pub struct Message {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Moment {
-    pub now: Instant,
     pub unix_ms: u64,
-    pub last_input: Instant,
+    pub idle_for: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]

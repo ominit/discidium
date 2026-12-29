@@ -129,10 +129,10 @@ fn start() -> Result<(), String> {
             .as_deref()
             .and_then(|dir| Updates::start(dir, Arc::clone(&wake))),
         runtime: runtime.handle().clone(),
+        activity: Activity::system(Arc::clone(&wake)),
         wake,
         keychain: replay.is_none(),
         notifications: true,
-        activity: Activity::system(),
         audio: true,
         pictures: if demo {
             Pictures::MadeUp

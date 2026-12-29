@@ -11,9 +11,12 @@ use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{
 };
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
 
+use crate::state::Wake;
+
 const THRESHOLD: Duration = Duration::from_secs(30);
 
 struct Watcher {
+    wake: Wake,
     idle_since: Arc<Mutex<Option<Instant>>>,
 }
 
@@ -77,10 +80,12 @@ impl Dispatch<ExtIdleNotificationV1, ()> for Watcher {
             debug!("the system is active again");
             *idle_since = None;
         }
+        drop(idle_since);
+        (state.wake)();
     }
 }
 
-pub fn watch(idle_since: Arc<Mutex<Option<Instant>>>) -> bool {
+pub fn watch(idle_since: Arc<Mutex<Option<Instant>>>, wake: Wake) -> bool {
     let Ok(connection) = Connection::connect_to_env() else {
         return false;
     };
@@ -96,15 +101,37 @@ pub fn watch(idle_since: Arc<Mutex<Option<Instant>>>) -> bool {
     };
     let threshold = u32::try_from(THRESHOLD.as_millis()).unwrap_or(u32::MAX);
     let notification = notifier.get_idle_notification(threshold, &seat, &handle, ());
-    let mut watcher = Watcher { idle_since };
+    let mut watcher = Watcher { idle_since, wake };
     let spawned = std::thread::Builder::new()
         .name("idle-watch".to_owned())
         .spawn(move || {
             let _alive = (connection, seat, notifier, notification);
             while queue.blocking_dispatch(&mut watcher).is_ok() {}
+            *watcher
+                .idle_since
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+            (watcher.wake)();
         });
     if spawned.is_ok() {
         info!("watching system idle through ext-idle-notify");
     }
     spawned.is_ok()
+}
+
+pub fn mutter_idle() -> Option<Duration> {
+    const MONITOR: &str = "org.gnome.Mutter.IdleMonitor";
+    const TIMEOUT: Duration = Duration::from_secs(1);
+    let bus = rune_dbus::Connection::session_timeout(TIMEOUT).ok()?;
+    let (ms,): (u64,) = bus
+        .call(
+            Some(MONITOR),
+            "/org/gnome/Mutter/IdleMonitor/Core",
+            Some(MONITOR),
+            "GetIdletime",
+            &(),
+            TIMEOUT,
+        )
+        .ok()?;
+    Some(Duration::from_millis(ms))
 }

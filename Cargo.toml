@@ -130,6 +130,7 @@ hexpm = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89054eb
 rune = { features = [
   "native-file-dialog",
 ], git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 rune-headless = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
 rune-kit-core = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec" }
@@ -170,6 +171,11 @@ http-body-util = "0.1.4"
 imbl = "7.0.2"
 jiff = "1.0.2"
 mime_guess = "2.0.5"
+objc2-core-graphics = { default-features = false, features = [
+  "std",
+  "CGEventSource",
+  "CGEventTypes",
+], version = "0.3.2" }
 openmls = "0.10.0"
 openmls_basic_credential = "0.7.0"
 openmls_rust_crypto = "0.7.0"
@@ -218,6 +224,9 @@ sys-locale = "0.3.2"
 sysinfo = { default-features = false, features = [
   "system",
 ], version = "0.40.4" }
+system-idle-time = { default-features = false, features = [
+  "x11",
+], version = "1.0.4" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { features = ["full"], version = "1.54.1" }

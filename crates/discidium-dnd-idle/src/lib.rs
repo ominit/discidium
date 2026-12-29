@@ -62,7 +62,7 @@ impl Default for DndIdle {
         Self {
             about: About {
                 name: "Do not disturb, idle when away".to_owned(),
-                description: "Shows do not disturb while you use Discidium and Idle after you stop. Desktop notifications stay off either way.".to_owned(),
+                description: "Shows Do Not Disturb while you use your computer and Idle when you step away. Desktop notifications stay off either way.".to_owned(),
                 author: None,
                 version: None,
                 reach: vec![Reach::Status, Reach::Notifications],
@@ -134,7 +134,7 @@ impl Plugin for DndIdle {
     fn tick(&self, moment: &Moment) -> Option<Duration> {
         let mut guard = self.running();
         let running = guard.as_mut()?;
-        let quiet = moment.now.saturating_duration_since(moment.last_input);
+        let quiet = moment.idle_for;
         running.phase = match running.phase {
             Phase::Active if quiet >= running.idle_after => {
                 let quiet_ms = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
@@ -150,8 +150,15 @@ impl Plugin for DndIdle {
             running.sent = Some(presence);
             running.host.ask(Ask::SendPresence);
         }
+        let wait = match running.phase {
+            Phase::Active => running
+                .idle_after
+                .saturating_sub(quiet)
+                .clamp(Duration::from_secs(1), CHECK_EVERY),
+            Phase::Idle { .. } => Duration::from_secs(2),
+        };
         drop(guard);
-        Some(CHECK_EVERY)
+        Some(wait)
     }
 
     fn sets_status(&self) -> bool {

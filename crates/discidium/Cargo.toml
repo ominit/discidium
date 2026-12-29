@@ -42,8 +42,15 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rune-dbus = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+system-idle-time = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = { workspace = true }
 
 [build-dependencies]
 rune-update = { features = ["win-resources"], workspace = true }

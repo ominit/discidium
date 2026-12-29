@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 use discidium_core::model::gateway::Identify;
 use serde_json::{Value, json};
@@ -10,7 +9,6 @@ use super::*;
 struct Desk {
     plugin: DndIdle,
     asked: Arc<Mutex<Vec<Ask>>>,
-    start: Instant,
 }
 
 impl Desk {
@@ -19,7 +17,6 @@ impl Desk {
         let desk = Self {
             plugin: DndIdle::default(),
             asked: Arc::clone(&asked),
-            start: Instant::now(),
         };
         let host = Host::new(move |ask| asked.lock().unwrap().push(ask));
         desk.plugin.start(host, &desk.values(settings));
@@ -33,8 +30,7 @@ impl Desk {
 
     fn at(&self, now: u64, last_input: u64) -> Option<PresenceUpdate> {
         self.plugin.tick(&Moment {
-            now: self.start + Duration::from_secs(now),
-            last_input: self.start + Duration::from_secs(last_input),
+            idle_for: Duration::from_secs(now - last_input),
             unix_ms: 1_000_000 + now * 1000,
         });
         let asked = self.asked.lock().unwrap().pop()?;

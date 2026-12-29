@@ -1,27 +1,85 @@
-use std::time::Duration;
-
 use super::*;
 
-#[test]
-fn falls_back_to_input_in_the_app() {
-    let started = Instant::now();
-    let now = started + Duration::from_secs(100);
-    let app = Activity::default();
-    assert_eq!(app.last_activity(None, started, now), started);
-    let typed = started + Duration::from_secs(40);
-    assert_eq!(app.last_activity(Some(typed), started, now), typed);
+impl Activity {
+    pub(crate) fn sampled(at: Instant, quiet: Duration) -> Self {
+        let (request, _) = mpsc::sync_channel(1);
+        let sample = Sample {
+            measured: Some(at),
+            quiet,
+            pending: false,
+        };
+        Self {
+            source: OnceLock::from(Source::Polled {
+                request,
+                sample: Arc::new(Mutex::new(sample)),
+            }),
+            wake: None,
+        }
+    }
 }
 
 #[test]
-fn trusts_the_system_when_it_reports_idle() {
-    let started = Instant::now();
-    let now = started + Duration::from_secs(100);
-    let idle_since = Arc::new(Mutex::new(None));
-    let system = Activity {
-        system: Some(Arc::clone(&idle_since)),
+fn only_a_recent_system_reading_can_report_idle() {
+    let at = Instant::now();
+    let idle = Duration::from_mins(12);
+    let activity = Activity::sampled(at, idle);
+    assert_eq!(activity.idle_for(at), idle);
+    assert_eq!(
+        activity.idle_for(at + Duration::from_mins(1)),
+        Duration::ZERO
+    );
+    assert_eq!(
+        Activity::default().idle_for(at + Duration::from_mins(20)),
+        Duration::ZERO
+    );
+}
+
+#[test]
+fn an_old_sample_never_ticks_over_the_idle_threshold_by_itself() {
+    let at = Instant::now();
+    let quiet = Duration::from_secs(59);
+    let activity = Activity::sampled(at, quiet);
+    assert_eq!(activity.idle_for(at + Duration::from_secs(3)), quiet);
+}
+
+#[test]
+fn polling_wakes_the_app_on_idle_and_resume_and_clears_failed_readings() {
+    let (send, values) = mpsc::channel();
+    let (wake, woke) = mpsc::channel();
+    let source = Source::poll(
+        move || values.recv().unwrap(),
+        Arc::new(move || wake.send(()).unwrap()),
+    );
+    let activity = Activity {
+        source: OnceLock::from(source),
+        wake: None,
     };
-    assert_eq!(system.last_activity(None, started, now), now);
-    let went_idle = started + Duration::from_secs(20);
-    *idle_since.lock().unwrap() = Some(went_idle);
-    assert_eq!(system.last_activity(Some(now), started, now), went_idle);
+    let idle = Duration::from_mins(11);
+    let recent = Duration::from_secs(1);
+    for reading in [Some(idle), Some(recent), Some(idle), None] {
+        send.send(reading).unwrap();
+        activity.idle_for(Instant::now() + Duration::from_secs(2));
+        woke.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            activity.idle_for(Instant::now()),
+            reading.unwrap_or_default()
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_counts_time_between_idle_and_resume_notifications() {
+    let since = Arc::new(Mutex::new(None));
+    let activity = Activity {
+        source: OnceLock::from(Source::Wayland(Arc::clone(&since))),
+        wake: None,
+    };
+    let at = Instant::now();
+    let now = at + Duration::from_mins(11);
+    assert_eq!(activity.idle_for(now), Duration::ZERO);
+    *since.lock().unwrap() = Some(at);
+    assert_eq!(activity.idle_for(now), Duration::from_mins(11));
+    *since.lock().unwrap() = None;
+    assert_eq!(activity.idle_for(now), Duration::ZERO);
 }

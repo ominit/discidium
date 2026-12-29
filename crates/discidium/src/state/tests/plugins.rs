@@ -153,6 +153,33 @@ fn dnd_idle_takes_over_the_status_and_gives_it_back() {
 }
 
 #[test]
+fn dnd_idle_follows_input_in_other_apps_without_touching_discidium() {
+    let mut h = in_general();
+    let status = |rt: &Runtime<State>| {
+        rt.state
+            .backend
+            .replay
+            .as_ref()
+            .unwrap()
+            .sent()
+            .into_iter()
+            .rev()
+            .find(|payload| payload["op"] == 3)
+            .map(|payload| payload["d"]["status"].clone())
+    };
+    h.change(|s| {
+        s.last_input = None;
+        s.backend.activity = Activity::sampled(Instant::now(), Duration::from_secs(3));
+    });
+    turn_on(&mut h, DND_IDLE);
+    h.frames_until(|rt| status(rt) == Some(json!("dnd")));
+    h.change(|s| s.backend.activity = Activity::sampled(Instant::now(), Duration::from_mins(11)));
+    h.frames_until(|rt| status(rt) == Some(json!("idle")));
+    h.change(|s| s.backend.activity = Activity::sampled(Instant::now(), Duration::from_secs(1)));
+    h.frames_until(|rt| status(rt) == Some(json!("dnd")));
+}
+
+#[test]
 fn links_are_cleaned_when_sending_only_if_turned_on() {
     let mut h = in_general();
     let rules = r#"{"providers": {"all": {"urlPattern": ".*", "rules": ["utm_source"]}}}"#;

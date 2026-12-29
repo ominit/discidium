@@ -107,14 +107,13 @@ impl State {
         if !connected || self.plugins.is_idle() {
             return;
         }
-        let now = Instant::now();
         let wait = self.plugins.tick(&Moment {
-            now,
             unix_ms: unix_ms(),
-            last_input: self
-                .backend
-                .activity
-                .last_activity(rune::last_input(), self.started, now),
+            idle_for: if self.plugins.status_setter().is_some() {
+                self.backend.activity.idle_for(Instant::now())
+            } else {
+                Duration::ZERO
+            },
         });
         if let Some(wait) = wait {
             tx.wake_after(wait);
