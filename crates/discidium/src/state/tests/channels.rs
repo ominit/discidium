@@ -9,6 +9,63 @@ fn channel(state: &State, id: u64) -> Option<discidium_core::model::Channel> {
     session.cache().channel(ChannelId::new(id)).cloned()
 }
 
+pub(super) fn long_names() -> (Harness, [&'static str; 3]) {
+    let mut recording = Recording::demo();
+    let channel = "community-discussions-about-upcoming-events-and-new-member-introductions";
+    let thread =
+        "Planning the parser rewrite and deciding which parts to ship before the next release";
+    let group = "Friday night games with the folks from the last tournament";
+    for entry in &mut recording.entries {
+        if let discidium_replay::Entry::GatewayReceived { payload } = entry
+            && payload["t"] == "READY"
+        {
+            let ready = &mut payload["d"];
+            ready["private_channels"][1]["name"] = json!(group);
+            ready["guilds"][0]["channels"][1]["name"] = json!(channel);
+            ready["guilds"][0]["threads"][0]["name"] = json!(thread);
+        }
+    }
+
+    let mut h = Harness::with(recording);
+    h.frames_until(connected);
+    (h, [group, channel, thread])
+}
+
+#[test]
+fn hovering_a_conversation_name_shows_the_full_name_only_when_cut() {
+    let (mut h, [group, channel, thread]) = long_names();
+    let check = |h: &mut Harness, parent: &str, name: &str, cut: bool| {
+        h.rt.frame(0.5);
+        let label = h
+            .rt
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.path.contains(parent) && el.text.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("missing {name} in {parent}"));
+        assert_eq!(label.text_cut, cut, "{parent}");
+        let [x, y, w, height] = label.visible;
+        h.rt.pointer_move(x + w / 2.0, y + height / 2.0);
+        for _ in 0..5 {
+            h.rt.frame(0.2);
+        }
+        assert_eq!(
+            h.rt.help_tooltip().map(|(text, _)| text),
+            cut.then_some(name),
+            "{parent}"
+        );
+    };
+    check(&mut h, "channel-5000/", "Ada", false);
+    check(&mut h, "channel-5100/", group, true);
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("msg-3005").is_some());
+    check(&mut h, "channel-2101/", channel, true);
+    check(&mut h, "channel-2110/", thread, true);
+    h.click("channel-2110");
+    h.frames_until(|rt| rt.find("msg-3102").is_some());
+    check(&mut h, "header-parent/", channel, true);
+    check(&mut h, "channel-title", thread, true);
+}
+
 #[test]
 fn a_private_channel_is_made_in_its_category_and_opened() {
     let mut h = in_server();

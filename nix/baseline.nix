@@ -65,6 +65,7 @@
       gst_all_1.gst-plugins-base
       libopus
       libpulseaudio
+      pipewire
       libx11
       libxcb
       libxcursor
@@ -95,7 +96,15 @@
 
     baseline.rust.tests.discidium-perf.perf = true;
 
-    baseline.rust.crates = {
+    baseline.rust.crates = let
+      pipewireInputs = {
+        nativeBuildInputs = [pkgs.pkg-config pkgs.rustPlatform.bindgenHook];
+        buildInputs = [pkgs.pipewire];
+      };
+    in {
+      libspa = pipewireInputs;
+      libspa-sys = pipewireInputs;
+      pipewire-sys = pipewireInputs;
       alsa-sys = {
         nativeBuildInputs = [pkgs.pkg-config];
         buildInputs = [pkgs.alsa-lib];

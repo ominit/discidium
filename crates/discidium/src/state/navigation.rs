@@ -153,6 +153,7 @@ impl State {
 
     pub fn open_context(&mut self, target: ContextTarget, spot: Spot) {
         if let Some(client) = self.client_mut() {
+            client.threads = None;
             client.context = Some(target);
             client.spot = spot;
         }
@@ -239,41 +240,6 @@ impl State {
     pub fn reload_history(&mut self) {
         if let Some(client) = self.client_mut() {
             client.load_open_channel();
-        }
-    }
-
-    pub fn open_lightbox(&mut self, message: MessageId, attachment: usize) {
-        let Some(client) = self.client_mut() else {
-            return;
-        };
-        let Some(item) = client
-            .message(message)
-            .and_then(|message| message.attachments.get(attachment))
-        else {
-            return;
-        };
-        let Some(image) = item.full.clone() else {
-            return;
-        };
-        let picture = Lightbox {
-            image,
-            preview: item.preview.as_ref().map(|preview| preview.url.clone()),
-            original: Some(item.url.clone()),
-            name: item.name.clone(),
-        };
-        self.open_picture(picture);
-    }
-
-    pub fn open_picture(&mut self, picture: Lightbox) {
-        if let Some(client) = self.client_mut() {
-            client.lightbox = Some(picture);
-            self.request_images();
-        }
-    }
-
-    pub fn close_lightbox(&mut self) {
-        if let Some(client) = self.client_mut() {
-            client.lightbox = None;
         }
     }
 
@@ -469,6 +435,12 @@ impl State {
         let Some(client) = self.client_mut() else {
             return false;
         };
+        if client.lightbox.is_some() {
+            if !std::mem::take(&mut client.image_view.menu) {
+                client.lightbox = None;
+            }
+            return true;
+        }
         if client.message_text.take().is_some() {
             return true;
         }
@@ -503,7 +475,7 @@ impl State {
         if client.group.take().is_some() {
             return true;
         }
-        if client.confirm.take().is_some() || client.lightbox.take().is_some() {
+        if client.confirm.take().is_some() {
             return true;
         }
         if client.dismiss_user_card() || std::mem::take(&mut client.managing_accounts) {
@@ -530,7 +502,7 @@ impl State {
         if client.menu.take().is_some() {
             return true;
         }
-        if client.dismiss_profile() {
+        if client.dismiss_profile() || client.threads.take().is_some() {
             return true;
         }
         if self.leave_full_screen() {
@@ -746,11 +718,26 @@ impl State {
     }
 
     pub fn reveal_channel(&mut self, channel: ChannelId) {
-        let known = |client: &ClientScreen| client.session.cache().channel(channel).is_some();
-        if !self.client().is_some_and(known) && self.behind.as_deref().is_some_and(known) {
+        self.select_channel(channel);
+        self.windows.activate(None);
+    }
+
+    pub(super) fn open_notification(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        activation: Option<String>,
+    ) {
+        let open = |client: &mut ClientScreen| {
+            client.session.id() == session && client.visit(channel).is_ok()
+        };
+        if !self.client_mut().is_some_and(open) {
+            if !self.behind.as_deref_mut().is_some_and(open) {
+                return;
+            }
             self.cancel_add_account();
         }
-        self.select_channel(channel);
-        rune_notify::bring_to_front();
+        self.show_chat();
+        self.windows.activate(activation);
     }
 }

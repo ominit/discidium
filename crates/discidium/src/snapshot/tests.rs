@@ -180,6 +180,13 @@ fn renders_markdown_and_embeds() {
 
 #[test]
 fn fits_previews_in_the_box() {
+    let fit_preview = |width: u32, height: u32| {
+        let item = media::media_preview(&serde_json::json!({
+            "url":"https://example.invalid/photo.jpg", "width":width, "height":height
+        }))
+        .unwrap();
+        (item.width, item.height)
+    };
     assert_eq!(fit_preview(200, 100), (200, 100));
     assert_eq!(fit_preview(1600, 900), (400, 225));
     assert_eq!(fit_preview(900, 1600), (168, 300));

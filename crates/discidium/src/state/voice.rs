@@ -241,8 +241,7 @@ impl State {
     }
 
     pub fn toggle_microphone(&mut self) {
-        self.change_settings(|settings| {
-            let voice = &mut settings.voice;
+        self.change_silence(|voice| {
             if voice.deafened {
                 voice.deafened = false;
                 voice.muted = false;
@@ -253,7 +252,15 @@ impl State {
     }
 
     pub fn toggle_deafen(&mut self) {
-        self.change_settings(|settings| settings.voice.deafened = !settings.voice.deafened);
+        self.change_silence(|voice| voice.deafened = !voice.deafened);
+    }
+
+    fn change_silence(&mut self, change: impl FnOnce(&mut VoiceSettings)) {
+        self.sync_windows();
+        let before = self.settings.voice.clone();
+        change(&mut self.settings.voice);
+        self.voice_settings_changed(&before);
+        self.backend.settings.save(&self.settings);
     }
 
     pub(super) fn voice_settings_changed(&mut self, before: &VoiceSettings) {

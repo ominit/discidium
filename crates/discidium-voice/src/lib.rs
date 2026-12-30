@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 pub use video::{Ask, Camera, Codec, Encoded, Turn};
 
 pub const SAMPLE_RATE: u32 = 48_000;
+pub const MAX_VIDEO_BITRATE: u32 = 2_000_000;
 pub const SILENCE: [u8; 3] = [0xF8, 0xFF, 0xFE];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +60,7 @@ pub struct Frame {
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
+    pub fps: u32,
     pub time: u32,
     pub keyframe: bool,
     pub data: Vec<u8>,

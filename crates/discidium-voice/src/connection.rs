@@ -94,7 +94,7 @@ struct Call<'a> {
     wants: Option<Wants>,
     video: &'a Outgoing,
     vp8: bool,
-    publishing: Option<(u32, u32)>,
+    publishing: Option<(u32, u32, u32)>,
 }
 
 pub async fn run(
@@ -412,9 +412,9 @@ impl<'a> Call<'a> {
     }
 
     async fn publish(&mut self, frame: VideoFrame) {
-        let size = (frame.width, frame.height);
-        if self.publishing != Some(size) {
-            self.publishing = Some(size);
+        let format = (frame.width, frame.height, frame.fps);
+        if self.publishing != Some(format) {
+            self.publishing = Some(format);
             self.announce_video().await;
         }
         if !self.dave.is_ready() {
@@ -445,8 +445,8 @@ impl<'a> Call<'a> {
         }
         let stream = self.peer.assignment();
         let message = match (stream, self.publishing) {
-            (Some(stream), Some((width, height))) => {
-                signal::camera(stream, self.config.purpose, width, height)
+            (Some(stream), Some((width, height, fps))) => {
+                signal::camera(stream, self.config.purpose, width, height, fps)
             }
             _ => signal::no_camera(self.peer.ssrc()),
         };

@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use discidium_outside::Warning;
 use discidium_update::{Exit, Status};
 use tokio::task::JoinHandle;
@@ -19,12 +22,40 @@ struct Checked {
     plugins: Vec<(String, u64)>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Service {
+    updates: Rc<RefCell<Updates>>,
+    windows: Arc<Mutex<BTreeMap<u64, Wake>>>,
+}
+
+impl Service {
+    pub fn start(dir: &std::path::Path) -> Option<Self> {
+        let windows = Arc::new(Mutex::new(BTreeMap::<u64, Wake>::new()));
+        let targets = Arc::clone(&windows);
+        let updates = Updates::start(
+            dir,
+            Arc::new(move || {
+                for wake in targets
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .values()
+                {
+                    wake();
+                }
+            }),
+        )?;
+        Some(Self {
+            updates: Rc::new(RefCell::new(updates)),
+            windows,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Updating {
-    updates: Option<Updates>,
+    pub(super) service: Option<Service>,
     pub status: Status,
     pub menu: Popover,
-    pub(super) restarting: bool,
     checked: Option<Checked>,
     check: Option<Check>,
     checks: u64,
@@ -32,58 +63,55 @@ pub struct Updating {
 }
 
 impl Updating {
-    pub fn new(updates: Option<Updates>) -> Self {
+    pub(super) fn new(service: Option<Service>, id: u64, wake: &Wake) -> Self {
+        if let Some(service) = &service {
+            service
+                .windows
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id, Arc::clone(wake));
+        }
         Self {
-            updates,
+            service,
             ..Self::default()
         }
     }
 
-    pub fn quitting(&mut self) {
+    pub fn closing(&mut self, id: u64) {
         self.check = None;
-        if let Some(updates) = &mut self.updates
-            && !rune::session_ending()
-        {
-            updates.quitting();
+        let Some(service) = &self.service else {
+            return;
+        };
+        let mut windows = service
+            .windows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        windows.remove(&id);
+        let last = windows.is_empty();
+        drop(windows);
+        if !last {
+            self.service = None;
+        } else if !rune::session_ending() {
+            service.updates.borrow_mut().quitting();
         }
     }
 
     pub fn finish_quitting(&mut self) {
-        if let Some(updates) = &mut self.updates {
-            updates.finish_quitting();
+        if let Some(service) = &self.service {
+            service.updates.borrow_mut().finish_quitting();
         }
     }
 
     pub fn focus(&mut self, focused: bool) {
-        if let Some(updates) = &mut self.updates {
-            updates.focus(focused);
+        if let Some(service) = &self.service {
+            service.updates.borrow_mut().focus(focused);
         }
     }
 
     fn install(&mut self) {
         self.check = None;
-        if let Some(updates) = &mut self.updates {
-            updates.install();
-        }
-    }
-
-    pub(super) fn poll(&mut self, tx: &mut Tx) -> bool {
-        let Some(updates) = &mut self.updates else {
-            return false;
-        };
-        let exit = updates.poll();
-        let status = updates.status();
-        if let Some(exit) = exit {
-            self.restart(exit, tx);
-        }
-        self.show(status)
-    }
-
-    pub(super) fn restart(&mut self, exit: Exit, tx: &mut Tx) {
-        self.restarting = true;
-        match exit {
-            Exit::Relaunch => tx.relaunch(),
-            Exit::Quit => tx.quit(),
+        if let Some(service) = &self.service {
+            service.updates.borrow_mut().install();
         }
     }
 
@@ -106,6 +134,28 @@ impl Updating {
 }
 
 impl State {
+    pub(super) fn poll_updates(&mut self, tx: &mut Tx) -> bool {
+        let Some(service) = &self.updating.service else {
+            return false;
+        };
+        let mut updates = service.updates.borrow_mut();
+        let exit = updates.poll();
+        let status = updates.status();
+        drop(updates);
+        if let Some(exit) = exit {
+            self.restart(exit, tx);
+        }
+        self.updating.show(status)
+    }
+
+    pub(super) fn restart(&mut self, exit: Exit, tx: &mut Tx) {
+        self.stores.calls.borrow_mut().begin_restart();
+        match exit {
+            Exit::Relaunch => tx.relaunch(),
+            Exit::Quit => tx.quit(),
+        }
+    }
+
     pub(super) fn check_plugins_ahead(&mut self) {
         let Status::Ready { version, .. } = &self.updating.status else {
             return;
@@ -134,7 +184,10 @@ impl State {
         updating.plugin_warnings.clear();
         updating.check = None;
         updating.checks += 1;
-        let next = updating.updates.as_ref().and_then(Updates::next_version);
+        let next = updating
+            .service
+            .as_ref()
+            .and_then(|service| service.updates.borrow().next_version());
         let Some(next) = next.filter(|_| !folders.is_empty()) else {
             return;
         };

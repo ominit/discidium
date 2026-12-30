@@ -114,7 +114,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .fill(p.rail)
             .child(controls::spinner(28.0, p))
             .child(text("Starting").font(BODY).color(p.muted)),
-        Screen::Login(form) => login::view(form, s.can_use_password(), updating::card(s, p), p),
+        Screen::Login(form) => login::view(
+            form,
+            s.can_use_password(),
+            s.has_other_accounts(),
+            updating::card(s, p),
+            p,
+        ),
         Screen::Client(client) => {
             let from = client.profile.as_ref().map(|open| &open.from);
             let mentioned = matches!(from, Some(Origin::MessageBox(_)));
@@ -152,7 +158,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(private_call::incoming(s, p))
         .children(devices::open(s, p))
         .children(field_menu::view(s, p))
-        .children(broadcast::view(s, p))
+        .children(broadcast::view(
+            s,
+            p,
+            cx.layout_size(ROOT).map_or(480.0, |[_, height]| height),
+        ))
 }
 
 fn window_width(cx: &Cx<State>) -> f32 {
@@ -177,9 +187,14 @@ fn screen(
         None => {
             let available = width - sidebar::width(s, width) - rail::WIDTH;
             let (left, right) = result_panels(s, client, available, p);
+            let threads = client
+                .threads
+                .as_ref()
+                .filter(|list| left.is_none() || list.all);
             root.child(sidebar::view(s, client, width, left, p))
                 .child(main_pane(s, client, available, right, p))
                 .child(sidebar::grip(s, width, p))
+                .children(threads.map(|list| sidebar::threads::view(list, &s.images, p)))
                 .children(voice_panel::ping(s, cx, p))
         }
     };
@@ -237,7 +252,7 @@ fn screen(
         client
             .lightbox
             .as_ref()
-            .map(|open| lightbox::view(open, &s.images, p)),
+            .map(|open| lightbox::view(open, &client.image_view, &s.images, cx, p)),
     )
     .children(updating::view(s, p))
 }

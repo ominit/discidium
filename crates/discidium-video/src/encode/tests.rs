@@ -2,8 +2,8 @@ use discidium_model::UserId;
 use discidium_voice::{Codec, Encoded};
 
 use super::*;
-use crate::Matrix;
 use crate::decode::Decoder;
+use crate::{FrameRate, Matrix};
 
 fn solid(width: u32, height: u32) -> Picture {
     let pixels = usize::try_from(width * height).unwrap();
@@ -84,9 +84,10 @@ fn cropping_odd_edges_keeps_the_nv12_row_strides() {
 
 #[test]
 fn large_sources_fit_within_720p_without_stretching() {
-    assert_eq!(size(1920, 1080), (1280, 720));
-    assert_eq!(size(1080, 1920), (720, 1280));
-    assert_eq!(size(1024, 1024), (720, 720));
+    let resolution = Resolution::default();
+    assert_eq!(size(1920, 1080, resolution), (1280, 720));
+    assert_eq!(size(1080, 1920, resolution), (720, 1280));
+    assert_eq!(size(1024, 1024, resolution), (720, 720));
     let mut source = solid(2560, 64);
     for y in source.planes[0].iter_mut().step_by(2) {
         *y = 168;
@@ -95,9 +96,70 @@ fn large_sources_fit_within_720p_without_stretching() {
         .encode(&source, 0, false)
         .unwrap()
         .unwrap();
+    assert_eq!(frame.fps, 15);
     let picture = decode(&mut Decoder::default(), frame);
     assert_eq!((picture.width, picture.height), (1280, 32));
     assert!(picture.planes[0].iter().all(|y| y.abs_diff(128) < 5));
+}
+
+#[test]
+fn presets_preserve_orientation_and_aspect_without_upscaling() {
+    for (resolution, long, short) in [
+        (Resolution::P480, 854, 480),
+        (Resolution::P720, 1280, 720),
+        (Resolution::P1080, 1920, 1080),
+        (Resolution::P1440, 2560, 1440),
+        (Resolution::Source, 4096, 2304),
+    ] {
+        assert_eq!(size(7680, 4320, resolution), (long, short));
+        assert_eq!(size(4320, 7680, resolution), (short, long));
+        assert_eq!(size(4096, 3072, resolution), (short * 4 / 3, short));
+        assert_eq!(size(320, 180, resolution), (320, 180));
+    }
+}
+
+#[test]
+fn source_keeps_native_dimensions_within_the_decoder_and_vp8_limits() {
+    for (width, height) in [(4096, 2304), (3072, 3072), (5120, 1440), (16_382, 576)] {
+        assert_eq!(size(width, height, Resolution::Source), (width, height));
+        assert_eq!(size(height, width, Resolution::Source), (height, width));
+    }
+    assert_eq!(size(3074, 3074, Resolution::Source), (2304, 2304));
+    assert_eq!(size(16_384, 576, Resolution::Source), (4096, 144));
+    assert_eq!(size(576, 16_384, Resolution::Source), (144, 4096));
+}
+
+#[test]
+fn screen_quality_controls_vp8_and_the_announced_format() {
+    assert_eq!(Quality::default().resolution, Resolution::P720);
+    assert_eq!(Quality::default().frame_rate, FrameRate::Fps15);
+    let source = solid(3201, 41);
+    for (resolution, dimensions) in [
+        (Resolution::P480, (854, 10)),
+        (Resolution::P720, (1280, 16)),
+        (Resolution::P1080, (1920, 24)),
+        (Resolution::P1440, (2560, 32)),
+        (Resolution::Source, (3200, 40)),
+    ] {
+        for (frame_rate, fps) in [
+            (FrameRate::Fps15, 15),
+            (FrameRate::Fps30, 30),
+            (FrameRate::Fps60, 60),
+        ] {
+            let mut encoder = Encoder::screen(Quality {
+                resolution,
+                frame_rate,
+            });
+            let frame = encoder.encode(&source, 0, false).unwrap().unwrap();
+            assert_eq!((frame.width, frame.height), dimensions);
+            assert_eq!(frame.fps, fps);
+            let config = encoder.vp8.as_ref().unwrap().config();
+            assert_eq!(config.fps, fps);
+            assert!(config.bitrate_bps <= 2_000_000);
+            assert_eq!(config.max_bitrate_bps, 2_000_000);
+            decode(&mut Decoder::default(), frame);
+        }
+    }
 }
 
 #[test]

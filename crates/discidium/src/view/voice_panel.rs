@@ -198,6 +198,7 @@ fn notice(words: &str, ink: Color, most_lines: usize) -> El {
 }
 
 fn watching(name: &str, pinned: bool, p: &Palette) -> El {
+    let label = format!("Watching {name}");
     row()
         .key("watching-strip")
         .w_full()
@@ -207,10 +208,11 @@ fn watching(name: &str, pinned: bool, p: &Palette) -> El {
         .center_y()
         .child(icon(&icons::DESKTOP, 14.0).color(p.muted))
         .child(
-            text(format!("Watching {name}"))
+            text(label.as_str())
                 .font(SMALL_STRONG)
                 .color(p.text)
                 .truncate()
+                .help_when_truncated(label)
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
@@ -319,24 +321,34 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                 row()
                     .key("call-line")
                     .w_full()
-                    .gap(8.0)
+                    .gap(6.0)
                     .center_y()
                     .child(signal(&call, pinned, p))
                     .child(words(s, &call, &place, p))
-                    .child(noise(suppressing, p).modal_exempt(pinned))
                     .child(
-                        super::controls::bare_button("leave-call", "Leave the call", TOOL, p)
-                            .help_above()
-                            .modal_exempt(pinned)
-                            .child(hung_up(20.0, p.muted).group_color(p.heading))
-                            .on_press(|s: &mut State| s.leave_voice()),
+                        row()
+                            .center_y()
+                            .gap(2.0)
+                            .children(super::broadcast::buttons(s, false, pinned, p))
+                            .child(noise(suppressing, p).modal_exempt(pinned))
+                            .child(
+                                super::controls::bare_button(
+                                    "leave-call",
+                                    "Leave the call",
+                                    TOOL,
+                                    p,
+                                )
+                                .help_above()
+                                .modal_exempt(pinned)
+                                .child(hung_up(20.0, p.muted).group_color(p.heading))
+                                .on_press(|s: &mut State| s.leave_voice()),
+                            ),
                     ),
             )
             .children(
                 talk.as_deref()
                     .map(|label| talk_button(s, label, pinned, p).w_full().mt(6.0)),
             )
-            .children(super::broadcast::buttons(s, false, pinned, p))
             .children(stream.as_deref().map(|name| watching(name, pinned, p)))
     };
     Some(memo("call-strip", version, build))

@@ -31,3 +31,21 @@ fn encodes_twenty_milliseconds_of_stereo_without_a_speech_gate() {
     }
     assert!(left > 1.0 && left > right * 10.0);
 }
+
+#[test]
+fn media_adds_to_the_selected_apps_without_clipping_or_replacing_them() {
+    let (mut write, mut feed) = MediaFeed::new();
+    let mut samples = [-0.25; StreamEncoder::SAMPLES];
+    samples[0] = 0.8;
+    let block = [0.5; BLOCK * 2];
+    write.push_entire_slice(&block).unwrap();
+    assert!(!feed.mix(&mut samples));
+    write.push_entire_slice(&block).unwrap();
+    assert!(feed.mix(&mut samples));
+    assert!((samples[0] - 1.0).abs() < f32::EPSILON);
+    assert!(
+        samples[1..]
+            .iter()
+            .all(|v| (*v - 0.25).abs() < f32::EPSILON)
+    );
+}

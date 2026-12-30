@@ -29,6 +29,7 @@ pub type Tell = Arc<dyn Fn(PluginAsk) + Send + Sync>;
 pub struct Saved {
     pub on: bool,
     pub hold: bool,
+    pub status_paused: bool,
     pub values: BTreeMap<String, Value>,
 }
 
@@ -263,7 +264,7 @@ impl Plugins {
         };
         let empty = Saved::default();
         let saved = saved.get(&entry.id).unwrap_or(&empty);
-        if !saved.on {
+        if !saved.on || (saved.status_paused && entry.plugin.sets_status()) {
             entry.stopped = false;
             entry.problem = None;
             entry.stop();
@@ -429,6 +430,17 @@ impl Plugins {
         }
     }
 
+    pub fn status_options<'a>(
+        &'a self,
+        saved: &'a SavedPlugins,
+    ) -> impl Iterator<Item = &'a Entry> {
+        self.entries.iter().filter(|entry| {
+            !entry.stopped
+                && entry.plugin.sets_status()
+                && saved.get(&entry.id).is_some_and(|plugin| plugin.on)
+        })
+    }
+
     pub fn status_setter(&self) -> Option<&str> {
         self.running()
             .find(|entry| entry.plugin.sets_status())
@@ -449,6 +461,11 @@ impl Plugins {
         self.running()
             .filter_map(|entry| Some((entry.id.as_str(), entry.plugin.draw(slot)?)))
             .collect()
+    }
+
+    pub fn players(&self) -> impl Iterator<Item = (u64, &dyn discidium_plugin::music::Controller)> {
+        self.running()
+            .filter_map(|entry| Some((entry.running.as_ref()?.0, entry.plugin.player()?)))
     }
 
     pub fn press(&self, id: &str, button: &str) {

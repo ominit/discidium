@@ -1,9 +1,22 @@
+use std::borrow::Cow;
+
 use discidium_core::model::{ChannelId, MessageId, RoleId, Status, UserId};
 
 use jiff::Timestamp;
 
 use crate::clock::{Tag, Today};
 use crate::markdown::Style;
+
+pub fn lowercase(name: &str) -> Cow<'_, str> {
+    if name
+        .bytes()
+        .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+    {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(name.to_lowercase())
+    }
+}
 
 pub const fn status_label(status: Status) -> &'static str {
     match status {

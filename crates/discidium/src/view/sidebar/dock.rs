@@ -1,7 +1,7 @@
 use discidium_core::ConnectionState;
 use rune::{Cursor, El, Icon, col, row, text};
 
-use super::PANEL;
+use super::{PANEL, music};
 use crate::icons;
 use crate::palette::{ENTRY, Palette, SMALL_STRONG, TIME};
 use crate::snapshot::Playing;
@@ -23,6 +23,7 @@ pub(super) fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
             .border(1.0, p.separator)
             .children(game_strip(s, p))
             .children(voice_panel::view(s, p))
+            .children(music::view(s, p))
             .child(user_panel(s, client, p).key("panel-line")),
     )
 }
@@ -57,8 +58,7 @@ fn game_strip(s: &State, p: &Palette) -> Option<El> {
                             .label(format!("Playing {}", game.name))
                             .font(ENTRY)
                             .color(p.heading)
-                            .truncate()
-                            .help_when_truncated(game.name.clone()),
+                            .truncate(),
                     )
                     .child(text(status).font(TIME).color(p.muted).truncate()),
             )

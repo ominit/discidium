@@ -95,6 +95,8 @@ pub struct SessionInfo {
     pub status: Status,
     #[serde(default, deserialize_with = "crate::lenient::option")]
     pub client_info: Option<ClientInfo>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub activities: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -251,8 +253,8 @@ pub struct ThreadListSync {
     pub channel_ids: Option<Vec<ChannelId>>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub threads: Vec<Channel>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
-    pub members: Vec<ThreadMember>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub members: Option<Vec<ThreadMember>>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     pub most_recent_messages: Vec<Message>,
 }
@@ -292,12 +294,29 @@ pub struct GuildStickersUpdate {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ThreadParticipant {
+    pub user_id: UserId,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub member: Option<Member>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    pub presence: Option<PartialPresence>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ThreadMemberListUpdate {
+    pub guild_id: GuildId,
+    pub thread_id: ChannelId,
+    #[serde(deserialize_with = "crate::lenient::vec")]
+    pub members: Vec<ThreadParticipant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ThreadMembersUpdate {
     pub id: ChannelId,
     #[serde(default)]
     pub guild_id: Option<GuildId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
-    pub added_members: Vec<ThreadMember>,
+    pub added_members: Vec<ThreadParticipant>,
     #[serde(default)]
     pub removed_member_ids: Vec<UserId>,
 }
@@ -328,6 +347,7 @@ pub enum Event {
     ThreadDelete(Box<Channel>),
     ThreadListSync(Box<ThreadListSync>),
     ThreadMemberUpdate(ThreadMember),
+    ThreadMemberListUpdate(Box<ThreadMemberListUpdate>),
     ThreadMembersUpdate(Box<ThreadMembersUpdate>),
     UserSettingsProtoUpdate(Box<SettingsProtoUpdate>),
     GuildEmojisUpdate(Box<GuildEmojisUpdate>),
@@ -400,6 +420,9 @@ impl Event {
             "THREAD_DELETE" => Self::ThreadDelete(serde_json::from_str(json)?),
             "THREAD_LIST_SYNC" => Self::ThreadListSync(serde_json::from_str(json)?),
             "THREAD_MEMBER_UPDATE" => Self::ThreadMemberUpdate(serde_json::from_str(json)?),
+            "THREAD_MEMBER_LIST_UPDATE" => {
+                Self::ThreadMemberListUpdate(serde_json::from_str(json)?)
+            }
             "THREAD_MEMBERS_UPDATE" => Self::ThreadMembersUpdate(serde_json::from_str(json)?),
             "GUILD_EMOJIS_UPDATE" => Self::GuildEmojisUpdate(serde_json::from_str(json)?),
             "GUILD_STICKERS_UPDATE" => Self::GuildStickersUpdate(serde_json::from_str(json)?),
@@ -492,6 +515,7 @@ impl Event {
             Self::ThreadDelete(_) => "THREAD_DELETE",
             Self::ThreadListSync(_) => "THREAD_LIST_SYNC",
             Self::ThreadMemberUpdate(_) => "THREAD_MEMBER_UPDATE",
+            Self::ThreadMemberListUpdate(_) => "THREAD_MEMBER_LIST_UPDATE",
             Self::ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
             Self::UserSettingsProtoUpdate(_) => "USER_SETTINGS_PROTO_UPDATE",
             Self::GuildEmojisUpdate(_) => "GUILD_EMOJIS_UPDATE",

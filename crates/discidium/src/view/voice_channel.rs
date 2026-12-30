@@ -168,6 +168,7 @@ fn chat(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette) ->
                 .font(TITLE)
                 .color(p.heading)
                 .truncate()
+                .help_when_truncated(channel.title.clone())
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),

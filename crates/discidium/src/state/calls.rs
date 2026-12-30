@@ -155,7 +155,7 @@ impl State {
             return;
         }
         for new in incoming.iter().filter(|call| lacks(before, &call.notice)) {
-            notify::post(notify::incoming(new));
+            notify::post(notify::incoming(new), self.windows.id, new.session);
         }
     }
 

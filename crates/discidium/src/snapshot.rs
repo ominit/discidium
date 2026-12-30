@@ -364,7 +364,7 @@ impl Snapshot {
             return self
                 .friends
                 .iter()
-                .any(|friend| friend.playing.is_some())
+                .any(|friend| !friend.playing.is_empty())
                 .then_some(MINUTE);
         };
         if channel.relative_times.is_empty() {
@@ -523,11 +523,13 @@ fn assemble(
     let channel = selected
         .and_then(|id| cache.channel(id))
         .map(|channel| channel_view(cache, channel, now, today, unread_from, show_blocked, rows));
-    let members = match place {
-        Place::Guild(guild) => member_rows(cache, guild),
-        Place::Home => MemberRows::default(),
+    let (members, member_counts) = match place {
+        Place::Guild(guild) => {
+            let (items, counts) = cache.member_panel(guild, selected);
+            (member_rows(cache, guild, items), counts)
+        }
+        Place::Home => (MemberRows::default(), None),
     };
-    let member_counts = guild_of.and_then(|guild| cache.member_counts(guild));
     let direct: Vec<DirectItem> = cache
         .private_channels()
         .into_iter()
@@ -572,7 +574,7 @@ fn listed_channels(
     now_ms: u64,
 ) -> impl Iterator<Item = discidium_core::ChannelEntry<'_>> {
     cache
-        .channel_entries(guild)
+        .channel_entries_with_selection(guild, selected)
         .into_iter()
         .filter(move |entry| {
             let channel = entry.channel;
@@ -842,14 +844,13 @@ mod tail;
 #[cfg(test)]
 mod tests;
 
-pub use activity::{Doing, Playing, StatusLine, activity_line, playing};
+pub(crate) use activity::listening;
+pub use activity::{Doing, Playing, StatusLine, activity_line};
 pub use calls::{CallAction, CallMark, CallView};
 pub use components::{
     ButtonItem, ButtonTarget, ButtonTone, ComponentItem, PollAnswerItem, PollItem, votes,
 };
 use components::{component_items, deactivate, poll_item};
-#[cfg(test)]
-use media::fit_preview;
 pub use media::{AttachmentItem, EmbedItem, Lightbox, Preview, SoundItem};
 use media::{attachment_item, embed_item};
 use members::member_rows;

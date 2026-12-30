@@ -1,10 +1,10 @@
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use discidium_core::model::{Channel, ChannelId, MessageId, UserId};
 use discidium_core::{Cache, PeopleSearch, Session};
 use rune::TextEdit;
 
+use crate::format::lowercase;
 use crate::snapshot::{ChannelLook, channel_look};
 
 const LIMIT: usize = 8;
@@ -138,14 +138,7 @@ fn rank(names: &[&str], query: &str) -> Option<u8> {
     names
         .iter()
         .filter_map(|name| {
-            let name = if name
-                .bytes()
-                .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
-            {
-                Cow::Borrowed(*name)
-            } else {
-                Cow::Owned(name.to_lowercase())
-            };
+            let name = lowercase(name);
             if name == query {
                 Some(0)
             } else if name.starts_with(query) {
@@ -168,11 +161,7 @@ fn conversations(cache: &Cache, private: &[&Channel], query: &str) -> Vec<Ranked
         .enumerate()
         .filter_map(|(order, channel)| {
             let label = cache.channel_label(channel);
-            let recipients = cache.recipients(channel);
-            let only = match recipients.as_slice() {
-                [only] => Some(*only),
-                _ => None,
-            };
+            let only = cache.only_recipient(channel);
             let username = only.map_or("", |user| user.username.as_str());
             let rank = rank(&[&label, username], query)?;
             let hit = Hit {
@@ -192,10 +181,7 @@ fn people(cache: &Cache, private: &[&Channel], query: &str, most: usize) -> Vec<
     let talking: BTreeSet<UserId> = private
         .iter()
         .copied()
-        .filter_map(|channel| match cache.recipients(channel).as_slice() {
-            [only] => Some(only.id),
-            _ => None,
-        })
+        .filter_map(|channel| cache.only_recipient(channel).map(|only| only.id))
         .collect();
     let mut found = BTreeMap::new();
     for (user, nick) in cache.people() {

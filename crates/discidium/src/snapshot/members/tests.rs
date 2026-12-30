@@ -17,7 +17,8 @@ fn rows(group: &str, index: usize, id: &str, nick: &str) -> MemberRows {
     });
     let update = serde_json::from_value(update).unwrap();
     cache.apply(&Event::MemberListUpdate(update));
-    member_rows(&cache, GuildId::new(100))
+    let guild = GuildId::new(100);
+    member_rows(&cache, guild, cache.member_rows(guild))
 }
 
 #[test]

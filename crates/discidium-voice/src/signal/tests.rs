@@ -12,17 +12,21 @@ fn announces_the_negotiated_video_stream() {
     let Signal::Ready(Some(stream)) = ready.signal else {
         unreachable!()
     };
-    for (purpose, kind, speaking_flag) in
-        [(Purpose::Call, "video", 1), (Purpose::Stream, "screen", 2)]
-    {
-        let sent: Value = serde_json::from_str(&camera(&stream, purpose, 640, 360)).unwrap();
+    for (purpose, kind, speaking_flag, width, height, fps) in [
+        (Purpose::Call, "video", 1, 640, 360, 15),
+        (Purpose::Stream, "screen", 2, 1280, 720, 15),
+        (Purpose::Stream, "screen", 2, 1920, 1080, 30),
+        (Purpose::Stream, "screen", 2, 2560, 1440, 60),
+    ] {
+        let sent: Value =
+            serde_json::from_str(&camera(&stream, purpose, width, height, fps)).unwrap();
         assert_eq!(
             sent,
             json!({"op":12,"d":{
                 "audio_ssrc":41, "video_ssrc":1007, "rtx_ssrc":2048,
                 "streams":[{"ssrc":1007,"rtx_ssrc":2048,"quality":100,"rid":"100",
-                    "type":kind,"active":true,"max_bitrate":2_000_000,"max_framerate":15,
-                    "max_resolution":{"type":"fixed","width":640,"height":360}
+                    "type":kind,"active":true,"max_bitrate":2_000_000,"max_framerate":fps,
+                    "max_resolution":{"type":"fixed","width":width,"height":height}
                 }]
             }})
         );

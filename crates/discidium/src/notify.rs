@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::sync::mpsc::{Sender, channel};
 
-use discidium_core::Cache;
 use discidium_core::model::Message;
+use discidium_core::{Cache, SessionId};
 use rune_notify::{Click, Notification};
 
 use crate::clock::Today;
@@ -90,7 +91,13 @@ pub fn withdraw(id: String) {
     let _ = DELIVERY.send(Delivery::Withdraw(id));
 }
 
-pub fn post(notification: Notification) {
+static INSTANCE: LazyLock<String> = LazyLock::new(|| fastrand::u128(..).to_string());
+
+pub fn post(notification: Notification, window: u64, session: SessionId) {
+    let notification = notification
+        .info("instance", INSTANCE.clone())
+        .info("window", window.to_string())
+        .info("session", session.to_string());
     let _ = DELIVERY.send(Delivery::Post(Box::new(notification)));
 }
 
@@ -99,7 +106,13 @@ pub fn clicked(click: Click) -> Option<Inbox> {
         Some(ACCEPT) => CallAction::Accept,
         Some(DECLINE) => CallAction::Decline,
         Some(_) => return None,
-        None => return Some(Inbox::OpenChannel(click.get("channel")?.parse().ok()?)),
+        None => {
+            return Some(Inbox::OpenChannel {
+                session: click.get("session")?.parse().ok()?,
+                channel: click.get("channel")?.parse().ok()?,
+                activation: click.activation_token().map(str::to_owned),
+            });
+        }
     };
     Some(Inbox::CallAction {
         notice: click.id,
@@ -107,14 +120,19 @@ pub fn clicked(click: Click) -> Option<Inbox> {
     })
 }
 
-pub fn on_click(inbox: Sender<Inbox>, wake: Wake) {
-    rune_notify::on_click(move |click| {
-        if let Some(message) = clicked(click)
-            && inbox.send(message).is_ok()
-        {
-            wake();
-        }
-    });
+fn route(destinations: &BTreeMap<u64, (Sender<Inbox>, Wake)>, click: Click) {
+    if click.get("instance") == Some(INSTANCE.as_str())
+        && let Some(window) = click.get("window").and_then(|value| value.parse().ok())
+        && let Some((inbox, wake)) = destinations.get(&window)
+        && let Some(message) = clicked(click)
+        && inbox.send(message).is_ok()
+    {
+        wake();
+    }
+}
+
+pub fn on_click(destinations: BTreeMap<u64, (Sender<Inbox>, Wake)>) {
+    rune_notify::on_click(move |click| route(&destinations, click));
 }
 
 #[cfg(test)]

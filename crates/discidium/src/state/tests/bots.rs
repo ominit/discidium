@@ -71,6 +71,27 @@ fn a_bot_that_cannot_see_members_says_why() {
 }
 
 #[test]
+fn bot_threads_keep_the_intent_based_member_list() {
+    let data = tempfile::tempdir().unwrap();
+    let mut h = bot(data.path());
+    h.click("guild-2000");
+    h.frames_until(|rt| rt.find("channel-2110").is_some());
+    h.click("channel-2110");
+    h.frames_until(|rt| rt.find("msg-3102").is_some());
+    assert!(
+        h.texts()
+            .iter()
+            .any(|text| text.contains("Server Members Intent"))
+    );
+    assert!(
+        !servers::fake(h.state())
+            .sent()
+            .iter()
+            .any(|payload| payload["op"] == 37)
+    );
+}
+
+#[test]
 fn a_bot_finds_someone_by_name_and_opens_their_dm() {
     let data = tempfile::tempdir().unwrap();
     let mut h = bot(data.path());

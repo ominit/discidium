@@ -1,5 +1,6 @@
 use discidium_core::model::ChannelId;
 use discidium_replay::Recording;
+use serde_json::json;
 
 use super::*;
 use crate::demo;
@@ -40,6 +41,22 @@ fn suggests_people_and_channels() {
     assert!(labels("@", 2101).len() > 3);
     assert_eq!(labels("@ad", 5000), ["@Ada"]);
     assert!(labels("#", 5000).is_empty());
+}
+
+#[test]
+fn mention_limit_keeps_the_best_matches_and_preserves_ties() {
+    let mut recipients: Vec<_> = (1..=8)
+        .map(|id| json!({"id": id.to_string(), "username": format!("name{id}"), "global_name": "Renée"}))
+        .collect();
+    recipients.push(json!({"id": "9", "username": "née", "global_name": "Zoe"}));
+    recipients.push(json!({"id": "10", "username": "ten", "global_name": "NÉE"}));
+    let channel = serde_json::from_value(json!({
+        "id": "50", "type": 3, "recipients": recipients
+    }))
+    .unwrap();
+    let result = complete(&Cache::default(), &channel, &typed("@Née")).unwrap();
+    let ids: Vec<_> = result.items.iter().map(|item| item.seed).collect();
+    assert_eq!(ids, [10, 9, 1, 2, 3, 4, 5, 6]);
 }
 
 #[test]

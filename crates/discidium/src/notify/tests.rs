@@ -71,12 +71,52 @@ fn a_call_message_is_not_announced_twice() {
 fn only_a_body_click_opens_the_channel() {
     let mut click = Click {
         id: "call-1".into(),
-        info: vec![("channel".into(), "5000".into())],
+        info: vec![
+            ("channel".into(), "5000".into()),
+            ("session".into(), "7".into()),
+            ("rune.activation_token".into(), "focus".into()),
+        ],
     };
     assert!(matches!(
         clicked(click.clone()),
-        Some(Inbox::OpenChannel(id)) if id.get() == 5000
+        Some(Inbox::OpenChannel { session: 7, channel, activation })
+            if channel.get() == 5000 && activation.as_deref() == Some("focus")
     ));
     click.info.push(("rune.action".into(), "unknown".into()));
     assert!(clicked(click).is_none());
+}
+
+#[test]
+fn notification_clicks_require_the_original_instance_window_and_session() {
+    let (first, primary) = channel();
+    let (second, other) = channel();
+    let wake: Wake = std::sync::Arc::new(|| {});
+    let destinations = BTreeMap::from([(0, (first, wake.clone())), (1, (second, wake))]);
+    let mut click = Click {
+        id: "9000".into(),
+        info: vec![("channel".into(), "5000".into())],
+    };
+    route(&destinations, click.clone());
+    click.info.push(("instance".into(), INSTANCE.clone()));
+    click.info.push(("window".into(), "1".into()));
+    route(&destinations, click.clone());
+    click.info.push(("session".into(), "7".into()));
+    for (key, value) in [
+        ("instance", "previous"),
+        ("window", "invalid"),
+        ("window", "2"),
+        ("session", "invalid"),
+    ] {
+        let mut stale = click.clone();
+        stale.info.iter_mut().find(|(k, _)| k == key).unwrap().1 = value.into();
+        route(&destinations, stale);
+    }
+    assert!(primary.try_recv().is_err());
+    assert!(other.try_recv().is_err());
+    route(&destinations, click);
+    assert!(matches!(
+        other.try_recv(),
+        Ok(Inbox::OpenChannel { session: 7, .. })
+    ));
+    assert!(primary.try_recv().is_err());
 }

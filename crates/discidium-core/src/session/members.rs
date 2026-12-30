@@ -33,14 +33,8 @@ fn ranges(rows: &Range<usize>) -> Ranges {
     }
 }
 
-fn subscription(guild: GuildId, channel: ChannelId, ranges: &Ranges) -> Map<String, Value> {
-    let mut channels = Map::new();
-    channels.insert(channel.to_string(), json!(ranges));
-    let mut details = Map::new();
-    details.insert("channels".to_owned(), Value::Object(channels));
-    let mut subscriptions = Map::new();
-    subscriptions.insert(guild.to_string(), Value::Object(details));
-    subscriptions
+fn channels(channel: ChannelId, ranges: &Ranges) -> Value {
+    json!({(channel.to_string()): ranges})
 }
 
 impl Session {
@@ -49,22 +43,43 @@ impl Session {
             self.request_members(guild);
             return;
         }
-        self.shared.cache_mut().watch_member_channel(guild, channel);
-        let first = vec![block(0)];
-        let mut subscriptions = subscription(guild, channel, &first);
-        if let Some(Value::Object(details)) = subscriptions.get_mut(&guild.to_string()) {
-            for feature in ["typing", "activities", "threads"] {
-                details.insert(feature.to_owned(), Value::Bool(true));
+        let (thread, previous) = self.shared.cache_mut().watch_member_channel(guild, channel);
+        let mut details: Map<String, Value> = ["typing", "activities", "threads"]
+            .into_iter()
+            .map(|key| (key.to_owned(), Value::Bool(true)))
+            .collect();
+        let mut subscriptions = Map::new();
+        if let Some(old) = previous {
+            if old != guild {
+                subscriptions.insert(old.to_string(), json!({"thread_member_lists": []}));
+            } else if !thread {
+                details.insert("thread_member_lists".to_owned(), json!([]));
             }
         }
-        *self.watched() = Some(Watched {
-            guild,
-            channel,
-            sent: first.clone(),
-            wanted: first,
-            waiting: false,
-        });
-        self.send_subscriptions(subscriptions);
+        *self.watched() = if thread {
+            details.insert("channels".to_owned(), json!({}));
+            details.insert("thread_member_lists".to_owned(), json!([channel]));
+            None
+        } else {
+            let first = vec![block(0)];
+            details.insert("channels".to_owned(), channels(channel, &first));
+            Some(Watched {
+                guild,
+                channel,
+                sent: first.clone(),
+                wanted: first,
+                waiting: false,
+            })
+        };
+        subscriptions.insert(guild.to_string(), Value::Object(details));
+        self.send_subscriptions(Value::Object(subscriptions));
+    }
+
+    pub fn stop_watching_thread(&self) {
+        let previous = self.shared.cache_mut().stop_watching_thread();
+        if let Some(guild) = previous {
+            self.send_subscriptions(json!({(guild.to_string()): {"thread_member_lists": []}}));
+        }
     }
 
     pub fn show_members(&self, guild: GuildId, channel: ChannelId, rows: &Range<usize>) {
@@ -84,7 +99,7 @@ impl Session {
                 let due = std::mem::take(&mut watched.waiting) && watched.wanted != watched.sent;
                 due.then(|| {
                     watched.sent.clone_from(&watched.wanted);
-                    subscription(guild, channel, &watched.sent)
+                    json!({(guild.to_string()): {"channels": channels(channel, &watched.sent)}})
                 })
             });
             if let Some(subscriptions) = subscriptions.flatten() {
@@ -105,7 +120,7 @@ impl Session {
             .map(act)
     }
 
-    fn send_subscriptions(&self, subscriptions: Map<String, Value>) {
+    fn send_subscriptions(&self, subscriptions: Value) {
         let command = Command::Raw {
             op: 37,
             d: json!({ "subscriptions": subscriptions }),

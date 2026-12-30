@@ -55,6 +55,7 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
                 .font(BODY_STRONG)
                 .color(p.heading)
                 .truncate()
+                .help_when_truncated(hit.label.clone())
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
@@ -63,7 +64,8 @@ fn hit_row(hit: &Hit, selected: bool, images: &Images, p: &Palette) -> El {
             text(hit.place.as_str())
                 .font(SMALL)
                 .color(p.faint)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(hit.place.clone()),
         )
 }
 

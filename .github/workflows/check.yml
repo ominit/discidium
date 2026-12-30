@@ -41,7 +41,7 @@ jobs:
           cache-directories: '!~/.cargo/git'
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libpipewire-0.3-dev libclang-dev
       - shell: bash
         run: cargo clippy --config 'profile.dev.package."*".opt-level=0' --locked --workspace --all-targets --all-features -- -D warnings
       - shell: bash
@@ -139,7 +139,7 @@ jobs:
           RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb \
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libpipewire-0.3-dev libclang-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb \
             hunspell-en-us hunspell-en-gb
           cd "$RUNNER_TEMP"
           curl -sSfLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage

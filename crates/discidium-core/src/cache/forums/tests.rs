@@ -63,7 +63,7 @@ fn load(cache: &mut Cache, now: Instant, posts: &[Value], complete: bool) {
 }
 
 fn shown(cache: &Cache) -> Vec<u64> {
-    let posts = cache.forum_posts(cache.channel(FORUM).unwrap());
+    let posts = cache.active_threads(cache.channel(FORUM).unwrap());
     posts.iter().map(|post| post.id.get()).collect()
 }
 

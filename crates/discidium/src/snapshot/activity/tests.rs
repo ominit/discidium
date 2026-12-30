@@ -21,8 +21,35 @@ fn describes_what_someone_is_doing() {
         shown(json!({"type": 4, "state": "hi", "emoji": {"name": "blob", "id": "7"}})).as_deref(),
         Some("hi")
     );
+    assert_eq!(
+        summary(&[json!({"type": 2, "name":"Spotify", "details":"  "})]),
+        Some(StatusLine::Song {
+            emoji: None,
+            name: "Spotify".to_owned(),
+        })
+    );
     assert_eq!(shown(json!({"type": 4, "state": ""})), None);
     assert_eq!(shown(json!({"type": 99, "name": "x"})), None);
+}
+
+#[test]
+fn games_win_over_songs_and_both_win_over_written_statuses() {
+    let song = json!({"type":2, "name":"Spotify", "state":"Ada, Grace", "details":"Night Drive"});
+    let status = json!({"type":4, "state":"tea first"});
+    let game = json!({"type":0, "name":"Celeste"});
+    for activities in [
+        [song.clone(), status.clone(), game.clone()],
+        [status.clone(), game.clone(), song.clone()],
+        [game, song.clone(), status.clone()],
+    ] {
+        assert_eq!(summary(&activities).unwrap().label(), "Playing Celeste");
+    }
+    for activities in [[status.clone(), song.clone()], [song, status]] {
+        assert_eq!(
+            summary(&activities).unwrap().label(),
+            "Listening to Ada, Grace"
+        );
+    }
 }
 
 #[test]
@@ -108,7 +135,7 @@ fn a_status_without_words_does_not_hide_the_game() {
     );
     assert_eq!(
         shown(json!({"type": 4, "state": "reading"})).as_deref(),
-        Some("reading")
+        Some("Playing Celeste")
     );
     assert_eq!(
         summary(&[json!({"type": 4, "emoji": {"name": "🍃"}})]),
@@ -127,15 +154,23 @@ fn only_games_are_marked_as_games() {
     };
     let leaf = json!({"type": 4, "emoji": {"name": "🍃"}});
     assert_eq!(summary(std::slice::from_ref(&game)), marked(None));
-    assert_eq!(summary(&[leaf.clone(), game.clone()]), marked(Some("🍃")));
+    assert_eq!(summary(&[leaf.clone(), game]), marked(Some("🍃")));
     let words = |activities: &[serde_json::Value]| match summary(activities) {
         Some(StatusLine::Words(words)) => words,
         other => panic!("{other:?} is not plain words"),
     };
-    let music = json!({"type": 2, "name": "Spotify"});
-    assert_eq!(words(&[leaf, music]), "🍃 Listening to Spotify");
+    let music = json!({"type": 2, "name": "Spotify", "details": "Night Drive", "state":"  "});
+    let song = summary(&[leaf, music]).unwrap();
+    assert_eq!(song.label(), "🍃 Listening to Night Drive");
+    assert_eq!(
+        song,
+        StatusLine::Song {
+            emoji: Some("🍃".to_owned()),
+            name: "Night Drive".to_owned(),
+        }
+    );
     let typed = json!({"type": 4, "state": "Playing Celeste"});
-    assert_eq!(words(&[typed, game]), "Playing Celeste");
+    assert_eq!(words(&[typed]), "Playing Celeste");
     let stream = json!({"type": 1, "details": "Speedrun"});
     assert_eq!(words(&[stream]), "Streaming Speedrun");
 }

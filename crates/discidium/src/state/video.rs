@@ -7,6 +7,7 @@ use discidium_core::{CallAudio, Feed, StreamState};
 use rune::NativeSurface;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::broadcast::Kind;
 use super::stage::{Scene, Tile};
 use super::*;
 use crate::screens::Wall;
@@ -116,23 +117,26 @@ impl State {
     }
 
     pub fn picture(&self, feed: Feed) -> Option<NativeSurface> {
-        if let Feed::Camera(user) = feed
-            && let Some(picture) = self.broadcast.local(user)
-        {
-            return Some(picture);
+        let (user, kind) = match feed {
+            Feed::Camera(user) => (user, Kind::Camera),
+            Feed::Stream(user) => (user, Kind::Screen),
+        };
+        if Self::is_me(self.client()?, user) {
+            self.broadcast.local(user, kind)
+        } else {
+            self.viewer.wall.picture(feed)
         }
-        self.viewer.wall.picture(feed)
     }
 
     fn feeds_on_screen(&self, scene: &Scene, scale: f32) -> BTreeMap<Feed, f64> {
-        let covered = self
-            .client()
-            .is_none_or(|client| client.settings.is_some() || client.is_locked());
-        if covered || self.chat_covers_stage() {
+        let Some(client) = self.client() else {
+            return BTreeMap::new();
+        };
+        if client.settings.is_some() || client.is_locked() || self.chat_covers_stage() {
             return BTreeMap::new();
         }
         let wanted = |tile: &Tile| {
-            if matches!(tile.feed, Feed::Camera(user) if self.broadcast.local(user).is_some()) {
+            if Self::is_me(client, tile.user) {
                 return None;
             }
             let size = self.viewer.measured.get(&tile.feed).unwrap_or(&tile.size);
@@ -151,6 +155,11 @@ impl State {
             )
             .filter_map(wanted)
             .collect()
+    }
+
+    fn focused_on_own_stream(&self) -> bool {
+        matches!(self.viewer.focused, Some(Feed::Stream(user))
+            if self.call().is_some_and(|(client, _)| Self::is_me(client, user)))
     }
 
     pub(super) fn update_video(
@@ -175,6 +184,10 @@ impl State {
         } else if let Some((client, _)) = self.call() {
             client.session.show_feeds(&BTreeMap::new());
         }
+        let stopped = !self.broadcast.active(Kind::Screen) && self.focused_on_own_stream();
+        if stopped {
+            self.reset_gallery();
+        }
         if self.viewer.full_screen && !on_stage {
             self.viewer.full_screen = false;
         }
@@ -186,7 +199,7 @@ impl State {
             }
         }
         let news = self.viewer.wall.news();
-        std::mem::replace(&mut self.viewer.news, news) != news
+        std::mem::replace(&mut self.viewer.news, news) != news || stopped
     }
 
     pub fn measure_tile(&mut self, feed: Feed, width: f32, height: f32) {
@@ -238,6 +251,9 @@ impl State {
     }
 
     pub fn watch_stream(&mut self, channel: ChannelId, user: UserId) {
+        if self.client().is_none_or(|client| Self::is_me(client, user)) {
+            return;
+        }
         self.close_profile();
         self.join_voice(channel);
         if self.is_watching(user) {
@@ -256,6 +272,9 @@ impl State {
         if let Some((client, _)) = self.call() {
             client.session.stop_watching();
         }
+        if self.focused_on_own_stream() {
+            return;
+        }
         if matches!(self.viewer.focused, Some(Feed::Stream(_))) {
             self.viewer.focused = None;
         }
@@ -264,6 +283,10 @@ impl State {
 
     pub(super) fn close_video(&mut self) {
         self.broadcast = Default::default();
+        self.reset_gallery();
+    }
+
+    fn reset_gallery(&mut self) {
         self.viewer.focused = None;
         self.viewer.full_screen = false;
         self.viewer.measured.clear();

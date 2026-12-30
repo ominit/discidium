@@ -28,6 +28,11 @@ impl Cache {
         guild: Option<GuildId>,
         update: &PartialPresence,
     ) {
+        if self.me().is_some_and(|me| me.id == user && !me.bot)
+            && let Some(activities) = &update.activities
+        {
+            self.update_own_activities(activities.iter().cloned());
+        }
         let devices = update.client_status.as_ref().map(|devices| {
             if *devices == ClientStatus::default() {
                 self.session_devices(user).unwrap_or(devices).clone()

@@ -40,7 +40,7 @@ fn offline_with(dir: &tempfile::TempDir, token: &str, recording: Recording) -> H
         data_dir: Some(dir.path().to_owned()),
         ..crate::headless::offline(runtime.handle().clone())
     });
-    rt.state.backend.replay = Some(replay);
+    rt.state.backend.replay = Some(Arc::new(replay));
     rt.state.awaiting_properties = Some(Vec::new());
     rt.state.settings.landing = Landing::LastPlace;
     rt.state
@@ -426,7 +426,7 @@ fn typing_does_not_rewrite_saved_history() {
     });
     let flush = |state: &State| {
         state.save_cached();
-        state.offline.as_ref().unwrap().finish();
+        state.stores.offline.as_ref().unwrap().finish();
     };
     flush(h.state());
     let path = dir.path().join("cache/1000/history.json");

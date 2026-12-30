@@ -68,13 +68,9 @@ fn describe_self(profile: &mut ProfileView, s: &State, client: &ClientScreen) {
     profile
         .custom_status
         .clone_from(&client.snapshot.custom_status);
-    profile.playing = s
-        .games
-        .playing()
-        .filter(|_| s.settings.share_games)
-        .map(|(game, since)| Playing::game(game, since))
-        .into_iter()
-        .collect();
+    if let Some((game, since)) = s.games.playing().filter(|_| s.settings.share_games) {
+        profile.playing.insert(0, Playing::game(game, since));
+    }
 }
 
 fn watch(id: UserId, channel: ChannelId, p: &Palette) -> El {
@@ -147,10 +143,8 @@ fn card(
         .children(
             s.stream_of(profile.id)
                 .map(|channel| watch(profile.id, channel, p)),
-        );
-    if let Some(playing) = profile.playing.first() {
-        body = body.child(activity::view(0, playing, images, p));
-    }
+        )
+        .children(activity::list(profile, images, p));
     if let Some(volume) = volume(s, client, profile) {
         body = body.child(call_volume(profile, volume, p));
     }

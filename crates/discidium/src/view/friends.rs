@@ -6,11 +6,11 @@ use super::controls::{
     Face, Tone, button, divider, empty, face, icon_button, name_badges, note, platform_badges,
     section, spinner, status_line, strong, with_scroll_bar,
 };
-use crate::format::{elapsed, status_label};
+use crate::format::elapsed;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
-use crate::snapshot::{FriendItem, FriendsTab, Playing};
+use crate::snapshot::{FriendItem, FriendsTab};
 use crate::state::{ClientScreen, ContextTarget, Pressed, Spot, State, unix_ms};
 
 fn tab(label: &str, count: usize, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
@@ -73,15 +73,15 @@ fn friend_row(
             .min_w(0.0)
     };
     let subtitle = match friend.kind {
-        RelationshipKind::Incoming => detail("Wants to be your friend"),
-        RelationshipKind::Outgoing => detail("Friend request sent"),
+        RelationshipKind::Incoming => Some(detail("Wants to be your friend")),
+        RelationshipKind::Outgoing => Some(detail("Friend request sent")),
         RelationshipKind::Friend
         | RelationshipKind::None
         | RelationshipKind::Blocked
-        | RelationshipKind::Unknown(_) => friend.activity.as_ref().map_or_else(
-            || detail(status_label(friend.status)),
-            |line| status_line(line, SMALL, p.muted),
-        ),
+        | RelationshipKind::Unknown(_) => friend
+            .activity
+            .as_ref()
+            .map(|line| status_line(line, SMALL, p.muted, p.online)),
     };
     let actions = match friend.kind {
         RelationshipKind::Incoming => row()
@@ -183,7 +183,7 @@ fn friend_row(
                                 .group_opacity(0.0, 1.0),
                         ),
                 )
-                .child(subtitle),
+                .children(subtitle),
         )
         .child(actions.gap(4.0));
     col()
@@ -296,7 +296,8 @@ fn search_box(client: &ClientScreen, p: &Palette) -> El {
         )
 }
 
-fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Palette) -> El {
+fn active_card(friend: &FriendItem, images: &Images, p: &Palette) -> Option<El> {
+    let (playing, rest) = friend.playing.split_first()?;
     let id = friend.id;
     let mut summary = playing.name.clone();
     if let Some(since) = playing.since_ms {
@@ -349,7 +350,8 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
         .focusable(true)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(id, Pressed::of(tx)))
         .child(head);
-    if detailed {
+    let details = if detailed { &friend.playing[..] } else { rest };
+    for playing in details {
         let cover = artwork::cover(playing, images, 40.0, p);
         let title = playing.detail.as_ref().unwrap_or(&playing.name);
         card =
@@ -371,7 +373,7 @@ fn active_card(friend: &FriendItem, playing: &Playing, images: &Images, p: &Pale
                 ),
             );
     }
-    super::prefetch(card, super::Destination::Profile(id))
+    Some(super::prefetch(card, super::Destination::Profile(id)))
 }
 
 fn active_now(client: &ClientScreen, images: &Images, p: &Palette) -> El {
@@ -380,7 +382,7 @@ fn active_now(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         .friends
         .iter()
         .filter(|friend| friend.shown_in(FriendsTab::Online))
-        .filter_map(|friend| Some(active_card(friend, friend.playing.as_ref()?, images, p)))
+        .filter_map(|friend| active_card(friend, images, p))
         .collect();
     let pane = col()
         .key("active-now")

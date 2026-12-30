@@ -202,6 +202,7 @@ impl State {
         self.change_settings(|settings| {
             let plugin = settings.plugins.entry(id.to_owned()).or_default();
             plugin.on = !plugin.on;
+            plugin.status_paused = false;
         });
     }
 

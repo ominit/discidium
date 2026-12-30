@@ -14,7 +14,8 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
         .key("channel-title")
         .font(TITLE)
         .color(p.heading)
-        .truncate();
+        .truncate()
+        .help_when_truncated(channel.title.clone());
     if let Some(person) = &channel.person {
         let id = person.id;
         let image = person.avatar.as_deref().and_then(|url| s.images.get(url));
@@ -55,6 +56,7 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
             .child(
                 super::prefetch(row(), super::Destination::Chat(parent))
                     .key("header-parent")
+                    .shrink()
                     .cursor(Cursor::Pointer)
                     .role("link")
                     .label(label.clone())
@@ -65,7 +67,9 @@ fn title(s: &State, channel: &ChannelView, p: &Palette) -> El {
                         text(label.as_str())
                             .font(TITLE)
                             .color(p.muted)
-                            .group_color(p.heading),
+                            .group_color(p.heading)
+                            .truncate()
+                            .help_when_truncated(label.clone()),
                     ),
             )
             .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(p.faint));

@@ -36,6 +36,30 @@ fn only_restores_a_complete_snapshot_for_this_account_and_format() {
 }
 
 #[test]
+fn restores_stream_boost_and_defaults_older_snapshots_to_zero() {
+    let mut cache = ready_cache();
+    let voice = ChannelId::new(41);
+    cache.apply(&event(
+        "GUILD_CREATE",
+        &json!({
+            "id": "40", "premium_tier": 2,
+            "channels": [{"id": voice, "type": 2}]
+        }),
+    ));
+    assert_eq!(cache.stream_boost(voice), 2);
+    assert_eq!(restore(&cache).stream_boost(voice), 2);
+
+    let mut saved = serde_json::to_value(cache.offline_snapshot().unwrap()).unwrap();
+    saved["guilds"]["40"]
+        .as_object_mut()
+        .unwrap()
+        .remove("premium_tier");
+    let old = Cache::from_offline(&serde_json::to_vec(&saved).unwrap(), ME).unwrap();
+    assert!(old.channel(voice).is_some());
+    assert_eq!(old.stream_boost(voice), 0);
+}
+
+#[test]
 fn private_account_contacts_are_not_in_the_saved_history() {
     let mut cache = Cache::default();
     cache.apply(&event("READY", &json!({

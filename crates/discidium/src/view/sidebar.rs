@@ -1,4 +1,6 @@
 mod dock;
+mod music;
+pub(super) mod threads;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -27,6 +29,7 @@ const TITLE_GAP: f32 = 6.0;
 const MARK_GAP: f32 = 6.0;
 const DIRECT_GAP: f32 = 12.0;
 const DIRECT_HEIGHT: f32 = 44.0;
+const CLOSE_DM: f32 = 22.0;
 const CHANNEL_GAP: f32 = 1.0;
 
 pub(super) fn width(s: &State, window: f32) -> f32 {
@@ -105,12 +108,10 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
                 .contains(Permissions::MANAGE_CHANNELS),
             over: client.manage.drop_on,
         };
-        channels = channels.children(
-            snapshot
-                .channels
-                .iter()
-                .map(|item| sortable(channel_row(s, item, width, p), item, sorting, p)),
-        );
+        channels = channels.children(snapshot.channels.iter().map(|item| {
+            let entry = sortable(channel_row(s, item, width, p), item, sorting, p);
+            threads::track(entry, item)
+        }));
     } else {
         let has_friends = client.session.capabilities().relationships;
         channels = channels
@@ -267,6 +268,7 @@ fn header(client: &ClientScreen, p: &Palette) -> El {
                 .font(NAME)
                 .color(p.heading)
                 .truncate()
+                .help_when_truncated(client.snapshot.sidebar_title.clone())
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
@@ -402,43 +404,55 @@ fn category(item: &ChannelItem, p: &Palette) -> El {
                 .font(LABEL)
                 .color(p.muted)
                 .group_color(p.heading)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(item.label.clone()),
         )
+}
+
+fn typing_beside_call(item: &ChannelItem) -> bool {
+    item.typing && !item.selected && item.mentions > 0 && item.detail.is_some()
 }
 
 fn dm_title_space(
     item: &ChannelItem,
-    clock: bool,
+    in_call: bool,
     width: f32,
     devices: bool,
 ) -> (Option<&ServerTag>, f32) {
     const LIST: f32 = 17.0;
-    const ROW: f32 = 18.0 + 32.0 + 2.0 * DIRECT_GAP + 22.0;
-    const NAME: f32 = 24.0;
-    let mentions = match item.mentions {
+    const ROW: f32 = 18.0 + 32.0 + 2.0 * DIRECT_GAP;
+    let mentions: f32 = match item.mentions {
         0 => 0.0,
-        1..=9 => 16.0 + MARK_GAP,
-        10..=99 => 22.0 + MARK_GAP,
-        _ => 29.0 + MARK_GAP,
+        1..=9 => 16.0,
+        10..=99 => 22.0,
+        _ => 29.0,
     };
-
-    let call = if item.call.is_some() {
-        16.0 + MARK_GAP
+    let (name, marks) = if in_call {
+        let typing = if typing_beside_call(item) {
+            13.0 + DIRECT_GAP
+        } else {
+            0.0
+        };
+        (32.0, mentions.max(CLOSE_DM) + typing)
     } else {
-        0.0
+        let mut marks = CLOSE_DM;
+        if item.call.is_some() {
+            marks += 16.0 + MARK_GAP;
+        }
+        if item.typing && !item.selected {
+            marks += 13.0 + MARK_GAP;
+        }
+        if mentions > 0.0 {
+            marks += mentions + MARK_GAP;
+        }
+        (24.0, marks)
     };
-    let typing = if item.typing && !item.selected {
-        13.0 + MARK_GAP
-    } else {
-        0.0
-    };
-    let clock = if clock { 45.0 + DIRECT_GAP } else { 0.0 };
     let app = if item.bot {
         super::controls::APP_WIDTH + TITLE_GAP
     } else {
         0.0
     };
-    let room = width - LIST - ROW - NAME - TITLE_GAP - call - typing - mentions - clock - app;
+    let room = width - LIST - ROW - name - TITLE_GAP - marks - app;
     let Some(tag) = item.tag.as_ref().filter(|_| width >= 220.0) else {
         return (None, room);
     };
@@ -449,11 +463,38 @@ fn dm_title_space(
     } else {
         0.0
     };
-    if needed > 0.0 && with_tag < needed {
+    if with_tag < needed {
         (None, room)
     } else {
         (Some(tag), with_tag)
     }
+}
+
+fn dm_marks(id: ChannelId, marks: Vec<El>, in_call: bool, p: &Palette) -> El {
+    let close = icon_button(
+        format!("close-dm-{id}"),
+        "Close",
+        &icons::CLOSE,
+        CLOSE_DM,
+        p,
+    )
+    .group_opacity(0.0, 1.0)
+    .focusable(false)
+    .on_press(move |s: &mut State| s.close_dm(id));
+    if !in_call || marks.is_empty() {
+        return row().gap(MARK_GAP).center_y().children(marks).child(close);
+    }
+    let indicators = col()
+        .min_w(CLOSE_DM)
+        .h(DIRECT_HEIGHT)
+        .center()
+        .gap(2.0)
+        .group_opacity(1.0, 0.0)
+        .children(marks);
+    let top = (DIRECT_HEIGHT - CLOSE_DM) / 2.0;
+    row()
+        .child(indicators)
+        .child(close.pin(None, Some(top), Some(0.0), None))
 }
 
 fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
@@ -504,7 +545,8 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
     let label = text(item.label.as_str())
         .font(if unread { CHANNEL_UNREAD } else { CHANNEL })
         .color(ink)
-        .truncate();
+        .truncate()
+        .help_when_truncated(item.label.clone());
     let in_call = s.call_here().is_some_and(|call| call.channel == id);
     let (tag, room) = if direct {
         dm_title_space(item, in_call, width, s.settings.platform_indicators)
@@ -523,10 +565,17 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
             images,
             p,
         ));
-    let detail = item
-        .detail
-        .as_ref()
-        .map(|detail| status_line(detail, TIME, p.faint));
+    let detail = match &item.detail {
+        Some(line) => Some(status_line(line, TIME, p.faint, p.online)),
+        None if direct && in_call => Some(
+            row()
+                .gap(4.0)
+                .center_y()
+                .child(icon(&icons::PHONE, 14.0).color(p.online_text))
+                .child(text("In call").font(TIME).color(p.online_text)),
+        ),
+        None => None,
+    };
     let names = col()
         .grow(1.0)
         .shrink()
@@ -565,25 +614,29 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
         ));
     }
     let mut marks = Vec::new();
-    if let Some(call) = &item.call {
+    if direct && in_call && item.detail.is_some() {
+        marks.push(
+            icon(&icons::PHONE, 16.0)
+                .color(p.online_text)
+                .role("img")
+                .label("In call"),
+        );
+    } else if let Some(call) = item.call.as_ref().filter(|_| !in_call) {
         marks.push(call_mark(call, p));
     }
     if item.typing && !item.selected {
-        marks.push(icon(&icons::PENCIL, 13.0).color(p.muted));
+        let typing = icon(&icons::PENCIL, 13.0).color(p.muted);
+        if direct && in_call && typing_beside_call(item) {
+            entry = entry.child(typing);
+        } else {
+            marks.push(typing);
+        }
     }
     if item.mentions > 0 {
         marks.push(badge(item.mentions, p));
     }
-    if direct {
-        marks.push(
-            icon_button(format!("close-dm-{id}"), "Close", &icons::CLOSE, 22.0, p)
-                .group_opacity(0.0, 1.0)
-                .focusable(false)
-                .on_press(move |s: &mut State| s.close_dm(id)),
-        );
-    }
     entry = if direct {
-        entry.child(row().gap(MARK_GAP).center_y().children(marks))
+        entry.child(dm_marks(id, marks, in_call, p))
     } else {
         entry.children(marks)
     };
@@ -591,7 +644,7 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
         s.open_context(ContextTarget::Channel(id), Spot::from(press));
     });
     let mut facts = Vec::new();
-    if in_call {
+    if in_call && !direct {
         facts.push(super::voice_panel::clock(s, p.online_text));
     }
     if let Some(most) = item.capacity {
@@ -705,6 +758,7 @@ fn voice_row(
                 .font(SMALL_STRONG)
                 .color(p.muted)
                 .truncate()
+                .help_when_truncated(user.name.clone())
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),

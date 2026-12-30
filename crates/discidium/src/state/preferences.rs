@@ -5,16 +5,29 @@ use crate::settings::SIDEBAR_WIDTH;
 
 impl State {
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
-        let before = self.settings.clone();
-        change(&mut self.settings);
-        if !self.settings.typing_button {
-            self.settings.silent_typing = false;
+        self.sync_windows();
+        let mut now = self.settings.clone();
+        change(&mut now);
+        if !now.typing_button {
+            now.silent_typing = false;
         }
-        let now = self.settings.clone();
-        if now == before {
+        if now == self.settings {
             return;
         }
         self.backend.settings.save(&now);
+        self.windows.publish(&now);
+        self.apply_settings(now);
+    }
+
+    pub(super) fn apply_shared_settings(&mut self, mut now: Settings) {
+        now.voice.muted = self.settings.voice.muted;
+        now.voice.deafened = self.settings.voice.deafened;
+        self.apply_settings(now);
+    }
+
+    fn apply_settings(&mut self, now: Settings) {
+        let before = std::mem::replace(&mut self.settings, now);
+        let now = &self.settings;
         if now.plugins != before.plugins {
             self.plugins.apply(&now.plugins);
             self.show_plugins_reactions();

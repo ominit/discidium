@@ -26,6 +26,8 @@ pub struct GuildInfo {
     pub roles: Vec<Role>,
     pub emojis: Vec<GuildEmoji>,
     pub stickers: Vec<GuildSticker>,
+    #[serde(default)]
+    premium_tier: u8,
     member_count: Option<u32>,
     my_roles: Option<Vec<RoleId>>,
     channels: Vec<ChannelId>,
@@ -205,6 +207,7 @@ pub struct Cache {
     typing: BTreeMap<ChannelId, Vec<(UserId, Instant)>>,
     read: BTreeMap<ChannelId, ReadMark>,
     member_lists: BTreeMap<GuildId, members::MemberList>,
+    thread_roster: Option<thread_roster::ThreadRoster>,
     waiting_metadata: BTreeMap<GuildId, reconnect::GuildMetadata>,
     member_channels: BTreeMap<GuildId, ChannelId>,
     muted_guilds: BTreeSet<GuildId>,
@@ -237,6 +240,8 @@ pub struct Cache {
     cooldowns: BTreeMap<ChannelId, (MessageId, u64)>,
     version: u64,
     activity_version: u64,
+    own_activity_version: u64,
+    own_activities: Vec<serde_json::Value>,
 }
 
 impl Cache {
@@ -361,36 +366,49 @@ impl Cache {
             .values()
             .find(|channel| {
                 channel.kind == ChannelKind::Dm
-                    && matches!(self.recipients(channel).as_slice(), [only] if only.id == user)
+                    && self
+                        .only_recipient(channel)
+                        .is_some_and(|only| only.id == user)
             })
             .map(|channel| channel.id)
     }
 
-    pub fn recipients<'a>(&'a self, channel: &'a Channel) -> Vec<&'a User> {
-        if !channel.recipients.is_empty() {
-            return channel.recipients.iter().collect();
-        }
+    fn recipient_iter<'a>(&'a self, channel: &'a Channel) -> impl Iterator<Item = &'a User> {
+        let ids = if channel.recipients.is_empty() {
+            channel.recipient_ids.as_slice()
+        } else {
+            &[]
+        };
         channel
-            .recipient_ids
+            .recipients
             .iter()
-            .filter_map(|id| self.users.get(id))
-            .collect()
+            .chain(ids.iter().filter_map(|id| self.users.get(id)))
+    }
+
+    pub fn recipients<'a>(&'a self, channel: &'a Channel) -> Vec<&'a User> {
+        self.recipient_iter(channel).collect()
+    }
+
+    pub fn only_recipient<'a>(&'a self, channel: &'a Channel) -> Option<&'a User> {
+        let mut users = self.recipient_iter(channel);
+        let first = users.next()?;
+        users.next().is_none().then_some(first)
     }
 
     pub fn channel_label(&self, channel: &Channel) -> String {
         if let Some(name) = channel.name.as_deref().filter(|name| !name.is_empty()) {
             return name.to_owned();
         }
-        let names: Vec<&str> = self
-            .recipients(channel)
-            .into_iter()
-            .map(User::display_name)
-            .collect();
-        if names.is_empty() {
-            format!("channel {}", channel.id)
-        } else {
-            names.join(", ")
+        let mut names = self.recipient_iter(channel).map(User::display_name);
+        let Some(first) = names.next() else {
+            return format!("channel {}", channel.id);
+        };
+        let mut label = first.to_owned();
+        for name in names {
+            label.push_str(", ");
+            label.push_str(name);
         }
+        label
     }
 
     fn active_typers(
@@ -446,6 +464,9 @@ impl Cache {
                     info.name.clone_from(&guild.name);
                     info.icon.clone_from(&guild.icon);
                     info.features.clone_from(&guild.features);
+                    if let Some(tier) = guild.premium_tier {
+                        info.premium_tier = tier;
+                    }
                     if guild.owner_id.is_some() {
                         info.owner_id = guild.owner_id;
                     }
@@ -527,15 +548,20 @@ impl Cache {
             Event::ChannelDelete(channel) | Event::ThreadDelete(channel) => {
                 self.remove_channel(channel.id);
             }
-            Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => {
+            Event::ThreadCreate(thread) => {
+                if self
+                    .me
+                    .as_ref()
+                    .is_some_and(|me| Some(me.id) == thread.owner_id)
+                {
+                    self.joined_threads.insert(thread.id);
+                }
                 self.insert_thread(thread.as_ref().clone());
             }
+            Event::ThreadUpdate(thread) => self.insert_thread(thread.as_ref().clone()),
             Event::ThreadListSync(sync) => self.sync_threads(sync),
-            Event::ThreadMemberUpdate(member) => {
-                if let Some(thread) = member.id {
-                    self.joined_threads.insert(thread);
-                }
-            }
+            Event::ThreadMemberUpdate(member) => self.note_thread_member(member, None),
+            Event::ThreadMemberListUpdate(update) => self.sync_thread_roster(update),
             Event::ThreadMembersUpdate(update) => self.update_thread_members(update),
             Event::RelationshipAdd(relationship) | Event::RelationshipUpdate(relationship) => {
                 self.set_relationship(relationship);
@@ -933,6 +959,7 @@ impl Cache {
         *self = Self {
             version,
             activity_version,
+            own_activity_version: self.own_activity_version.wrapping_add(1),
             emoji_uses,
             sticker_packs,
             unsent,
@@ -1060,6 +1087,7 @@ impl Cache {
                 roles: guild.roles.clone(),
                 emojis: guild.emojis.clone(),
                 stickers: guild.stickers.clone(),
+                premium_tier: guild.premium_tier.unwrap_or_default(),
                 member_count: guild.member_count,
                 my_roles,
                 channels,
@@ -1068,13 +1096,14 @@ impl Cache {
         if let Some(previous) = previous {
             for id in previous.channels {
                 self.channels.remove(&id);
+                self.joined_threads.remove(&id);
             }
         }
         for channel in guild.channels.iter().chain(&guild.threads) {
             let mut channel = channel.clone();
             channel.guild_id = Some(guild.id);
-            if channel.member.is_some() {
-                self.joined_threads.insert(channel.id);
+            if let Some(member) = &channel.member {
+                self.note_thread_member(member, Some(channel.id));
             }
             if let Some(last) = channel.last_message_id
                 && !self.messages.is_empty()
@@ -1103,6 +1132,7 @@ impl Cache {
         self.waiting_metadata.remove(&id);
         self.member_lists.remove(&id);
         self.member_channels.remove(&id);
+        self.thread_roster.take_if(|roster| roster.guild == id);
         self.asked_members.remove(&id);
         self.guild_order.retain(|guild| *guild != id);
         self.voice.retain(|(guild, _), _| *guild != id);
@@ -1111,6 +1141,7 @@ impl Cache {
         if let Some(info) = self.guilds.remove(&id) {
             for channel in info.channels {
                 self.channels.remove(&channel);
+                self.joined_threads.remove(&channel);
                 self.clear_reply(channel);
                 self.loading_history.remove(&channel);
                 self.take_preview(channel);
@@ -1134,8 +1165,8 @@ impl Cache {
         {
             info.channels.push(channel.id);
         }
-        if channel.member.is_some() {
-            self.joined_threads.insert(channel.id);
+        if let Some(member) = &channel.member {
+            self.note_thread_member(member, Some(channel.id));
         }
         let id = channel.id;
         self.channels.insert(id, channel);
@@ -1162,6 +1193,7 @@ impl Cache {
         self.pin_updates.remove(&id);
         self.forget_unsent_in(id);
         self.joined_threads.remove(&id);
+        self.thread_roster.take_if(|roster| roster.thread == id);
         self.clear_reply(id);
         self.forums.forget(id);
         self.forget_call(id);
@@ -1310,6 +1342,7 @@ mod stickers;
 mod read_state;
 #[cfg(test)]
 mod tests;
+mod thread_roster;
 mod threads;
 mod unsent;
 pub use unsent::{FileSource, Outgoing, OutgoingFile, Unsent, VoiceClip};

@@ -22,7 +22,7 @@ use crate::recorder::{Recorder, Recording};
 use crate::rehearsal::Rehearsal;
 use crate::ring::{Ring, Ringing};
 use crate::speaker::Speaker;
-use crate::{BLOCK, RATE};
+use crate::{BLOCK, MediaFeed, RATE};
 
 const TICK: Duration = Duration::from_millis(4);
 const RETRY: Duration = Duration::from_secs(5);
@@ -122,6 +122,7 @@ enum Command {
     Chime(Chime),
     Ring(Option<Ring>),
     Play(Playback),
+    ShareMedia(rtrb::Producer<f32>),
     Seek(f64),
     Speed(u16),
     StopPlaying,
@@ -186,6 +187,12 @@ impl Engine {
 
     pub fn ring(&self, ring: Option<Ring>) {
         self.tell(Command::Ring(ring));
+    }
+
+    pub fn share_media(&self) -> MediaFeed {
+        let (send, feed) = MediaFeed::new();
+        self.tell(Command::ShareMedia(send));
+        feed
     }
 
     pub fn play(&self, source: Playback) {
@@ -277,6 +284,7 @@ struct Worker {
     chimes: Vec<Playing>,
     ringing: Option<Ringing>,
     player: Option<Player>,
+    share: Option<rtrb::Producer<f32>>,
     recorder: Option<Recorder>,
     rehearsal: Option<Rehearsal>,
     clip: SoftClip,
@@ -334,6 +342,7 @@ impl Worker {
             chimes: Vec::new(),
             ringing: None,
             player: None,
+            share: None,
             recorder: None,
             clip: SoftClip::new(opus::Channels::Stereo),
             input: Port::new(),
@@ -390,6 +399,7 @@ impl Worker {
                     self.ringing = ring.map(Ringing::new);
                 }
             }
+            Command::ShareMedia(send) => self.share = Some(send),
             Command::Play(source) => match Player::start(source) {
                 Ok(player) => self.player = Some(player),
                 Err(error) => {
@@ -543,8 +553,31 @@ impl Worker {
         block
     }
 
-    fn mix(&mut self) -> [f32; BLOCK * 2] {
+    fn media(&mut self) -> [f32; BLOCK * 2] {
         let mut mixed = [0.0; BLOCK * 2];
+        if let Some(player) = &self.player {
+            player.mix(&mut mixed, self.settings.file_volume, |progress| {
+                if matches!(progress, Progress::At(_)) {
+                    if self.told.elapsed() < METER {
+                        return;
+                    }
+                    self.told = Instant::now();
+                }
+                (self.notify)(AudioEvent::Playing(progress));
+            });
+        }
+        if let Some(send) = &mut self.share {
+            if send.is_abandoned() {
+                self.share = None;
+            } else {
+                let _ = send.push_entire_slice(&mixed);
+            }
+        }
+        mixed
+    }
+
+    fn mix(&mut self) -> [f32; BLOCK * 2] {
+        let mut mixed = self.media();
         for (source, (speaker, was_talking)) in &mut self.speakers {
             let heard = speaker.pull();
             let talking = speaker.is_talking();
@@ -566,17 +599,6 @@ impl Worker {
                     *total = sample.mul_add(volume, *total);
                 }
             }
-        }
-        if let Some(player) = &self.player {
-            player.mix(&mut mixed, self.settings.file_volume, |progress| {
-                if matches!(progress, Progress::At(_)) {
-                    if self.told.elapsed() < METER {
-                        return;
-                    }
-                    self.told = Instant::now();
-                }
-                (self.notify)(AudioEvent::Playing(progress));
-            });
         }
         for sample in &mut mixed {
             *sample *= self.settings.output_volume;

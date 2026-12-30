@@ -61,7 +61,7 @@ const PAGES: [(SettingsPage, &str, &str, &Icon); 10] = [
     (
         SettingsPage::Activity,
         "settings-activity",
-        "Game activity",
+        "Activity",
         &icons::CONSOLE,
     ),
     (
@@ -221,7 +221,7 @@ const MESSAGES: [Toggle; 4] = [
     },
 ];
 
-const ACTIVITY: [Toggle; 2] = [
+const ACTIVITY: [Toggle; 3] = [
     Toggle {
         key: "share-games",
         title: "Share the game you're playing",
@@ -233,6 +233,12 @@ const ACTIVITY: [Toggle; 2] = [
         title: "Controller button",
         detail: "Adds a button next to your name that turns sharing on or off.",
         field: |s| &mut s.game_button,
+    },
+    Toggle {
+        key: "show-music",
+        title: "Show now playing",
+        detail: "See the current track above your account. This doesn't change what you share on Discord.",
+        field: |s| &mut s.show_music,
     },
 ];
 

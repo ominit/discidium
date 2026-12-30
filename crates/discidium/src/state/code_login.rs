@@ -52,9 +52,8 @@ impl State {
         } else {
             SignIn::Token
         };
-        let mut form = LoginForm::new(method, error);
-        form.adding = self.has_other_accounts();
-        self.screen = Screen::Login(Box::new(form));
+        self.cancel_replacement();
+        self.screen = Screen::Login(Box::new(LoginForm::new(method, error)));
         self.request_code();
     }
 

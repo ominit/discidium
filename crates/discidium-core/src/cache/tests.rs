@@ -78,6 +78,18 @@ fn orders_channels_like_the_official_client() {
 }
 
 #[test]
+fn only_recipient_counts_resolved_users_and_prefers_inline_recipients() {
+    let cache = ready_cache();
+    let mut channel = cache.channel(ChannelId::new(201)).unwrap().clone();
+    assert!(cache.only_recipient(&channel).is_none());
+    channel.recipient_ids = vec![UserId::new(99), UserId::new(2)];
+    assert_eq!(cache.only_recipient(&channel).unwrap().username, "friend");
+    channel.recipients = vec![serde_json::from_value(user("4", "inline")).unwrap()];
+    assert_eq!(cache.only_recipient(&channel).unwrap().username, "inline");
+    assert_eq!(cache.channel_label(&channel), "inline");
+}
+
+#[test]
 fn labels_private_channels_by_recipient() {
     let cache = ready_cache();
     let labels: Vec<String> = cache
@@ -644,6 +656,29 @@ fn follows_thread_membership_changes() {
         &json!({"id": "121", "type": 11, "guild_id": "100", "parent_id": "111"}),
     ));
     assert!(cache.channel(ChannelId::new(121)).is_none());
+}
+
+#[test]
+fn leaving_a_thread_survives_updates_and_other_members_do_not_join_it_for_me() {
+    let mut cache = ready_cache();
+    let mut mine = thread("120", "mine");
+    mine["owner_id"] = json!("1");
+    mine["member"] = json!({"id":"120", "user_id":"1"});
+    cache.apply(&event("THREAD_CREATE", &mine));
+    cache.apply(&event(
+        "THREAD_MEMBERS_UPDATE",
+        &json!({"id":"120", "guild_id":"100", "removed_member_ids":["1"]}),
+    ));
+    mine.as_object_mut().unwrap().remove("member");
+    cache.apply(&event("THREAD_UPDATE", &mine));
+    assert!(thread_names(&cache).is_empty());
+    let mut other = thread("121", "other");
+    other["member"] = json!({"id":"121", "user_id":"2"});
+    cache.apply(&event(
+        "THREAD_LIST_SYNC",
+        &json!({"guild_id":"100", "threads":[mine, other], "members":[{"id":"120", "user_id":"2"}]}),
+    ));
+    assert!(thread_names(&cache).is_empty());
 }
 
 #[test]
@@ -1277,11 +1312,16 @@ fn only_threads_you_joined_and_that_are_active_are_listed() {
     let mut mine = thread(&at(started, 1), "mine");
     mine["member"] = json!({"user_id": "1"});
     mine["thread_metadata"] = json!({"archived": false, "auto_archive_duration": 1440});
-    mine["last_message_id"] = json!(at(started + day, 2));
+    let recent = message(
+        &at(started + day, 2),
+        &at(started, 1),
+        &user("2", "friend"),
+        "reply",
+    );
     let theirs = thread(&at(started, 3), "theirs");
     cache.apply(&event(
         "THREAD_LIST_SYNC",
-        &json!({"guild_id": "100", "threads": [mine, theirs]}),
+        &json!({"guild_id": "100", "threads": [mine, theirs], "most_recent_messages": [recent]}),
     ));
     let listed = |now: u64| -> Vec<&str> {
         cache

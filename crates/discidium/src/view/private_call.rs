@@ -180,7 +180,8 @@ fn card(s: &State, call: &Incoming, p: &Palette) -> El {
                             text(title.to_owned())
                                 .font(NAME)
                                 .color(p.heading)
-                                .truncate(),
+                                .truncate()
+                                .help_when_truncated(title),
                         )
                         .child(text(call.detail()).font(SMALL).color(p.muted).truncate()),
                 ),

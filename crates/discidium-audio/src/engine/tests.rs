@@ -4,6 +4,7 @@ use discidium_voice::SILENCE;
 
 use super::*;
 
+mod media;
 mod microphone_test;
 mod processing;
 mod push_to_talk;

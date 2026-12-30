@@ -55,12 +55,12 @@ impl State {
             return;
         };
         if connected {
-            if let Some(kept) = self.emoji_uses.known.get(&account).cloned() {
+            if let Some(kept) = self.stores.emoji_uses.borrow().known.get(&account).cloned() {
                 session.restore_emoji_uses(kept);
             }
             return;
         }
         let kept = session.cache().kept_emoji_uses();
-        self.emoji_uses.keep(account, kept);
+        self.stores.emoji_uses.borrow_mut().keep(account, kept);
     }
 }

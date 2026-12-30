@@ -12,6 +12,7 @@ fn offline_preview_stays_visible_until_the_full_image_decodes() {
             url: "large".to_owned(),
             width: 960,
             height: 540,
+            source: [1920, 1080],
         },
         preview: Some("small".to_owned()),
         original: Some("original".to_owned()),

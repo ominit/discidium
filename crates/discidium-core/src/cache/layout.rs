@@ -71,6 +71,14 @@ impl Cache {
     }
 
     pub fn channel_entries(&self, guild: GuildId) -> Vec<ChannelEntry<'_>> {
+        self.channel_entries_with_selection(guild, None)
+    }
+
+    pub fn channel_entries_with_selection(
+        &self,
+        guild: GuildId,
+        selected: Option<ChannelId>,
+    ) -> Vec<ChannelEntry<'_>> {
         let Some(info) = self.guilds.get(&guild) else {
             return Vec::new();
         };
@@ -82,8 +90,8 @@ impl Cache {
         for channel in info.channels.iter().filter_map(|id| self.channels.get(id)) {
             if channel.kind.is_thread() {
                 if let Some(parent) = channel.parent_id
-                    && !channel.is_archived()
-                    && (bot || self.is_joined(channel.id))
+                    && (selected == Some(channel.id)
+                        || (!channel.is_archived() && (bot || self.is_joined(channel.id))))
                 {
                     threads.entry(parent).or_default().push(channel);
                 }

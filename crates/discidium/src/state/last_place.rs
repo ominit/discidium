@@ -230,7 +230,8 @@ impl State {
         if let Some(mention) = mention.filter(|_| self.settings.mentions_first) {
             return Some(Arrival::At(mention));
         }
-        let seen = self.last_places.known.get(&me);
+        let places = self.stores.last_places.borrow();
+        let seen = places.known.get(&me);
         let place = match self.settings.landing {
             Landing::Friends => None,
             Landing::LatestConversation if bot => return Some(Arrival::LatestConversation),
@@ -270,13 +271,13 @@ impl State {
         });
         let places: Vec<_> = places.collect();
         for (account, place) in places {
-            self.last_places.note(account, place);
+            self.stores.last_places.borrow_mut().note(account, place);
         }
         if matches!(
             self.settings.landing,
             Landing::LastPlace | Landing::LastServer
         ) {
-            self.last_places.save();
+            self.stores.last_places.borrow_mut().save();
         }
     }
 }

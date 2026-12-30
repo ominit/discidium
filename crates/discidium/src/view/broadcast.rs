@@ -1,13 +1,15 @@
+mod audio;
+mod screen;
+
 use rune::{Color, Cursor, El, Icon, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 
 use super::controls::{
-    Tone, button, dialog, icon_button, note, panel_header, spinner, switch, text_button,
-    with_scroll_bar,
+    Tone, bare_button, button, dialog, note, panel_header, spinner, text_button, with_scroll_bar,
 };
 use crate::icons;
 use crate::palette::{Palette, SMALL_STRONG};
 use crate::state::State;
-use crate::state::broadcast::{Chooser, Kind, Picker};
+use crate::state::broadcast::{Kind, Picker};
 
 fn details(kind: Kind, active: bool) -> (&'static str, &'static Icon, &'static str) {
     match kind {
@@ -35,69 +37,35 @@ pub(super) fn buttons(s: &State, stage: bool, pinned: bool, p: &Palette) -> Opti
     {
         return None;
     }
-    let mut buttons = row().gap(4.0);
-    if !stage {
-        buttons = buttons.w_full().mt(6.0);
-    }
+    let size = if stage { 36.0 } else { 30.0 };
+    let prefix = if stage { "stage" } else { "share" };
+    let mut buttons = row().gap(if stage { 4.0 } else { 2.0 });
     for kind in [Kind::Camera, Kind::Screen] {
         let active = s.broadcast.active(kind);
         let (name, glyph, title) = details(kind, active);
-        let key = format!("{}-{name}", if stage { "stage" } else { "share" });
-        let ink = if active { p.danger_text } else { p.text };
-        let button = if stage {
-            icon_button(key, title, glyph, 36.0, p).help_above()
+        let button = bare_button(format!("{prefix}-{name}"), title, size, p)
+            .help_above()
+            .modal_exempt(pinned)
+            .child(
+                icon(glyph, (size * 0.6).round())
+                    .color(if active { p.online_text } else { p.muted })
+                    .group_color(if active { p.online_text } else { p.heading }),
+            )
+            .on_press(move |s: &mut State| s.toggle_capture(kind));
+        buttons = buttons.child(if active {
+            button.fill(p.online.alpha(0.2)).hover(p.online.alpha(0.34))
+        } else if stage {
+            button.fill(p.hover).hover(p.selected)
         } else {
-            row()
-                .key(key)
-                .h(30.0)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .center()
-                .gap(5.0)
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label(title)
-                .focusable(true)
-                .child(icon(glyph, 15.0).color(ink))
-                .child(
-                    text(title)
-                        .font(SMALL_STRONG)
-                        .color(ink)
-                        .truncate()
-                        .shrink()
-                        .min_w(0.0),
-                )
-        };
-        buttons = buttons.child(
             button
-                .radius(7.0)
-                .fill(if active { p.danger.alpha(0.2) } else { p.hover })
-                .hover(p.selected)
-                .modal_exempt(pinned)
-                .on_press(move |s: &mut State| s.toggle_capture(kind)),
-        );
+        });
     }
     Some(buttons)
 }
 
-fn audio(chooser: &Chooser, p: &Palette) -> El {
-    if !cfg!(any(target_os = "linux", windows)) {
-        return note("System audio sharing isn't available on this platform.", p);
-    }
-    row().w_full().center_y().gap(14.0)
-        .child(col().grow(1.0).shrink().min_w(0.0).gap(3.0)
-            .child(text("Include system audio").font(SMALL_STRONG).color(p.heading))
-            .child(note("Shares all sounds on the default output, even for one window. Use another output for the call to avoid echo.", p)))
-        .child(switch("include-audio", "Include system audio", chooser.audio, p, |s: &mut State| {
-            if let Some(chooser) = &mut s.broadcast.chooser {
-                chooser.audio = !chooser.audio;
-            }
-        }))
-}
-
-pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
+pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
     let chooser = s.broadcast.chooser.as_ref()?;
+    let short = height < 600.0;
     let screen = chooser.kind == Kind::Screen;
     let visible_to_stream = !screen && s.broadcast.active(Kind::Screen);
     let kind = chooser.kind;
@@ -106,21 +74,36 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
     } else {
         "Turn on your camera"
     };
-    let mut card = col().w(496.0).shrink().min_h(0.0).child(panel_header(
-        title,
-        "capture-close",
-        "Cancel",
-        p,
-        State::cancel_capture_preview,
-    ));
+    let mut card = col()
+        .w(match (&chooser.picker, screen) {
+            (Picker::Preview { .. }, true) => 652.0,
+            (_, true) => 612.0,
+            _ => 496.0,
+        })
+        .shrink()
+        .min_h(0.0)
+        .child(panel_header(
+            title,
+            "capture-close",
+            "Cancel",
+            p,
+            State::cancel_capture_preview,
+        ));
     let mut body = col()
         .key("capture-content")
         .w_full()
         .min_h(0.0)
         .shrink()
-        .padding(16.0)
+        .px(16.0)
+        .py(if screen && short { 10.0 } else { 16.0 })
         .gap(10.0)
-        .max_h(300.0)
+        .max_h(if !screen {
+            300.0
+        } else if matches!(chooser.picker, Picker::List(_)) {
+            568.0
+        } else {
+            (height - 162.0).max(318.0)
+        })
         .scroll(ScrollSpec::default());
     let again = || {
         text_button("capture-back", "Choose again", p)
@@ -160,6 +143,9 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
             );
             footer = footer.child(again());
         }
+        Picker::List(list) if screen => {
+            body = body.child(screen::sources(list, p));
+        }
         Picker::List(list) => {
             body = body.child(note(
                 if visible_to_stream {
@@ -170,13 +156,6 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                 p,
             ));
             for (index, choice) in list.iter().enumerate() {
-                let glyph = if !screen {
-                    &icons::CAMERA
-                } else if choice.screen {
-                    &icons::DESKTOP
-                } else {
-                    &icons::PRESENT
-                };
                 let title = choice.name.as_str();
                 body = body.child(
                     row()
@@ -193,7 +172,7 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                         .focusable(true)
                         .role("button")
                         .label(title.to_owned())
-                        .child(icon(glyph, 18.0).color(p.muted))
+                        .child(icon(&icons::CAMERA, 18.0).color(p.muted))
                         .child(
                             text(title)
                                 .font(SMALL_STRONG)
@@ -210,35 +189,78 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
         }
         Picker::Preview {
             capture,
-            ready,
+            size,
+            source,
             label,
         } => {
+            let ready = size.is_some();
             let preview = el()
                 .key("capture-preview")
-                .w_full()
-                .h(if screen { 140.0 } else { 164.0 })
                 .center()
                 .clip_rounded(8.0)
-                .fill(Color::BLACK)
-                .native_surface(capture.surface(), SurfaceFit::Fit);
-            body = body
-                .child(
-                    text(label.as_str())
-                        .key("capture-label")
-                        .font(SMALL_STRONG)
-                        .color(p.heading)
-                        .truncate_middle()
-                        .help_when_truncated(label.clone()),
-                )
-                .child(preview.children((!*ready).then(|| spinner(22.0, p))));
+                .native_surface(capture.surface(), SurfaceFit::Fit)
+                .children((!ready).then(|| spinner(22.0, p)));
+            let preview = if screen {
+                let height = if short { 134.0 } else { 169.0 };
+                let [w, h] = size.unwrap_or([16, 9]).map(|d| d as f32);
+                let scale = (300.0 / w).min(height / h);
+                el().w_full()
+                    .h(height)
+                    .center()
+                    .child(preview.size(w * scale, h * scale))
+            } else {
+                preview.w_full().h(164.0).fill(Color::BLACK)
+            };
+            let label = text(label.as_str())
+                .key("capture-label")
+                .font(SMALL_STRONG)
+                .color(p.heading)
+                .truncate_middle()
+                .help_when_truncated(label.clone());
             if screen {
-                body = body.child(if s.voice.testing {
+                let badge = match source {
+                    Some(rune::ScreenSourceKind::Display) => icon(&icons::DESKTOP, 20.0)
+                        .key("capture-display-icon")
+                        .color(p.muted),
+                    Some(rune::ScreenSourceKind::Window) => match &chooser.app_icon {
+                        Some(pixels) => el()
+                            .key("capture-app-icon")
+                            .size(20.0, 20.0)
+                            .pixels_fit(pixels, SurfaceFit::Fit),
+                        None => icon(&icons::APP_WINDOW, 20.0)
+                            .key("capture-window-icon")
+                            .color(p.muted),
+                    },
+                    _ => icon(&icons::PRESENT, 20.0).color(p.muted),
+                };
+                let label = row()
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .child(badge)
+                    .child(label.font(crate::palette::ENTRY).shrink().min_w(0.0));
+                let audio = if s.voice.testing {
                     note("Stop the microphone test to include system audio.", p)
                 } else {
-                    audio(chooser, p)
-                });
+                    audio::controls(chooser, p, short)
+                };
+                body = body.child(
+                    row()
+                        .w_full()
+                        .gap(16.0)
+                        .child(
+                            col()
+                                .w(300.0)
+                                .gap(8.0)
+                                .child(preview)
+                                .child(label)
+                                .child(screen::quality(chooser, p)),
+                        )
+                        .child(el().w(1.0).fill(p.separator))
+                        .child(col().grow(1.0).min_w(0.0).child(audio)),
+                );
             } else {
-                body = body.child(note(
+                body = body.child(label).child(preview).child(note(
                     if visible_to_stream {
                         "Your screen share may show this preview."
                     } else {
@@ -247,6 +269,7 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                     p,
                 ));
             }
+            let can_start = ready && chooser.audio_ready();
             footer = footer.child(again()).child(
                 button(
                     "capture-start",
@@ -255,17 +278,19 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                     p,
                 )
                 .on_press(State::start_sharing)
-                .disabled(!ready)
-                .opacity(if *ready { 1.0 } else { 0.5 }),
+                .disabled(!can_start)
+                .opacity(if can_start { 1.0 } else { 0.5 }),
             );
         }
     }
-    card = card.child(with_scroll_bar(body, p)).child(footer);
-    Some(dialog(
-        "capture-dialog",
-        title,
-        p,
-        State::cancel_capture_preview,
-        card,
-    ))
+    card = card.child(with_scroll_bar(body, p));
+    if !matches!(&chooser.picker, Picker::List(_) | Picker::Loading(_)) {
+        card = card.child(footer);
+    }
+    let key = match chooser.picker {
+        Picker::List(_) => "capture-picker",
+        Picker::Preview { .. } => "capture-setup",
+        Picker::Loading(_) | Picker::Warning | Picker::Problem(_) => "capture-dialog",
+    };
+    Some(dialog(key, title, p, State::cancel_capture_preview, card))
 }

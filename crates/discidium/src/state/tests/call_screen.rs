@@ -331,7 +331,14 @@ fn messages_stay_unread_until_the_chat_is_open() {
 #[test]
 fn a_notification_opens_the_chat_it_is_about() {
     let mut h = in_server();
-    h.change(|state| state.receive(Inbox::OpenChannel(LOUNGE)));
+    let session = h.state().client().unwrap().session.id();
+    h.change(|state| {
+        state.receive(Inbox::OpenChannel {
+            session,
+            channel: LOUNGE,
+            activation: None,
+        });
+    });
     h.frames_until(|rt| rt.find("chat-panel").is_some());
     assert!(h.state().call().is_none());
 }

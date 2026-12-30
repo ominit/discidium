@@ -327,13 +327,33 @@ fn a_bot_keeps_its_timed_status_here() {
 }
 
 #[test]
-fn the_plugin_says_it_chooses_the_status() {
+fn the_status_menu_can_pause_and_resume_automatic_dnd() {
     let mut h = card();
+    h.rt.set_viewport((720.0, 480.0), 1.0);
     h.change(|state| state.toggle_plugin(DND_IDLE));
-    h.rt.frame(0.3);
-    assert!(has(&mut h, "status-chosen"));
-    rest(&mut h, "status-chosen");
-    assert!(!has(&mut h, "user-status-menu"));
+    h.frames_until(|rt| told(rt, "dnd"));
+    h.click("user-status");
+    assert!(has(&mut h, "status-dnd-idle"));
+    assert!(h.texts().contains(&"Automatic".to_owned()));
+    rest(&mut h, "status-invisible");
+    h.click("status-invisible-1");
+    h.frames_until(|rt| told(rt, "invisible") && !saved(rt).is_empty());
+    let settings = saved(&h.rt);
+    assert_eq!(settings[0].status, Some(Status::Invisible));
+    assert!(settings[0].status_expires_ms.is_some());
+    assert!(!h.state().plugins.silences_notifications());
+    assert!(h.state().settings.plugins[DND_IDLE].on);
+    h.click("status-picker");
+    h.click("user-status");
+    h.click("status-dnd-idle");
+    h.frames_until(|rt| told(rt, "dnd"));
+    assert!(h.state().plugins.silences_notifications());
+    assert_eq!(saved(&h.rt).len(), 1);
+    h.change(|s| s.toggle_plugin(DND_IDLE));
+    h.frames_until(|rt| told(rt, "invisible"));
+    h.click("status-picker");
+    h.click("user-status");
+    assert!(!has(&mut h, "status-dnd-idle"));
 }
 
 fn grace(tab: Option<ProfileTab>) -> Harness {
@@ -394,6 +414,70 @@ fn a_song_shows_how_far_it_is_and_links_to_spotify() {
 }
 
 #[test]
+fn a_short_profile_shows_game_then_music_without_hover_details() {
+    let mut h = grace(None);
+    h.rt.set_viewport((720.0, 480.0), 1.0);
+    h.rt.frame(0.5);
+    let game = "The Long Voyage Beyond the Edge of the Known World";
+    let title = "The Last Train Through the Mountains at Midnight";
+    let artists = "The Compilers; The Linkers; The Static Analyzers";
+    let album = "After Hours Live at the Assembly Hall";
+    let now = unix_ms();
+    servers::fake(h.state()).dispatch(
+        "PRESENCE_UPDATE",
+        json!({
+            "user": {"id": "1002"}, "status": "idle",
+            "activities": [
+                {"type": 4, "name": "Custom Status", "state": "Out at sea"},
+                {
+                    "type": 2, "name": "Spotify", "details": title, "state": artists,
+                    "assets": {"large_image": "spotify:night", "large_text": album},
+                    "sync_id": "3nIghtDr1veC0mp1lers22",
+                    "timestamps": {"start": now, "end": now + 208_000}
+                },
+                {"type": 0, "name": game}
+            ]
+        }),
+    );
+    h.frames_until(|rt| rt.find("activity-1").is_some());
+    h.rt.frame(0.5);
+    assert!(h.rt.elements().iter().any(|el| {
+        el.path.contains("profile-status/") && el.text.as_deref() == Some("Out at sea")
+    }));
+    let [_, top, _, height] = rect(&h, "activity-0");
+    assert!(top + height <= rect(&h, "activity-1")[1]);
+    let [x, y, _, height] = rect(&h, "profile-scroll");
+    assert!(y + height <= rect(&h, "profile-message-box")[1]);
+    let (_, before) = h.place("activity-0");
+    h.rt.wheel(x + 20.0, y + 20.0, -120.0);
+    h.rt.frame(0.5);
+    assert!(h.place("activity-0").1 < before);
+    for (index, value) in [(0, game), (1, title), (1, artists), (1, album)] {
+        let path = format!("activity-{index}/");
+        let line =
+            h.rt.elements()
+                .into_iter()
+                .find(|el| el.path.contains(&path) && el.text.as_deref() == Some(value))
+                .unwrap_or_else(|| panic!("missing {value}"));
+        assert!(line.text_cut, "{value}");
+        let [x, y, w, height] = line.visible;
+        assert!(w > 0.0 && height > 0.0, "{value}");
+        h.rt.pointer_move(x + w / 2.0, y + height / 2.0);
+        for _ in 0..5 {
+            h.rt.frame(0.2);
+        }
+        assert!(h.rt.help_tooltip().is_none(), "{value}");
+    }
+    assert_eq!(redraws(&mut h), 3);
+    h.click("activity-title");
+    h.click("activity-art");
+    assert_eq!(
+        h.rt.take_url_requests(),
+        ["https://open.spotify.com/track/3nIghtDr1veC0mp1lers22"; 2]
+    );
+}
+
+#[test]
 fn a_song_moves_once_a_second_and_only_while_it_shows() {
     let mut h = grace(None);
     assert_eq!(redraws(&mut h), 3);
@@ -401,6 +485,49 @@ fn a_song_moves_once_a_second_and_only_while_it_shows() {
     assert_eq!(redraws(&mut h), 3);
     h.click("profile-tab-about");
     h.rt.frame(0.5);
+    assert_eq!(redraws(&mut h), 0);
+}
+
+#[test]
+fn my_activity_tab_keeps_the_song_when_my_game_ends() {
+    let mut h = music::playing();
+    let me = h.state().client().unwrap().snapshot.me.as_ref().unwrap().id;
+    h.change(|s| {
+        let game = json!({"application_id": "77", "name": "Stack", "executables": []});
+        s.games
+            .observe(serde_json::from_value(game).unwrap(), unix_ms());
+        s.open_profile(me, Spot::default().into());
+    });
+    let both = |rt: &mut Runtime<State>| {
+        let shown = rt.elements();
+        [("activity-0/", "Stack"), ("activity-1/", "Night Drive")]
+            .iter()
+            .all(|(path, value)| {
+                shown.iter().any(|el| {
+                    !el.exiting && el.path.contains(path) && el.text.as_deref() == Some(*value)
+                })
+            })
+    };
+    h.frames_until(both);
+    h.click("profile-picture");
+    h.click("profile-tab-activity");
+    h.frames_until(both);
+    h.change(|s| s.games.observe(None, unix_ms()));
+    h.frames_until(|rt| {
+        rt.elements().iter().any(|el| {
+            !el.exiting
+                && el.path.contains("activity-0/")
+                && el.text.as_deref() == Some("Night Drive")
+        })
+    });
+    assert!(has(&mut h, "profile-pane-Activity"));
+    assert_eq!(redraws(&mut h), 3);
+    servers::fake(h.state()).dispatch(
+        "SESSIONS_REPLACE",
+        json!([{"session_id":"all","status":"online","activities":[]}]),
+    );
+    h.frames_until(|rt| rt.find("profile-pane-About").is_some());
+    assert!(!has(&mut h, "profile-tab-activity"));
     assert_eq!(redraws(&mut h), 0);
 }
 

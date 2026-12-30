@@ -220,6 +220,14 @@ fn animated_emoji_load_as_gifs() {
 }
 
 #[test]
+fn unfinished_syntax_does_not_carry_into_the_next_message() {
+    let first = render("```rust\n/* unfinished\n```");
+    assert!(styled(&first).contains(&("/* unfinished", Style::Syntax(Syntax::Comment))));
+    let next = render("```rust\nlet x = 1;\n```");
+    assert!(styled(&next).contains(&("let ", Style::Syntax(Syntax::Keyword))));
+}
+
+#[test]
 fn highlights_code_blocks_with_a_language() {
     let rendered = render("```rust\nfn main() { let x = \"hi\"; }\n```");
     assert_eq!(rendered.text, "fn main() { let x = \"hi\"; }");

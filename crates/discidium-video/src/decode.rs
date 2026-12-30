@@ -4,9 +4,8 @@ use rust_h264::nal::{NalUnitType, parse_annex_b, parse_sps_info};
 use rust_h264::threading::ThreadedDecoder;
 use tracing::debug;
 
-use crate::{Matrix, Picture};
+use crate::{MOST_PIXELS, Matrix, Picture};
 
-const MOST_PIXELS: u32 = 4_096 * 2_304;
 const BT709: u8 = 1;
 const THREADS: usize = 3;
 

@@ -1,5 +1,7 @@
 use super::*;
 
+mod windows;
+
 fn token(h: &Harness) -> &str {
     &h.state().client().unwrap().token
 }
@@ -75,7 +77,7 @@ fn switching_back_returns_to_the_open_channel_and_its_draft() {
             name: None,
             picture: None,
         };
-        state.parked.push(second.into());
+        state.windows.parked_mut().push(second.into());
         state.switch_account(0);
     });
     h.frames_until(connected);
@@ -112,7 +114,7 @@ fn an_account_saved_without_a_name_borrows_it_from_people_already_known() {
             name: None,
             picture: None,
         };
-        state.parked.push(ada.into());
+        state.windows.parked_mut().push(ada.into());
     });
     let accounts = h.state().accounts();
     assert_eq!(accounts[1].name, "Ada");
@@ -170,7 +172,7 @@ fn logging_out_of_another_account_keeps_this_one() {
 fn duplicate_display_names_have_distinct_switch_and_logout_labels() {
     let mut h = in_general();
     h.change(|state| {
-        state.parked.push(
+        state.windows.parked_mut().push(
             SavedAccount {
                 account: Account {
                     kind: AccountKind::User,

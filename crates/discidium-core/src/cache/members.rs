@@ -49,8 +49,23 @@ pub struct MemberCounts {
 }
 
 impl Cache {
-    pub(crate) fn watch_member_channel(&mut self, guild: GuildId, channel: ChannelId) {
-        self.member_channels.insert(guild, channel);
+    pub fn member_panel(
+        &self,
+        guild: GuildId,
+        selected: Option<ChannelId>,
+    ) -> (&[Option<ListItem>], Option<MemberCounts>) {
+        if self.bot_access.is_none()
+            && let Some(thread) = selected.and_then(|id| self.channel(id))
+            && thread.kind.is_thread()
+        {
+            return self
+                .thread_roster
+                .as_ref()
+                .filter(|roster| roster.guild == guild && roster.thread == thread.id)
+                .map(|roster| (roster.list.items.as_slice(), roster.list.counts))
+                .unwrap_or_default();
+        }
+        (self.member_rows(guild), self.member_counts(guild))
     }
 
     pub(super) fn restore_member_list(&mut self, guild: GuildId, mut list: MemberList) {
@@ -85,6 +100,11 @@ impl Cache {
     }
 
     pub(super) fn forget_list_member(&mut self, guild: GuildId, user: UserId) {
+        if let Some(roster) = &mut self.thread_roster
+            && roster.guild == guild
+        {
+            roster.users.remove(&user);
+        }
         if let Some(list) = self.member_lists.get_mut(&guild) {
             for item in &mut list.items {
                 if matches!(item, Some(ListItem::Member(member)) if member.user.id == user) {

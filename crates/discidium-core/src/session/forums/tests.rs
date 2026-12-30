@@ -30,7 +30,7 @@ async fn answering(
 
 fn shown(session: &Session) -> usize {
     let cache = session.cache();
-    cache.forum_posts(cache.channel(FORUM).unwrap()).len()
+    cache.active_threads(cache.channel(FORUM).unwrap()).len()
 }
 
 fn since_connecting(fake: &FakeDiscord) -> (Vec<Value>, Vec<ReceivedRequest>) {

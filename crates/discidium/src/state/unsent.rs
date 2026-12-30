@@ -228,7 +228,7 @@ impl State {
 
     pub(super) fn load_unsent(&mut self, session: SessionId) {
         let (inbox, wake) = (self.inbox_tx.clone(), Arc::clone(&self.backend.wake));
-        let store = self.unsent.clone();
+        let store = self.stores.unsent.clone();
         let Some(client) = self
             .everyone_mut()
             .find(|client| client.session.id() == session)
@@ -253,11 +253,11 @@ impl State {
     }
 
     pub(super) fn unsent_loaded(&mut self, session: SessionId, saved: Saved) {
-        let Some(store) = self.unsent.clone() else {
+        let Some(store) = self.stores.unsent.clone() else {
             return;
         };
-        let first = self.staged_files + 1;
-        self.staged_files += u64::try_from(saved.staged().count()).unwrap_or_default();
+        let count = u64::try_from(saved.staged().count()).unwrap_or_default();
+        let first = self.stores.reserve_files(count);
         let client = self
             .everyone_mut()
             .find(|client| client.session.id() == session);
@@ -269,7 +269,7 @@ impl State {
     }
 
     pub(super) fn keep_unsent(&mut self, tx: &mut Tx) {
-        let Some(store) = self.unsent.clone() else {
+        let Some(store) = self.stores.unsent.clone() else {
             return;
         };
         let now = Instant::now();
@@ -288,7 +288,7 @@ impl State {
 
     pub(super) fn save_unsent(&mut self) {
         self.finish_recording();
-        let Some(store) = self.unsent.clone() else {
+        let Some(store) = self.stores.unsent.clone() else {
             return;
         };
         let now = Instant::now();
@@ -299,7 +299,7 @@ impl State {
     }
 
     pub(super) fn forget_unsent(&self, account: UserId) {
-        if let Some(store) = &self.unsent {
+        if let Some(store) = &self.stores.unsent {
             store.forget(account);
         }
     }

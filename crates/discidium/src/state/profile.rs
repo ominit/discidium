@@ -287,23 +287,20 @@ impl ClientScreen {
         let (Some(open), Some(profile)) = (&mut self.profile, &self.snapshot.profile) else {
             return false;
         };
-        let active = if profile.own {
-            own_game
-        } else {
-            !profile.playing.is_empty()
-        };
-        if open.full == Some(ProfileTab::Activity) && !active {
+        let local_game = profile.own && own_game;
+        if open.full == Some(ProfileTab::Activity) && !local_game && profile.playing.is_empty() {
             open.full = Some(ProfileTab::About);
             open.on_screen.clear();
             return true;
         }
-        let moves = |index: &usize| {
-            if profile.own {
-                own_game
-            } else {
-                let shown = profile.playing.get(*index);
-                shown.is_some_and(|playing| playing.moves_at(open.second * 1000))
+        let moves = |&index: &usize| {
+            if local_game && index == 0 {
+                return true;
             }
+            profile
+                .playing
+                .get(index - usize::from(local_game))
+                .is_some_and(|playing| playing.moves_at(open.second * 1000))
         };
         if !open.on_screen.iter().any(moves) {
             return false;

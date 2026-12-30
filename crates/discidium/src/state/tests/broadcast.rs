@@ -1,3 +1,7 @@
+mod stage;
+
+pub(super) mod chooser;
+
 use super::*;
 use crate::state::broadcast::Kind;
 use discidium_core::Feed;
@@ -64,13 +68,20 @@ fn camera_preview_is_local_until_confirmed_and_shutdown_stops_the_device() {
     });
     h.frames_until(|rt| {
         rt.state
-            .backend
-            .replay
-            .as_ref()
-            .unwrap()
-            .call_voice()
-            .video_frames(1000)
-            > 0
+            .call_here()
+            .is_some_and(|call| call.privacy_code.is_some())
+    });
+    let mut next = std::time::Instant::now();
+    h.frames_until(|rt| {
+        let now = std::time::Instant::now();
+        if now >= next {
+            assert_eq!(fake.push_test_frame(64, 48).unwrap(), 1);
+            next = now + Duration::from_millis(66);
+        }
+        let server = rt.state.backend.replay.as_ref().unwrap().call_voice();
+        let video = server.video_state(1000);
+        let size = &video["streams"][0]["max_resolution"];
+        size["width"] == 64 && size["height"] == 48 && server.video_frames(1000) >= 2
     });
     h.click("leave-call");
     assert_eq!(fake.active_count(), 0);
@@ -89,10 +100,18 @@ fn a_window_preview_never_broadcasts_on_escape_or_call_exit() {
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-start").is_some());
     assert_eq!(fake.active_count(), 1);
-    assert!(h.texts().contains(&"Window: Drawing board".to_owned()));
+    assert!(h.texts().contains(&"Drawing board".to_owned()));
     let [_, y, _, height] = area(&h, "capture-start").unwrap();
-    assert!(y >= 0.0 && y + height <= 480.0);
-    assert!(!h.state().broadcast.chooser.as_ref().unwrap().audio);
+    assert!(
+        y >= 0.0 && y + height <= 480.0,
+        "start {y} + {height}, dialog {:?}, body {:?}",
+        area(&h, "capture-setup"),
+        area(&h, "capture-content")
+    );
+    assert_eq!(
+        h.state().broadcast.chooser.as_ref().unwrap().outputs.mode,
+        crate::state::broadcast::AudioMode::Off
+    );
     h.rt.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
@@ -253,7 +272,8 @@ fn sharing_system_audio_disables_microphone_playback_until_stopped() {
     h.click("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
-    h.click("include-audio");
+    h.click("share-mode-device");
+    h.click("share-output-default");
     h.click("capture-start");
     assert!(h.state().broadcast.sharing_audio());
     h.change(|s| s.show_settings(Some(SettingsPage::Voice)));
@@ -282,7 +302,8 @@ fn a_microphone_test_cannot_be_sent_as_system_audio() {
     h.change(|s| {
         s.test_microphone();
         assert!(s.voice.testing);
-        s.broadcast.chooser.as_mut().unwrap().audio = true;
+        s.broadcast.chooser.as_mut().unwrap().outputs.mode =
+            crate::state::broadcast::AudioMode::Device;
         s.start_sharing();
     });
     assert_eq!(screen.active_count(), 0);

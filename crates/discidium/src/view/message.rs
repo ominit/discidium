@@ -336,6 +336,7 @@ fn thread_card(thread: &ThreadItem, images: &Images, p: &Palette) -> El {
                 .font(BODY_STRONG)
                 .color(p.heading)
                 .truncate()
+                .help_when_truncated(thread.name.clone())
                 .shrink()
                 .min_w(0.0),
         )

@@ -15,7 +15,7 @@ fn asked_for_messages(rt: &Runtime<State>) -> bool {
         .backend
         .replay
         .iter()
-        .flat_map(FakeDiscord::requests)
+        .flat_map(|server| server.requests())
         .any(|request| request.path.contains("/messages?"))
 }
 

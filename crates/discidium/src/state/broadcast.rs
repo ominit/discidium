@@ -1,3 +1,5 @@
+mod limits;
+mod outputs;
 mod send;
 mod source;
 
@@ -6,12 +8,15 @@ use std::time::Duration;
 use discidium_core::model::{ChannelId, UserId};
 use discidium_core::voice::Status;
 use discidium_core::{Session, SessionId};
+use discidium_video::Quality;
 use rune::{NativeSurface, Tx};
 
 use super::State;
 use crate::stream_audio::StreamAudio;
+use limits::Limits;
+pub use outputs::{AudioMode, Outputs};
 use source::Capture;
-pub use source::Picker;
+pub use source::{Choice, Picker};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -39,7 +44,11 @@ pub struct Broadcast {
 pub struct Chooser {
     pub kind: Kind,
     pub picker: Picker,
-    pub audio: bool,
+    pub outputs: Outputs,
+    pub window_audio: Option<outputs::WindowInfo>,
+    pub app_icon: Option<rune::Pixels>,
+    pub quality: Quality,
+    pub limits: Limits,
 }
 
 struct Live {
@@ -99,8 +108,11 @@ impl Broadcast {
         }
     }
 
-    pub(super) fn local(&self, user: UserId) -> Option<NativeSurface> {
-        let live = self.camera.as_ref()?;
+    pub(super) fn local(&self, user: UserId, kind: Kind) -> Option<NativeSurface> {
+        let live = match kind {
+            Kind::Camera => self.camera.as_ref()?,
+            Kind::Screen => self.screen.as_ref()?,
+        };
         (live.session.cache().me()?.id == user).then(|| live.capture.surface().clone())
     }
 
@@ -134,26 +146,33 @@ impl State {
         let Some(place) = self.publishing_place() else {
             return;
         };
-        if self.client().is_none_or(|c| c.session.id() != place.0) {
+        let Some(client) = self.client().filter(|c| c.session.id() == place.0) else {
             self.broadcast_problem("Switch to the account in the call before sharing.".to_owned());
             return;
-        }
-        if !self
-            .client()
-            .is_some_and(|client| client.session.can_publish_video())
-        {
+        };
+        if !client.session.can_publish_video() {
             self.broadcast_problem("You can't share video in this call.".to_owned());
             return;
         }
+        let limits = Limits::for_call(&client.session, place.1);
         self.broadcast.place = Some(place);
         self.broadcast.chooser = Some(Chooser {
             kind,
+            limits,
             picker: if kind == Kind::Camera && self.broadcast.active(Kind::Screen) {
                 Picker::Warning
             } else {
-                Picker::open(kind, self.backend.wake.clone())
+                Picker::open(kind, limits, self.backend.wake.clone())
             },
-            audio: false,
+            outputs: Outputs::default(),
+            window_audio: None,
+            app_icon: None,
+            quality: self
+                .broadcast
+                .chooser
+                .as_ref()
+                .filter(|chooser| chooser.kind == kind && limits.allows(chooser.quality))
+                .map_or_else(Quality::default, |chooser| chooser.quality),
         });
     }
 
@@ -161,13 +180,33 @@ impl State {
         if let Some(chooser) = &mut self.broadcast.chooser
             && matches!(chooser.picker, Picker::Warning)
         {
-            chooser.picker = Picker::open(Kind::Camera, self.backend.wake.clone());
+            chooser.picker = Picker::open(Kind::Camera, chooser.limits, self.backend.wake.clone());
+        }
+    }
+
+    pub fn preview_thumbnail(&mut self, index: usize) {
+        if let Some(Chooser {
+            kind: Kind::Screen,
+            picker: Picker::List(list),
+            ..
+        }) = &mut self.broadcast.chooser
+            && let Some(choice) = list.get_mut(index)
+        {
+            choice.load_thumbnail(self.backend.wake.clone());
         }
     }
 
     pub fn select_source(&mut self, index: usize) {
         if let Some(chooser) = &mut self.broadcast.chooser {
-            chooser.picker.pick(chooser.kind, index);
+            if self.backend.audio
+                && !self.voice.testing
+                && let Picker::List(list) = &chooser.picker
+                && let Some((number, name)) =
+                    list.get(index).and_then(|choice| choice.window.clone())
+            {
+                chooser.window_audio = Some(outputs::window_audio(&self.backend, number, name));
+            }
+            chooser.picker.pick(chooser.kind, chooser.limits, index);
         }
     }
 
@@ -182,15 +221,25 @@ impl State {
     }
 
     pub fn start_sharing(&mut self) {
+        if !self
+            .broadcast
+            .chooser
+            .as_ref()
+            .is_some_and(Chooser::audio_ready)
+        {
+            return;
+        }
         let Some(Chooser {
             kind,
             picker:
                 Picker::Preview {
                     capture,
-                    ready: true,
+                    size: Some(_),
                     ..
                 },
-            audio,
+            outputs,
+            quality,
+            ..
         }) = self.broadcast.chooser.take()
         else {
             return;
@@ -205,7 +254,22 @@ impl State {
             return;
         };
         let session = client.session.clone();
-        if audio && self.voice.testing {
+        if kind == Kind::Screen && !Limits::for_call(&session, channel).allows(quality) {
+            self.broadcast_problem(
+                "That quality is no longer available in this call. Choose a lower setting.".into(),
+            );
+            return;
+        }
+        let media = if outputs.media {
+            let Some(engine) = self.voice.engine.clone() else {
+                return self.broadcast_problem("Discidium audio is unavailable.".into());
+            };
+            Some(engine)
+        } else {
+            None
+        };
+        let audio = outputs.playback();
+        if audio.is_some() && self.voice.testing {
             self.broadcast_problem("Stop the microphone test before sharing system audio.".into());
             return;
         }
@@ -220,8 +284,10 @@ impl State {
             sender: None,
             audio: None,
         };
-        if kind == Kind::Screen && audio {
-            match StreamAudio::start(live.session.clone()) {
+        if kind == Kind::Screen
+            && let Some(playback) = audio
+        {
+            match StreamAudio::start(live.session.clone(), playback, media) {
                 Ok(stream) => live.audio = Some(stream),
                 Err(problem) => return self.broadcast_problem(problem),
             }
@@ -230,6 +296,7 @@ impl State {
             live.session.clone(),
             kind,
             live.capture.surface().clone(),
+            quality,
             self.backend.wake.clone(),
         ) {
             Ok(sender) => live.sender = Some(sender),
@@ -258,6 +325,11 @@ impl State {
         }
         if let Some(chooser) = &mut self.broadcast.chooser {
             changed |= chooser.picker.poll();
+            if !matches!(chooser.picker, Picker::Preview { .. }) {
+                chooser.window_audio = None;
+            } else {
+                changed |= chooser.poll_audio(&self.backend);
+            }
             if matches!(chooser.picker, Picker::Preview { .. }) {
                 tx.wake_after(Duration::from_millis(100));
             }

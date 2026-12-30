@@ -6,7 +6,13 @@ use rune::{Color, Cursor, El, TextEdit, col, el, row, text, text_input};
 use crate::palette::{BODY, HEADLINE, LABEL, NAME, Palette, SMALL};
 use crate::state::{LoginForm, SecondStep, SignIn, State};
 
-pub fn view(form: &LoginForm, can_use_password: bool, update: Option<El>, p: &Palette) -> El {
+pub fn view(
+    form: &LoginForm,
+    can_use_password: bool,
+    can_cancel: bool,
+    update: Option<El>,
+    p: &Palette,
+) -> El {
     let mut card = col().w(376.0).gap(16.0);
     card = match (&form.second, form.method) {
         (Some(second), SignIn::Password) => second_step(card, form, second, p),
@@ -25,7 +31,7 @@ pub fn view(form: &LoginForm, can_use_password: bool, update: Option<El>, p: &Pa
                 .wrap(),
         );
     }
-    if form.adding {
+    if can_cancel {
         card = card.child(
             quiet_button("cancel-add", "Cancel", p)
                 .on_press(|s: &mut State| s.cancel_add_account()),

@@ -49,7 +49,10 @@ pub(super) fn view(
         .child(actions);
     let inside = match tab {
         ProfileTab::About => details(profile, note, images, p),
-        ProfileTab::Activity => activity(profile, images, p),
+        ProfileTab::Activity => col()
+            .w_full()
+            .gap(12.0)
+            .children(super::activity::list(profile, images, p)),
         ProfileTab::Friends => friends(profile, skin, images, p),
         ProfileTab::Servers => servers(profile, images, p),
     };
@@ -195,16 +198,6 @@ fn details(profile: &ProfileView, note: Option<El>, images: &Images, p: &Palette
         ));
     }
     list.children(note)
-}
-
-fn activity(profile: &ProfileView, images: &Images, p: &Palette) -> El {
-    col().w_full().gap(12.0).children(
-        profile
-            .playing
-            .iter()
-            .enumerate()
-            .map(|(index, playing)| super::activity::view(index, playing, images, p)),
-    )
 }
 
 fn line(key: String, label: &str, picture: El, detail: Option<&str>, p: &Palette) -> El {

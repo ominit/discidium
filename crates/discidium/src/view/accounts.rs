@@ -1,7 +1,7 @@
 use rune::{Color, El, col, icon, row, text};
 
 use super::controls::{
-    Face, Tone, button, dialog, face, marked_button, menu_divider, panel_header, tag,
+    Face, Tone, button, dialog, face, icon_button, marked_button, menu_divider, panel_header, tag,
 };
 use crate::format::initials;
 use crate::icons;
@@ -67,11 +67,32 @@ pub(super) fn entry(s: &State, account: &KnownAccount, p: &Palette) -> El {
     if current {
         line = line.child(check(p));
     }
-    let parked = account.parked;
-    line.on_press(move |s: &mut State| match parked {
-        Some(index) => s.switch_account(index),
-        None => s.close_user_card(),
-    })
+    let revision = s.account_revision();
+    let Some(index) = account.parked else {
+        return line.on_press(|s: &mut State| s.close_user_card());
+    };
+    let pop_out = icon_button(
+        format!("pop-out-account-{index}"),
+        &format!("Open {} in a new window", label(account)),
+        &icons::EXTERNAL,
+        30.0,
+        p,
+    )
+    .on_press(move |s: &mut State| {
+        if s.account_revision() == revision {
+            s.pop_out_account(index);
+        }
+    });
+    row()
+        .key(format!("account-row-{index}-{revision}"))
+        .w_full()
+        .center_y()
+        .child(line.shrink().min_w(0.0).on_press(move |s: &mut State| {
+            if s.account_revision() == revision {
+                s.switch_account(index);
+            }
+        }))
+        .child(pop_out)
 }
 
 fn check(p: &Palette) -> El {
@@ -85,6 +106,7 @@ fn check(p: &Palette) -> El {
 
 fn line(s: &State, account: &KnownAccount, p: &Palette) -> El {
     let parked = account.parked;
+    let revision = s.account_revision();
     let mut names = row().gap(6.0).center_y().child(
         text(account.name.as_str())
             .font(BODY_STRONG)
@@ -98,6 +120,7 @@ fn line(s: &State, account: &KnownAccount, p: &Palette) -> El {
         names = names.child(tag("APP", p.accent));
     }
     row()
+        .key(format!("manage-row-{}-{revision}", key(account)))
         .w_full()
         .py(8.0)
         .gap(12.0)
@@ -118,7 +141,11 @@ fn line(s: &State, account: &KnownAccount, p: &Palette) -> El {
                 p,
             )
             .label(format!("Log out of {}", label(account)))
-            .on_press(move |s: &mut State| s.log_out_of(parked)),
+            .on_press(move |s: &mut State| {
+                if s.account_revision() == revision {
+                    s.log_out_of(parked);
+                }
+            }),
         )
 }
 

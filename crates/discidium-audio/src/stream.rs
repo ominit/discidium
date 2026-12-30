@@ -4,6 +4,31 @@ use opus::{Application, Bitrate, Channels, Encoder};
 use crate::microphone::decibels;
 use crate::{BLOCK, RATE};
 
+pub struct MediaFeed {
+    samples: rtrb::Consumer<f32>,
+}
+
+impl MediaFeed {
+    pub(crate) fn new() -> (rtrb::Producer<f32>, Self) {
+        let (write, samples) = rtrb::RingBuffer::new(4 * StreamEncoder::SAMPLES);
+        (write, Self { samples })
+    }
+
+    pub fn mix(&mut self, out: &mut [f32; StreamEncoder::SAMPLES]) -> bool {
+        let mut frame = [0.0; StreamEncoder::SAMPLES];
+        while self.samples.slots() >= 3 * frame.len() {
+            let _ = self.samples.pop_entire_slice(&mut frame);
+        }
+        if self.samples.pop_entire_slice(&mut frame).is_err() || frame.iter().all(|s| *s == 0.0) {
+            return false;
+        }
+        for (sum, sample) in out.iter_mut().zip(frame) {
+            *sum = (*sum + sample).clamp(-1.0, 1.0);
+        }
+        true
+    }
+}
+
 pub struct StreamEncoder {
     encoder: Encoder,
 }

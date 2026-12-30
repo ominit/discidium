@@ -24,7 +24,7 @@ Below is LLM generated
 
 ## Status
 
-Discidium is early, and you will run into bugs. It runs on Windows, macOS and x86_64 Linux. Most of the testing so far has been on NixOS, and nobody has tried it on a real Mac yet.
+Discidium is early, and you will run into bugs. It runs on Windows, macOS and x86_64 Linux.
 
 You can write your own plugins in [Gleam](https://gleam.run). The Plugins page in the settings opens the folder they go in, and you don't need to install Gleam. They can add to messages and the message bar, change what you send, and use the websites they list. There are [three examples](crates/discidium-outside/samples) to start from. Installing a plugin from a link isn't built yet, and the default client is still compiled in instead of being a set of plugins.
 
@@ -34,23 +34,31 @@ What works:
 - Managing a server's channels, roles and settings
 - Replies, edits, reactions, forwarding, pins, search, attachments, and creating and voting in polls
 - GIFs, stickers, custom emoji and slash commands
-- Friends, profiles, statuses and member lists
-- Voice channels with end-to-end encryption, so far only tried from a bot account
+- Spellcheck and on-demand message translation with Google Translate
+- Friends, profiles, connected accounts, statuses and member lists
 - Showing the game you're playing
-- Several accounts at once, including bot accounts
+- Music that Discord reports as your listening activity appears above your account. Turn off **Show now playing** in Settings > Activity to hide it.
+- Custom keyboard shortcuts and back and forward navigation
+- Multiple accounts, including bots. In Switch accounts, click a name to switch or the arrow beside it to open a separate window.
+- Copying images and magnifying details. Hold the mouse button over an image in the viewer to zoom in, then release to return.
 
-Calls in direct messages and groups, watching streams and viewing cameras work in replay tests. We haven't tried them on Discord yet.
+### Calls and screen sharing
 
-What doesn't work yet:
+You can join voice channels, call friends and groups, share your camera or screen, and watch other people's streams. Calls use end-to-end encryption.
 
-- Sharing your camera or screen
-- Push to talk
+Turn on **Push to talk** in Settings > Voice to choose a shortcut. If your desktop doesn't support global shortcuts, you can hold the button in the call panel instead.
+
+When you share your screen, choose **Apps** to share only the apps you select, or **Desktop** to share everything except the apps you mute. Both modes leave out Discidium's calls and notifications. Turn on Discidium in the list to share audio files and voice messages you play.
+
+On Windows and Linux, **Device** shares everything playing through one audio output, even when you share just one window. Use a different output for the call to avoid echo.
 
 ## Before you log in
 
 Third-party clients break Discord's terms of service, and Discord can ban accounts that use them. By default, Discidium tries to send the same requests as Discord's web client, and it follows Discord's rate limits. That doesn't make it safe. Don't log in with an account you'd mind losing.
 
 Discidium keeps your login in the system keychain. On Linux that means a Secret Service provider such as GNOME Keyring or KWallet. Without one, you have to log in every time you open it.
+
+Discidium also saves recent messages and images on disk so you can read cached channels and DMs offline. If you try to send a message while offline, it stays in the message box until you send it yourself.
 
 ## Install
 

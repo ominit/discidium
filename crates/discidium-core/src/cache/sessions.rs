@@ -9,6 +9,23 @@ pub(super) struct Summary {
 }
 
 impl Cache {
+    pub const fn own_activity_version(&self) -> u64 {
+        self.own_activity_version
+    }
+
+    pub fn own_activities(&self) -> &[serde_json::Value] {
+        &self.own_activities
+    }
+
+    pub(super) fn update_own_activities(
+        &mut self,
+        activities: impl Iterator<Item = serde_json::Value>,
+    ) {
+        self.own_activities.clear();
+        self.own_activities.extend(activities);
+        self.own_activity_version = self.own_activity_version.wrapping_add(1);
+    }
+
     pub fn combined_status(&self) -> Option<Status> {
         self.sessions.as_ref()?.overall
     }
@@ -50,6 +67,22 @@ impl Cache {
                 _ => continue,
             };
             slot.get_or_insert(status);
+        }
+        if let Some(all) = sessions
+            .iter()
+            .find(|s| s.session_id.as_deref() == Some("all"))
+            .and_then(|s| s.activities.as_ref())
+        {
+            self.update_own_activities(all.iter().cloned());
+        } else if sessions.is_empty() || sessions.iter().any(|s| s.activities.is_some()) {
+            self.update_own_activities(
+                sessions
+                    .iter()
+                    .filter(|s| s.status.active())
+                    .filter_map(|s| s.activities.as_ref())
+                    .flatten()
+                    .cloned(),
+            );
         }
         self.sessions = Some(Summary {
             overall,

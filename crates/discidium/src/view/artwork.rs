@@ -1,5 +1,7 @@
+use crate::format::call_time;
+use crate::palette::TICKING;
 use rune::image::Image;
-use rune::{El, SurfaceFit, Tx, el, icon};
+use rune::{El, SurfaceFit, Tx, el, icon, row, text};
 
 use crate::icons;
 use crate::images::Images;
@@ -52,12 +54,63 @@ fn tile(tile: El, picture: Option<&Image>, doing: Doing, size: f32, p: &Palette)
     if let Some(image) = picture.filter(|image| image.is_ready()) {
         return tile.pixels_fit(image.pixels(), SurfaceFit::Fill);
     }
-    let symbol = if doing == Doing::Listening {
-        &icons::MUSIC
-    } else {
-        &icons::CONSOLE
+    let (symbol, ink) = match doing {
+        Doing::Listening => (&icons::MUSIC, p.online),
+        Doing::Playing => (&icons::CONSOLE, p.online),
+        Doing::Streaming | Doing::Watching | Doing::Competing => (&icons::CONSOLE, p.muted),
     };
     tile.center()
         .fill(p.selected)
-        .child(icon(symbol, size * 0.5).color(p.muted))
+        .child(icon(symbol, size * 0.5).color(ink))
+}
+
+const BAR: f32 = 3.0;
+pub(super) fn progress(
+    key: &str,
+    since: u64,
+    until: u64,
+    now: u64,
+    p: &Palette,
+    wrap: impl FnOnce(El) -> El,
+) -> El {
+    let length = until.saturating_sub(since);
+    let played = now.saturating_sub(since).min(length);
+    let part = |ms: u64| std::time::Duration::from_millis(ms).as_secs_f32();
+    let share = if length == 0 {
+        1.0
+    } else {
+        part(played) / part(length)
+    };
+    let time = |ms: u64| text(call_time(ms / 1000)).font(TICKING).color(p.text);
+    row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(time(played).key(format!("{key}-played")))
+        .child(wrap(
+            row()
+                .key(format!("{key}-progress"))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h(BAR)
+                .radius(BAR / 2.0)
+                .fill(p.selected)
+                .role("progressbar")
+                .label("Played")
+                .a11y_value(format!(
+                    "{} of {}",
+                    call_time(played / 1000),
+                    call_time(length / 1000)
+                ))
+                .child(
+                    el().w(0.0)
+                        .grow(share)
+                        .h(BAR)
+                        .radius(BAR / 2.0)
+                        .fill(p.heading),
+                )
+                .child(el().w(0.0).grow(1.0 - share).h(BAR)),
+        ))
+        .child(time(length).key(format!("{key}-length")))
 }

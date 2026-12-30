@@ -1,13 +1,50 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use discidium_audio::StreamEncoder;
+#[cfg(any(windows, target_os = "linux"))]
+mod apps;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as apps;
+
+pub fn apps() -> Result<Vec<App>, String> {
+    apps::apps()
+}
+
+pub fn window_pid(number: u32) -> Option<u32> {
+    #[cfg(any(windows, target_os = "macos"))]
+    return apps::window_pid(number);
+    #[cfg(target_os = "linux")]
+    {
+        let _ = number;
+        None
+    }
+}
+
+use discidium_audio::{Engine, MediaFeed, StreamEncoder};
 use discidium_core::voice::{Frame, SAMPLE_RATE};
 use discidium_core::{Session, StreamStage};
-use rune::media::{AudioInputConfig, AudioInputError, AudioInputState, AudioInputStream};
+use rune::media::{
+    AudioInputConfig, AudioInputError, AudioInputState, AudioInputStream, AudioOutputDevice,
+};
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    pub pid: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Playback {
+    Default,
+    Device(AudioOutputDevice),
+    Include(Vec<App>),
+    Exclude(Vec<App>),
+}
 
 pub struct StreamAudio {
     state: Arc<Mutex<State>>,
@@ -26,28 +63,65 @@ impl State {
     }
 }
 
-struct Capture {
-    input: AudioInputStream,
-    encoder: StreamEncoder,
+enum Input {
+    Output(AudioInputStream),
+    Apps {
+        external: Option<Box<apps::Capture>>,
+        media: Option<MediaFeed>,
+    },
 }
 
-impl Drop for Capture {
+impl Drop for Input {
     fn drop(&mut self) {
-        self.input.stop();
+        if let Self::Output(input) = self {
+            input.stop();
+        }
     }
+}
+
+struct Capture {
+    input: Input,
+    encoder: StreamEncoder,
+    next: Instant,
 }
 
 impl Capture {
     fn open(
+        playback: &Playback,
+        engine: Option<&Engine>,
         open: impl FnOnce(AudioInputConfig) -> Result<AudioInputStream, AudioInputError>,
     ) -> Result<Self, String> {
         let encoder = StreamEncoder::new()
             .map_err(|error| format!("Could not start the system audio encoder: {error}"))?;
+        let next = Instant::now();
+        if matches!(playback, Playback::Include(_) | Playback::Exclude(_)) {
+            let external =
+                if cfg!(test) || matches!(playback, Playback::Include(apps) if apps.is_empty()) {
+                    None
+                } else {
+                    Some(Box::new(apps::Capture::open(playback)?))
+                };
+            return Ok(Self {
+                input: Input::Apps {
+                    external,
+                    media: engine.map(Engine::share_media),
+                },
+                encoder,
+                next: Instant::now(),
+            });
+        }
         let worker = thread::current();
-        let config = AudioInputConfig::new(SAMPLE_RATE, 2)
+        let mut config = AudioInputConfig::new(SAMPLE_RATE, 2)
             .loopback(true)
             .buffer_capacity_samples(3 * StreamEncoder::SAMPLES)
             .waker(Arc::new(move || worker.unpark()));
+        if let Playback::Device(device) = playback {
+            let mut id = device.id.clone();
+            if cfg!(target_os = "linux") {
+                id.push_str(".monitor");
+            }
+            config = config.device_id(id);
+        }
         let input = open(config).map_err(|error| {
             if let AudioInputError::PermissionDenied(reason) = error {
                 format!("System audio access denied: {reason}")
@@ -55,24 +129,55 @@ impl Capture {
                 format!("Could not capture system audio: {error}")
             }
         })?;
-        Ok(Self { input, encoder })
+        Ok(Self {
+            input: Input::Output(input),
+            encoder,
+            next,
+        })
+    }
+
+    fn wait(&self) -> Duration {
+        match &self.input {
+            Input::Output(_) => CHECK_INTERVAL,
+            Input::Apps { .. } => self.next.saturating_duration_since(Instant::now()),
+        }
     }
 
     fn read(&mut self, time: u32) -> Result<Option<Frame>, String> {
-        match self.input.state() {
-            AudioInputState::Running => {}
-            AudioInputState::DeviceLost(reason) => {
-                return Err(format!("System audio disconnected: {reason}"));
-            }
-            AudioInputState::Stopped => return Err("System audio capture stopped.".to_owned()),
-            _ => return Err("System audio capture is unavailable.".to_owned()),
-        }
-        if self.input.available_samples() < StreamEncoder::SAMPLES {
-            return Ok(None);
-        }
         let mut samples = [0.0; StreamEncoder::SAMPLES];
-        if self.input.try_read_samples(&mut samples) != samples.len() {
-            return Ok(None);
+        match &mut self.input {
+            Input::Output(input) => {
+                match input.state() {
+                    AudioInputState::Running => {}
+                    AudioInputState::DeviceLost(reason) => {
+                        return Err(format!("System audio disconnected: {reason}"));
+                    }
+                    AudioInputState::Stopped => {
+                        return Err("System audio capture stopped.".to_owned());
+                    }
+                    _ => return Err("System audio capture is unavailable.".to_owned()),
+                }
+                if input.available_samples() < samples.len()
+                    || input.try_read_samples(&mut samples) != samples.len()
+                {
+                    return Ok(None);
+                }
+            }
+            Input::Apps { external, media } => {
+                let now = Instant::now();
+                if now < self.next {
+                    return Ok(None);
+                }
+                self.next = (self.next + Duration::from_millis(20)).max(now);
+                let apps = match external {
+                    Some(input) => input.read(&mut samples)?,
+                    None => false,
+                };
+                let playing = media.as_mut().is_some_and(|feed| feed.mix(&mut samples));
+                if !apps && !playing {
+                    return Ok(None);
+                }
+            }
         }
         self.encoder
             .encode(&samples, time)
@@ -82,9 +187,18 @@ impl Capture {
 }
 
 impl StreamAudio {
-    pub fn start(session: Session) -> Result<Self, String> {
-        if !cfg!(any(target_os = "linux", windows)) {
-            return Err("System audio sharing is not supported on this platform.".to_owned());
+    pub fn start(
+        session: Session,
+        playback: Playback,
+        media: Option<Engine>,
+    ) -> Result<Self, String> {
+        if let Playback::Include(apps) = &playback
+            && ((apps.is_empty() && media.is_none())
+                || apps
+                    .iter()
+                    .any(|app| app.pid == 0 || app.pid == std::process::id()))
+        {
+            return Err("Choose an app to share.".into());
         }
         let stream = session
             .broadcast()
@@ -92,6 +206,8 @@ impl StreamAudio {
             .ok_or_else(|| "Start a screen share before sharing system audio.".to_owned())?;
         let target = session.clone();
         Self::spawn(
+            playback,
+            media,
             move || {
                 session
                     .broadcast()
@@ -111,6 +227,8 @@ impl StreamAudio {
     }
 
     fn spawn(
+        playback: Playback,
+        media: Option<Engine>,
         stage: impl Fn() -> Option<StreamStage> + Send + 'static,
         open: impl Fn(AudioInputConfig) -> Result<AudioInputStream, AudioInputError> + Send + 'static,
         send: impl Fn(Frame) + Send + 'static,
@@ -120,7 +238,7 @@ impl StreamAudio {
         let worker = thread::Builder::new()
             .name("stream-audio".to_owned())
             .spawn(move || {
-                let result = run(&output, stage, open, send);
+                let result = run(&output, &playback, media.as_ref(), stage, open, send);
                 *output.lock().unwrap_or_else(PoisonError::into_inner) = match result {
                     Ok(()) => State::Stopped,
                     Err(reason) => State::Failed(reason),
@@ -151,6 +269,8 @@ impl Drop for StreamAudio {
 
 fn run(
     state: &Mutex<State>,
+    playback: &Playback,
+    media: Option<&Engine>,
     stage: impl Fn() -> Option<StreamStage>,
     open: impl Fn(AudioInputConfig) -> Result<AudioInputStream, AudioInputError>,
     send: impl Fn(Frame),
@@ -171,11 +291,11 @@ fn run(
             continue;
         }
         let Some(capture) = &mut capture else {
-            capture = Some(Capture::open(&open)?);
+            capture = Some(Capture::open(playback, media, &open)?);
             continue;
         };
         let Some(frame) = capture.read(time)? else {
-            thread::park_timeout(CHECK_INTERVAL);
+            thread::park_timeout(capture.wait());
             continue;
         };
         time = time.wrapping_add(SAMPLE_RATE / 50);

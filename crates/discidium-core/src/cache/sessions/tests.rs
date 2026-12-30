@@ -41,3 +41,42 @@ fn separate_desktop_and_web_statuses_do_not_change_the_saved_choice() {
     assert_eq!(cache.saved_status(), Some(Status::Online));
     assert_eq!(cache.offline_revision(), saved);
 }
+
+#[test]
+fn own_activities_follow_the_combined_session_without_changing_outbound_presence() {
+    let mut cache = Cache::default();
+    let song = json!({"name":"Spotify","type":2,"details":"Night Drive"});
+    cache.apply(&event(
+        "READY",
+        &json!({
+            "session_id":"here", "user":user("1","me"),
+            "sessions":[{"session_id":"phone","status":"online","activities":[song]}]
+        }),
+    ));
+    assert_eq!(cache.own_activities(), std::slice::from_ref(&song));
+    let before = cache.own_activity_version();
+    cache.set_own_presence(&discidium_model::gateway::PresenceUpdate {
+        status: Status::Online,
+        since: None,
+        activities: Vec::new(),
+        afk: false,
+    });
+    assert_eq!(cache.own_activities(), std::slice::from_ref(&song));
+    assert_eq!(cache.own_activity_version(), before);
+    cache.apply(&event(
+        "SESSIONS_REPLACE",
+        &json!([
+            {"session_id":"all","status":"online","activities":[]},
+            {"session_id":"phone","status":"online","activities":[song]}
+        ]),
+    ));
+    assert!(cache.own_activities().is_empty());
+    assert_ne!(cache.own_activity_version(), before);
+    cache.apply(&event(
+        "PRESENCE_UPDATE",
+        &json!({"user":{"id":"1"},"activities":[song]}),
+    ));
+    assert_eq!(cache.own_activities(), std::slice::from_ref(&song));
+    cache.apply(&event("SESSIONS_REPLACE", &json!([])));
+    assert!(cache.own_activities().is_empty());
+}

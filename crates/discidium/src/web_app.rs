@@ -6,6 +6,7 @@ use discidium_core::http::{self, WebApp};
 use discidium_core::net::Transport;
 use discidium_core::{AccountKind, ClientProperties, Liveness};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::time::timeout;
 use tracing::warn;
 
@@ -21,7 +22,29 @@ pub struct Visit {
     pub installation_file: Option<PathBuf>,
 }
 
-pub fn visit(runtime: &Handle, visit: Visit, inbox: Sender<Inbox>, wake: Wake) {
+#[derive(Clone)]
+pub struct Pending(watch::Receiver<Option<ClientProperties>>);
+
+impl Pending {
+    pub fn notify(&self, runtime: &Handle, inbox: Sender<Inbox>, wake: Wake) {
+        let mut pending = self.0.clone();
+        runtime.spawn(async move {
+            let properties = pending
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|value| value.clone());
+            if let Some(properties) = properties
+                && inbox.send(Inbox::Properties(Box::new(properties))).is_ok()
+            {
+                wake();
+            }
+        });
+    }
+}
+
+pub fn visit(runtime: &Handle, visit: Visit) -> Pending {
+    let (ready, pending) = watch::channel(None);
     runtime.spawn(async move {
         let Visit {
             app,
@@ -54,10 +77,9 @@ pub fn visit(runtime: &Handle, visit: Visit, inbox: Sender<Inbox>, wake: Wake) {
                 .await;
             }
         }
-        if inbox.send(Inbox::Properties(Box::new(properties))).is_ok() {
-            wake();
-        }
+        let _ = ready.send(Some(properties));
     });
+    Pending(pending)
 }
 
 async fn experiments(

@@ -35,7 +35,10 @@ fn two_saved_accounts(dir: &tempfile::TempDir) -> Harness {
     close(other);
 
     let mut h = offline(dir, SAVED);
-    h.rt.state.parked.push(saved_account("MTAwOQ.saved"));
+    h.rt.state
+        .windows
+        .parked_mut()
+        .push(saved_account("MTAwOQ.saved"));
     h.frames_until(|rt| {
         rt.find("msg-3203").is_some() && rt.state.client().unwrap().keeping.seen.is_some()
     });
@@ -56,7 +59,7 @@ fn switching_offline_keeps_separate_histories_and_restores_the_previous_account_
         rt.find("msg-3981").is_some() && rt.state.client().unwrap().keeping.seen.is_some()
     });
     assert!(h.state().client().unwrap().composer.text.is_empty());
-    h.state().offline.as_ref().unwrap().finish();
+    h.state().stores.offline.as_ref().unwrap().finish();
     h.change(|s| {
         s.composer_field().insert("second draft");
         s.show_file_volume(Some((MessageId::new(3981), 0)));
@@ -69,7 +72,7 @@ fn switching_offline_keeps_separate_histories_and_restores_the_previous_account_
     h.rt.frame(0.5);
     assert!(h.rt.find("msg-3005").is_some());
     assert!(h.rt.find("msg-3981").is_none());
-    h.state().offline.as_ref().unwrap().finish();
+    h.state().stores.offline.as_ref().unwrap().finish();
     for id in ["1000", "1009"] {
         assert!(
             dir.path()
@@ -138,4 +141,25 @@ fn switching_moves_the_checkmark_instead_of_the_account() {
     h.click("account-0");
     h.frames_until(|rt| rt.find("msg-3203").is_some());
     assert_eq!(names(&h), ["other", "You"]);
+}
+
+#[test]
+fn popping_out_an_offline_account_uses_its_own_cache_while_waiting_for_properties() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = two_saved_accounts(&dir);
+    let (_, app) = h.change(|state| state.account_window(0)).unwrap();
+    let mut other = app
+        .headless_runtime_with_on_ready(crate::placement::DEFAULT_SIZE, rune::Env::new(true, 1.0));
+    h.frames_until(|_| {
+        other.frame(1.0 / 60.0);
+        other.find("msg-3981").is_some()
+    });
+    assert!(h.rt.find("msg-3981").is_none());
+    assert!(other.state.client().unwrap().using_saved_account());
+    let fake = h.state().backend.replay.as_ref().unwrap();
+    assert_eq!(fake.connections(), 0);
+    assert!(fake.requests().is_empty());
+    other.request_close();
+    assert_eq!(h.state().accounts().len(), 2);
+    close(h);
 }

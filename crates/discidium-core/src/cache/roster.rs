@@ -82,7 +82,15 @@ impl Cache {
     }
 
     fn refresh_rosters(&mut self, user: UserId, before: bool) {
-        if self.bot_access.is_some() && before != self.is_online(user) {
+        if before == self.is_online(user) {
+            return;
+        }
+        if let Some(roster) = &self.thread_roster
+            && roster.users.contains(&user)
+        {
+            self.build_member_list(roster.guild);
+        }
+        if self.bot_access.is_some() {
             let shared: Vec<GuildId> = self
                 .guild_order
                 .iter()
@@ -106,19 +114,38 @@ impl Cache {
     }
 
     pub(super) fn build_member_list(&mut self, guild: GuildId) {
-        let Some(access) = self.bot_access else {
-            return;
-        };
         let Some(info) = self.guilds.get(&guild) else {
             return;
         };
+        if let Some(access) = self.bot_access {
+            let list = self.group_members(info, self.members_of(guild), access.presences);
+            self.member_lists.insert(guild, list);
+        } else if let Some(roster) = self.thread_roster.as_ref().filter(|r| r.guild == guild) {
+            let unknown = GuildMember::default();
+            let people = roster
+                .users
+                .iter()
+                .map(|&id| (id, self.guild_members.get(&(guild, id)).unwrap_or(&unknown)));
+            let list = self.group_members(info, people, true);
+            if let Some(roster) = &mut self.thread_roster {
+                roster.list = list;
+            }
+        }
+    }
+
+    fn group_members<'a>(
+        &self,
+        info: &GuildInfo,
+        people: impl Iterator<Item = (UserId, &'a GuildMember)>,
+        presences: bool,
+    ) -> members::MemberList {
         let mut hoisted: Vec<&Role> = info.roles.iter().filter(|role| role.hoist).collect();
         hoisted.sort_by_key(|role| (std::cmp::Reverse(role.position), role.id));
         let rest = hoisted.len();
         let mut groups: Vec<(String, Vec<(String, ListMember)>)> = hoisted
             .iter()
             .map(|role| role.id.to_string())
-            .chain(if access.presences {
+            .chain(if presences {
                 vec!["online".to_owned(), "offline".to_owned()]
             } else {
                 vec!["members".to_owned()]
@@ -127,11 +154,11 @@ impl Cache {
             .collect();
         let mut online = 0_u32;
         let mut total = 0_u32;
-        for (id, member) in self.members_of(guild) {
+        for (id, member) in people {
             let Some(user) = self.users.get(&id) else {
                 continue;
             };
-            let here = !access.presences || self.is_online(id);
+            let here = !presences || self.is_online(id);
             total += 1;
             online += u32::from(here);
             let slot = if here {
@@ -175,10 +202,11 @@ impl Cache {
                     .map(|(_, member)| Some(ListItem::Member(Box::new(member)))),
             );
         }
-        items.truncate(LONGEST_LIST);
-        let counts = access.presences.then_some(MemberCounts { online, total });
-        self.member_lists
-            .insert(guild, members::MemberList::built(items, counts));
+        if self.bot_access.is_some() {
+            items.truncate(LONGEST_LIST);
+        }
+        let counts = presences.then_some(MemberCounts { online, total });
+        members::MemberList::built(items, counts)
     }
 }
 

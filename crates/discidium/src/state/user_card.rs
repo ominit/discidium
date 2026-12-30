@@ -118,11 +118,29 @@ impl State {
         self.report_presence();
     }
 
+    pub fn choose_status_plugin(&mut self, selected: Option<&str>) {
+        let options: Vec<_> = self
+            .plugins
+            .status_options(&self.settings.plugins)
+            .map(|entry| entry.id.clone())
+            .collect();
+        if !options.is_empty() {
+            self.change_settings(|settings| {
+                for id in options {
+                    if let Some(plugin) = settings.plugins.get_mut(&id) {
+                        plugin.status_paused = Some(id.as_str()) != selected;
+                    }
+                }
+            });
+        }
+        self.close_user_card();
+    }
+
     pub fn set_status(&mut self, status: Status, lasting: Option<Duration>) {
+        self.choose_status_plugin(None);
         let Some(client) = self.client_mut() else {
             return;
         };
-        client.user_card = None;
         let ends = lasting.map(|lasting| {
             unix_ms().saturating_add(u64::try_from(lasting.as_millis()).unwrap_or(u64::MAX))
         });

@@ -60,7 +60,7 @@ impl MemberRows {
 
 const MEMBERS_HIDDEN: &str = "This bot can't see who's in the server. Turn on Server Members Intent for it in the Discord developer portal, then log in again.";
 
-pub(super) fn member_rows(cache: &Cache, guild: GuildId) -> MemberRows {
+pub(super) fn member_rows(cache: &Cache, guild: GuildId, items: &[Option<ListItem>]) -> MemberRows {
     let roles = cache
         .guild(guild)
         .map(|info| info.roles.as_slice())
@@ -112,7 +112,6 @@ pub(super) fn member_rows(cache: &Cache, guild: GuildId) -> MemberRows {
     let note = access
         .filter(|access| !access.members)
         .map(|_| MemberRow::Note(MEMBERS_HIDDEN));
-    let items = cache.member_rows(guild);
     if items.is_empty() && note.is_none() {
         return MemberRows::default();
     }

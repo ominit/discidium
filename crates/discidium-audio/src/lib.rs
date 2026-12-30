@@ -19,7 +19,7 @@ pub use engine::{AudioEvent, Engine, Settings};
 pub use player::{Playback, Progress};
 pub use recorder::Recording;
 pub use ring::Ring;
-pub use stream::StreamEncoder;
+pub use stream::{MediaFeed, StreamEncoder};
 
 const RATE: u32 = discidium_voice::SAMPLE_RATE;
 const BLOCK: usize = 480;

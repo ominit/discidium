@@ -152,7 +152,7 @@ fn member(member: &MemberRow, settings: &Settings, images: &Images, p: &Palette)
                 activity
                     .as_ref()
                     .filter(|_| !offline)
-                    .map(|activity| controls::status_line(activity, TIME, p.muted)),
+                    .map(|activity| controls::status_line(activity, TIME, p.muted, p.online)),
             ),
         )
 }

@@ -58,7 +58,7 @@ pub(in crate::view) fn view(s: &State, client: &ClientScreen, p: &Palette) -> Ve
     };
     let mut layers = vec![whole(s, client, card, p)];
     if card.submenus.is_open(STATUS) {
-        layers.push(statuses(client, card, p));
+        layers.push(statuses(s, client, card, p));
         let open = TIMED.iter().find(|(_, key, _)| card.submenus.is_open(key));
         layers.extend(open.map(|(status, key, _)| times(*status, key, p)));
     }
@@ -307,36 +307,13 @@ fn group(
             )
             .children((status == Status::Dnd).then(|| icon(&icons::BELL_OFF, 16.0).color(p.muted)))
     };
-    let chooser = if let Some(plugin) = s.plugins.status_setter() {
-        col()
-            .w_full()
-            .child(
-                menu.plain(shown(None))
-                    .hover(Color::TRANSPARENT)
-                    .cursor(Cursor::Default)
-                    .role("group")
-                    .focusable(false),
-            )
-            .child(
-                text(format!(
-                    "The \"{plugin}\" plugin sets your status here. Other devices can differ."
-                ))
-                .key("status-chosen")
-                .font(TIME)
-                .color(p.muted)
-                .wrap()
-                .pl(36.0)
-                .pr(10.0)
-                .pb(8.0),
-            )
+    let hint = if s.plugins.status_setter().is_some() {
+        Some("Automatic".to_owned())
     } else {
-        let open = card.submenus.is_open(STATUS);
-        menu.opener(
-            STATUS,
-            open,
-            lit(shown(ending(client)).child(chevron(p)), open, p),
-        )
+        ending(client)
     };
+    let open = card.submenus.is_open(STATUS);
+    let chooser = menu.opener(STATUS, open, lit(shown(hint).child(chevron(p)), open, p));
     let open = card.submenus.is_open(ACCOUNTS);
     let accounts = menu.opener(
         ACCOUNTS,
@@ -382,18 +359,22 @@ fn group(
     list
 }
 
-fn statuses(client: &ClientScreen, card: &UserCard, p: &Palette) -> El {
+fn statuses(s: &State, client: &ClientScreen, card: &UserCard, p: &Palette) -> El {
     let menu = branch(STATUS);
-    let current = client.session.presence().status;
+    let current = s
+        .plugins
+        .status_setter()
+        .is_none()
+        .then(|| client.session.presence().status);
     let line = |status: Status, key: &str, hint: Option<String>| {
         let label = status_label(status);
         entry(key, label, p)
             .py(6.0)
             .role("menuitemradio")
-            .checked(status == current)
+            .checked(Some(status) == current)
             .child(row().w(16.0).center().child(status_glyph(status, 12.0, p)))
             .child(words(label, hint, p))
-            .children((status == current).then(|| icon(&icons::CHECK, 16.0).color(p.heading)))
+            .children((Some(status) == current).then(|| icon(&icons::CHECK, 16.0).color(p.heading)))
     };
     let online = menu
         .plain(line(Status::Online, "status-online", None))
@@ -402,7 +383,7 @@ fn statuses(client: &ClientScreen, card: &UserCard, p: &Palette) -> El {
         let status = *status;
         let open = card.submenus.is_open(key);
         let hint = ending(client)
-            .filter(|_| status == current)
+            .filter(|_| Some(status) == current)
             .or_else(|| hint.map(str::to_owned));
         menu.opener(
             key,
@@ -411,10 +392,36 @@ fn statuses(client: &ClientScreen, card: &UserCard, p: &Palette) -> El {
         )
         .on_press(move |s: &mut State| s.set_status(status, None))
     });
+    let plugins = s.plugins.status_options(&s.settings.plugins).map(|option| {
+        let id = option.id.clone();
+        let label = &option.plugin.about().name;
+        let selected = s
+            .settings
+            .plugins
+            .get(&id)
+            .is_some_and(|plugin| !plugin.status_paused);
+        menu.plain(
+            entry(&format!("status-{id}"), label, p)
+                .role("menuitemradio")
+                .checked(selected)
+                .child(
+                    row()
+                        .w(16.0)
+                        .center()
+                        .child(status_glyph(Status::Dnd, 12.0, p)),
+                )
+                .child(words(label, None, p))
+                .children(selected.then(|| icon(&icons::CHECK, 16.0).color(p.heading))),
+        )
+        .on_press(move |s: &mut State| s.choose_status_plugin(Some(&id)))
+    });
     menu.submenu(
         "Status",
         300.0,
-        [online, menu_divider(p)].into_iter().chain(timed),
+        [online, menu_divider(p)]
+            .into_iter()
+            .chain(timed)
+            .chain(plugins),
         p,
     )
 }
@@ -439,7 +446,7 @@ fn switcher(s: &State, p: &Palette) -> El {
         .on_press(|s: &mut State| s.manage_accounts(true));
     branch(ACCOUNTS).submenu(
         "Accounts",
-        220.0,
+        250.0,
         s.accounts()
             .iter()
             .map(|account| accounts::entry(s, account, p))

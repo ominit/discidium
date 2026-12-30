@@ -53,7 +53,7 @@ impl State {
             return;
         };
         if matches!(event, ClientEvent::Connection(ConnectionState::Connected)) {
-            let known = self.conversations.known.get(&bot).cloned();
+            let known = self.stores.conversations.borrow().known.get(&bot).cloned();
             session.restore_conversations(known.unwrap_or_default());
             return;
         }
@@ -67,7 +67,7 @@ impl State {
                 .into_iter()
                 .map(|channel| channel.id)
                 .collect();
-            self.conversations.change(|known| {
+            self.stores.conversations.borrow_mut().change(|known| {
                 let known = known.entry(bot).or_default();
                 for channel in open {
                     if !known.contains(&channel) {
@@ -79,7 +79,7 @@ impl State {
     }
 
     pub(super) fn forget_conversation(&mut self, channel: ChannelId) {
-        self.conversations.change(|known| {
+        self.stores.conversations.borrow_mut().change(|known| {
             for channels in known.values_mut() {
                 channels.retain(|known| *known != channel);
             }

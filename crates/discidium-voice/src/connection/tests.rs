@@ -63,6 +63,7 @@ async fn only_a_negotiated_publisher_can_send_encrypted_vp8() {
         let frame = VideoFrame {
             width: 64,
             height: 48,
+            fps: 15,
             time: 90_000,
             keyframe: true,
             data,
@@ -198,8 +199,8 @@ async fn resume_replays_current_sender_and_subscriptions_and_checks_media() {
     timeout(WAIT, join(&mut call, &mut received)).await.unwrap();
     assert!(call.media_due.is_none());
     let ssrc = call.peer.ssrc();
-    let camera = signal::camera(call.peer.assignment().unwrap(), ada.purpose, 64, 48);
-    call.publishing = Some((64, 48));
+    let camera = signal::camera(call.peer.assignment().unwrap(), ada.purpose, 64, 48, 30);
+    call.publishing = Some((64, 48, 30));
     call.watch(
         user,
         vec![Layer {

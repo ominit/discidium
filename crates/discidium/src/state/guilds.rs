@@ -262,8 +262,7 @@ impl State {
                 return;
             }
         };
-        self.staged_files += 1;
-        let preview = format!("icon:{}", self.staged_files);
+        let preview = format!("icon:{}", self.stores.reserve_files(1));
         self.images.expect(&preview, ICON_PT);
         self.images.loaded(preview.clone(), bytes);
         let Some(client) = self.client_mut() else {

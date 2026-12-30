@@ -18,9 +18,7 @@ impl Cache {
             .and_then(|metadata| metadata.auto_archive_duration)
             .unwrap_or(HIDDEN_AFTER_MINUTES)
             .saturating_mul(60_000);
-        let active = thread
-            .last_message_id
-            .map_or_else(|| thread.id.timestamp_ms(), |id| id.timestamp_ms());
+        let active = self.thread_activity(thread).timestamp_ms();
         self.is_joined(thread.id)
             && (self.mentions(thread.id) > 0 || now_ms.saturating_sub(active) < quiet_after)
     }
@@ -150,17 +148,18 @@ impl Cache {
         }
     }
 
-    pub(super) fn insert_thread(&mut self, thread: Channel) {
-        let me = self.me.as_ref().map(|me| me.id);
-        if me.is_some()
-            && (thread.owner_id == me
-                || thread
-                    .member
-                    .as_ref()
-                    .is_some_and(|member| member.user_id.is_none() || member.user_id == me))
+    pub(super) fn note_thread_member(&mut self, member: &ThreadMember, channel: Option<ChannelId>) {
+        if let Some(id) = channel.or(member.id)
+            && member.id.is_none_or(|thread| thread == id)
+            && member
+                .user_id
+                .is_none_or(|user| self.me.as_ref().is_some_and(|me| me.id == user))
         {
-            self.joined_threads.insert(thread.id);
+            self.joined_threads.insert(id);
         }
+    }
+
+    pub(super) fn insert_thread(&mut self, thread: Channel) {
         let previous = self.channels.get(&thread.id).cloned();
         let mut thread = thread;
         if let Some(previous) = previous {
@@ -181,7 +180,7 @@ impl Cache {
         let Some(info) = self.guilds.get(&sync.guild_id) else {
             return;
         };
-        let synced: Vec<ChannelId> = sync.threads.iter().map(|thread| thread.id).collect();
+        let synced: BTreeSet<ChannelId> = sync.threads.iter().map(|thread| thread.id).collect();
         let stale: Vec<ChannelId> = info
             .channels
             .iter()
@@ -204,6 +203,9 @@ impl Cache {
         }
 
         for thread in &sync.threads {
+            if sync.members.is_some() {
+                self.forget_thread_membership(thread.id);
+            }
             let mut thread = thread.clone();
             thread.guild_id = Some(sync.guild_id);
             self.insert_thread(thread);
@@ -211,26 +213,36 @@ impl Cache {
         for latest in &sync.most_recent_messages {
             self.note_reply(latest);
         }
-        for member in &sync.members {
-            if let Some(thread) = member.id {
-                self.joined_threads.insert(thread);
+        if let Some(members) = &sync.members {
+            for member in members {
+                if member.id.is_some_and(|id| synced.contains(&id)) {
+                    self.note_thread_member(member, None);
+                }
             }
         }
     }
 
+    fn forget_thread_membership(&mut self, id: ChannelId) {
+        self.joined_threads.remove(&id);
+        if let Some(thread) = self.channels.get_mut(&id) {
+            thread.member = None;
+        }
+    }
+
     pub(super) fn update_thread_members(&mut self, update: &ThreadMembersUpdate) {
+        self.update_thread_roster(update);
         let Some(me) = self.me.as_ref().map(|me| me.id) else {
             return;
         };
         if update
             .added_members
             .iter()
-            .any(|member| member.user_id == Some(me))
+            .any(|member| member.user_id == me)
         {
             self.joined_threads.insert(update.id);
         }
         if update.removed_member_ids.contains(&me) {
-            self.joined_threads.remove(&update.id);
+            self.forget_thread_membership(update.id);
             if !self.can_restore_chat(update.id) {
                 self.clear_reply(update.id);
             }
@@ -247,9 +259,7 @@ impl Cache {
             self.insert_thread(thread);
         }
         for member in members {
-            if let Some(thread) = member.id {
-                self.joined_threads.insert(thread);
-            }
+            self.note_thread_member(member, None);
         }
     }
 
@@ -264,27 +274,28 @@ impl Cache {
             .collect()
     }
 
-    pub fn forum_posts(&self, forum: &Channel) -> Vec<&Channel> {
-        let Some(info) = forum.guild_id.and_then(|guild| self.guilds.get(&guild)) else {
+    pub fn thread_activity(&self, thread: &Channel) -> MessageId {
+        thread
+            .last_message_id
+            .max(self.latest_reply(thread.id).map(|message| message.id))
+            .unwrap_or(thread.id.cast())
+    }
+
+    pub fn active_threads(&self, parent: &Channel) -> Vec<&Channel> {
+        let Some(info) = parent.guild_id.and_then(|guild| self.guilds.get(&guild)) else {
             return Vec::new();
         };
-        let mut posts: Vec<&Channel> = info
+        let mut threads: Vec<&Channel> = info
             .channels
             .iter()
             .filter_map(|id| self.channels.get(id))
             .filter(|thread| {
                 thread.kind.is_thread()
-                    && thread.parent_id == Some(forum.id)
+                    && thread.parent_id == Some(parent.id)
                     && !thread.is_archived()
             })
             .collect();
-        posts.sort_by_key(|thread| {
-            std::cmp::Reverse(
-                thread
-                    .last_message_id
-                    .map_or(thread.id.get(), |id| id.get()),
-            )
-        });
-        posts
+        threads.sort_by_key(|thread| std::cmp::Reverse(self.thread_activity(thread)));
+        threads
     }
 }

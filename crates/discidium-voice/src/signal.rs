@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::peer::{H264, H264_RTX, OPUS, VP8, VP8_RTX};
 use crate::video::{Layer, Wants};
-use crate::{Config, Purpose};
+use crate::{Config, MAX_VIDEO_BITRATE, Purpose};
 
 pub const VERSION: u8 = 9;
 pub const DAVE_VERSION: u16 = 1;
@@ -415,7 +415,7 @@ pub fn speaking(ssrc: u32, purpose: Purpose, on: bool) -> String {
     )
 }
 
-pub fn camera(stream: &Assignment, purpose: Purpose, width: u32, height: u32) -> String {
+pub fn camera(stream: &Assignment, purpose: Purpose, width: u32, height: u32, fps: u32) -> String {
     let rtx = stream.rtx.unwrap_or_default();
     message(
         12,
@@ -430,8 +430,8 @@ pub fn camera(stream: &Assignment, purpose: Purpose, width: u32, height: u32) ->
                 "rtx_ssrc": rtx,
                 "quality": stream.quality,
                 "active": true,
-                "max_bitrate": 2_000_000,
-                "max_framerate": 15,
+                "max_bitrate": MAX_VIDEO_BITRATE,
+                "max_framerate": fps,
                 "max_resolution": {"type": "fixed", "width": width, "height": height},
             }],
         }),

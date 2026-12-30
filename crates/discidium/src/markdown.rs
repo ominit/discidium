@@ -1,4 +1,7 @@
+use std::cell::RefCell;
+
 use discidium_core::model::{ChannelId, UserId};
+use rune_highlights::{Highlighter, Lang};
 
 use crate::format::Names;
 use crate::images::{AVATAR_PT, EMOJI_PT};
@@ -486,11 +489,14 @@ fn syntax(name: &str) -> Option<Syntax> {
 }
 
 fn highlight(out: &mut Rendered, start: usize, language: &str, code: &str) {
-    let Some(lang) = rune_highlights::Lang::from_name(language) else {
+    thread_local! {
+        static HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::new());
+    }
+    let Some(lang) = Lang::from_name(language) else {
         return;
     };
-    let mut highlighter = rune_highlights::Highlighter::new();
-    for (range, token) in highlighter.highlight(lang, code) {
+    let tokens = HIGHLIGHTER.with_borrow_mut(|lexer| lexer.highlight(lang, code));
+    for (range, token) in tokens {
         if let Some(kind) = syntax(token.name()) {
             out.styles
                 .push((start + range.start, start + range.end, Style::Syntax(kind)));

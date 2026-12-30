@@ -63,8 +63,7 @@ impl State {
                 return;
             }
         };
-        self.staged_files += 1;
-        let preview = format!("picture:{}", self.staged_files);
+        let preview = format!("picture:{}", self.stores.reserve_files(1));
         self.images.expect(&preview, 300.0);
         self.images
             .loaded(preview.clone(), picture.bytes().to_vec());

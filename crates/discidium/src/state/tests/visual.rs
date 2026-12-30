@@ -6,7 +6,7 @@ use rune::ElementInfo;
 use super::*;
 
 const SMALL: (f32, f32) = (720.0, 480.0);
-const WINDOWS: [(f32, f32); 2] = [SMALL, (1200.0, 760.0)];
+const WINDOWS: [(f32, f32); 4] = [SMALL, (1200.0, 760.0), (1920.0, 1080.0), (2560.0, 1440.0)];
 
 #[derive(Debug, Clone, Copy)]
 struct Rect {
@@ -222,7 +222,7 @@ fn the_account_menu_and_dialog_keep_both_rows_and_their_actions_in_view() {
             name: Some("A second account with a long name".into()),
             picture: None,
         };
-        s.parked.push(other.into());
+        s.windows.parked_mut().push(other.into());
     });
     h.click("status-picker");
     h.frames_until(|rt| rt.find("edit-profile").is_some());
@@ -235,6 +235,10 @@ fn the_account_menu_and_dialog_keep_both_rows_and_their_actions_in_view() {
         assert!(left + width <= menu.left);
         let current = ui.key("account-current");
         let other = ui.key("account-0");
+        let pop_out = ui.key("pop-out-account-0");
+        menu.contains(pop_out);
+        assert!(other.right <= pop_out.left);
+        assert!(other.top <= pop_out.top && pop_out.bottom <= other.bottom);
         let manage = ui.key("manage-accounts");
         menu.contains(current);
         menu.contains(other);

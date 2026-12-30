@@ -42,18 +42,26 @@ struct Viewer {
 
 impl Viewer {
     async fn joined() -> Self {
+        let mut viewer = Self::gateway_only().await;
+        viewer.fake.release_joins();
+        wait_for(&mut viewer.events, |_| {
+            viewer
+                .session
+                .call()
+                .is_some_and(|call| call.status == Status::Connected && call.privacy_code.is_some())
+        })
+        .await;
+        viewer
+    }
+
+    async fn gateway_only() -> Self {
         let fake = FakeDiscord::start(&Recording::demo()).await.unwrap();
+        fake.hold_joins();
         let (session, mut events) = connected(&fake, AccountKind::User).await;
         let eyes = Arc::<Eyes>::default();
         session.show_video_on(Arc::<Eyes>::clone(&eyes));
         session.join_call(Some(GUILD), LOUNGE, false, false, Arc::new(Silent));
-        let watched = session.clone();
-        wait_for(&mut events, |_| {
-            watched
-                .call()
-                .is_some_and(|call| call.status == Status::Connected)
-        })
-        .await;
+        wait_for(&mut events, |_| session.shared.call_session().is_some()).await;
         Self {
             fake,
             session,
@@ -67,15 +75,26 @@ impl Viewer {
     }
 
     async fn stage(&mut self, wanted: StreamStage) {
-        let session = self.session.clone();
-        let here = move || {
-            session
-                .stream()
-                .is_some_and(|stream| stream.stage == wanted)
-        };
-        if !here() {
-            wait_for(&mut self.events, |_| here()).await;
-        }
+        let reached = tokio::time::timeout(WAIT, async {
+            loop {
+                let Some(stream) = self.session.stream() else {
+                    panic!("stream disappeared while waiting for {wanted:?}");
+                };
+                if stream.stage == wanted {
+                    return;
+                }
+                assert!(!stream.stage.is_over(), "wanted {wanted:?}, got {stream:?}");
+                self.events.recv().await.unwrap();
+            }
+        })
+        .await;
+        assert!(
+            reached.is_ok(),
+            "waiting for {wanted:?}, stream: {:?}, call: {:?}, requests: {:?}",
+            self.session.stream(),
+            self.session.call().map(|call| call.status),
+            self.asked(&[WATCH, STOP]),
+        );
     }
 
     async fn sees(&self, feed: Feed) {
@@ -113,7 +132,7 @@ async fn cameras_arrive_only_while_they_are_shown() {
 
 #[tokio::test]
 async fn watches_a_stream_and_stops() {
-    let mut viewer = Viewer::joined().await;
+    let mut viewer = Viewer::gateway_only().await;
     viewer.watch();
     viewer.show(&[Feed::Stream(GRACE)]);
     viewer.stage(StreamStage::Live).await;
@@ -172,7 +191,7 @@ async fn going_live_and_stopping_leaves_the_watched_stream_running() {
 
 #[tokio::test]
 async fn says_why_a_stream_cannot_be_watched() {
-    let mut viewer = Viewer::joined().await;
+    let mut viewer = Viewer::gateway_only().await;
     for (reason, refusal) in [
         ("stream_full", Refusal::Full),
         ("unauthorized", Refusal::NotAllowed),
@@ -188,7 +207,7 @@ async fn says_why_a_stream_cannot_be_watched() {
 
 #[tokio::test]
 async fn follows_pauses_moves_and_the_end() {
-    let mut viewer = Viewer::joined().await;
+    let mut viewer = Viewer::gateway_only().await;
     viewer.watch();
     viewer.show(&[Feed::Stream(GRACE)]);
     viewer.stage(StreamStage::Live).await;
@@ -222,7 +241,7 @@ async fn follows_pauses_moves_and_the_end() {
 
 #[tokio::test]
 async fn a_new_gateway_session_asks_to_watch_again() {
-    let mut viewer = Viewer::joined().await;
+    let mut viewer = Viewer::gateway_only().await;
     viewer.watch();
     viewer.stage(StreamStage::Live).await;
     let recording = Recording::demo();
@@ -242,7 +261,7 @@ async fn a_new_gateway_session_asks_to_watch_again() {
 
 #[tokio::test]
 async fn leaving_the_call_ends_the_stream() {
-    let mut viewer = Viewer::joined().await;
+    let mut viewer = Viewer::gateway_only().await;
     viewer.watch();
     viewer.stage(StreamStage::Live).await;
     viewer.session.leave_call();
@@ -271,7 +290,7 @@ async fn bots_never_ask_for_video() {
 
 #[tokio::test]
 async fn partial_stream_answers_expire_only_on_the_current_deadline() {
-    let viewer = Viewer::joined().await;
+    let viewer = Viewer::gateway_only().await;
     let shared = &viewer.session.shared;
     let mut stream = Stream::new(shared, KEY.parse().unwrap(), Some(Arc::new(Silent)));
     for event in [
@@ -302,7 +321,7 @@ async fn partial_stream_answers_expire_only_on_the_current_deadline() {
 
 #[tokio::test]
 async fn losing_a_live_endpoint_starts_one_new_deadline() {
-    let mut viewer = Viewer::joined().await;
+    let mut viewer = Viewer::gateway_only().await;
     viewer.watch();
     viewer.stage(StreamStage::Live).await;
     let shared = &viewer.session.shared;

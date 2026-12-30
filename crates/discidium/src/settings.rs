@@ -128,6 +128,7 @@ pub struct Settings {
     pub spellcheck: bool,
     pub learned_words: BTreeSet<String>,
     pub share_games: bool,
+    pub show_music: bool,
     pub game_button: bool,
     pub picker: crate::emoji::Habits,
     pub plugins: SavedPlugins,
@@ -157,6 +158,7 @@ impl Default for Settings {
             spellcheck: true,
             learned_words: BTreeSet::new(),
             share_games: true,
+            show_music: true,
             game_button: false,
             picker: crate::emoji::Habits::default(),
             plugins: SavedPlugins::new(),
@@ -167,6 +169,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn shared(&self) -> Self {
+        let mut settings = self.clone();
+        settings.voice.muted = false;
+        settings.voice.deafened = false;
+        settings
+    }
+
     fn tidied(mut self) -> Self {
         self.typing_button |= self.silent_typing;
         self

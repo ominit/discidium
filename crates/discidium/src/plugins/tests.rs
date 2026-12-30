@@ -71,6 +71,7 @@ fn saved(on: bool, loud: bool) -> SavedPlugins {
         Saved {
             on,
             hold: false,
+            status_paused: false,
             values,
         },
     )])

@@ -7,6 +7,7 @@ pub struct Preview {
     pub url: String,
     pub width: u32,
     pub height: u32,
+    pub source: [u32; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +31,7 @@ impl Lightbox {
                 url,
                 width: FULL_WIDTH,
                 height: FULL_HEIGHT,
+                source: [FULL_WIDTH, FULL_HEIGHT],
             },
             preview: None,
             original: None,
@@ -38,12 +40,12 @@ impl Lightbox {
     }
 
     pub fn size(&self, loaded: Option<[u32; 2]>) -> (u32, u32) {
-        match loaded {
-            Some([width, height]) if self.original.is_none() => {
-                fit(width.max(1), height.max(1), FULL_WIDTH, FULL_HEIGHT)
-            }
-            _ => (self.image.width, self.image.height),
+        if self.original.is_none() {
+            let [w, h] = loaded.unwrap_or(self.image.source);
+            return fit(w.max(1), h.max(1), FULL_WIDTH, FULL_HEIGHT);
         }
+        let [width, height] = self.image.source;
+        fit(width, height, FULL_WIDTH * 2, FULL_HEIGHT * 2)
     }
 }
 
@@ -93,10 +95,6 @@ const FULL_WIDTH: u32 = 960;
 
 const FULL_HEIGHT: u32 = 560;
 
-pub(super) fn fit_preview(width: u32, height: u32) -> (u32, u32) {
-    fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT)
-}
-
 fn fit(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
     if width <= max_width && height <= max_height {
         return (width, height);
@@ -122,7 +120,9 @@ fn may_move(url: &str) -> bool {
         .any(|ending| path.to_ascii_lowercase().ends_with(ending))
 }
 
-fn sized(base: &str, (width, height): (u32, u32)) -> Preview {
+fn sized(base: &str, source: [u32; 2], max_width: u32, max_height: u32) -> Preview {
+    let [w, h] = source;
+    let (width, height) = fit(w, h, max_width, max_height);
     let base = if may_move(base) {
         &animated_picture(base)
     } else {
@@ -133,6 +133,7 @@ fn sized(base: &str, (width, height): (u32, u32)) -> Preview {
         url: format!("{base}{joiner}width={}&height={}", width * 2, height * 2),
         width,
         height,
+        source,
     }
 }
 
@@ -150,13 +151,13 @@ pub(super) fn attachment_item(
     let base = attachment.proxy_url.as_deref().unwrap_or(&attachment.url);
     let (preview, full) = match (attachment.width, attachment.height) {
         (Some(width), Some(height)) if width > 0 && height > 0 && video => {
-            let mut poster = sized(base, fit_preview(width, height));
+            let mut poster = sized(base, [width, height], PREVIEW_WIDTH, PREVIEW_HEIGHT);
             poster.url.push_str("&format=webp");
             (Some(poster), None)
         }
         (Some(width), Some(height)) if width > 0 && height > 0 && is("image/") => (
-            Some(sized(base, fit_preview(width, height))),
-            Some(sized(base, fit(width, height, FULL_WIDTH, FULL_HEIGHT))),
+            Some(sized(base, [width, height], PREVIEW_WIDTH, PREVIEW_HEIGHT)),
+            Some(sized(base, [width, height], FULL_WIDTH, FULL_HEIGHT)),
         ),
         _ => (None, None),
     };
@@ -210,8 +211,12 @@ fn scaled(media: &serde_json::Value, max_width: u32, max_height: u32) -> Option<
         .or_else(|| media.get("url"))
         .and_then(serde_json::Value::as_str)
         .filter(|url| url.starts_with("https://"))?;
-    let size = fit(size("width")?, size("height")?, max_width, max_height);
-    Some(sized(base, size))
+    Some(sized(
+        base,
+        [size("width")?, size("height")?],
+        max_width,
+        max_height,
+    ))
 }
 
 fn gif(embed: &serde_json::Value) -> Option<FavoriteGif> {

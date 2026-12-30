@@ -75,11 +75,11 @@ impl Tile {
         }
     }
 
-    fn nameless_stream(owner: UserId, showing: Showing) -> Self {
+    fn stream(owner: UserId, name: &str, showing: Showing) -> Self {
         Self {
             feed: Feed::Stream(owner),
             user: owner,
-            name: "The stream".to_owned(),
+            name: name.to_owned(),
             initials: String::new(),
             portrait: None,
             avatar: None,
@@ -280,19 +280,32 @@ impl State {
                 let feed = Feed::Stream(owner);
                 let showing = self.showing(client, feed);
                 people.iter().find(|user| user.id == owner).map_or_else(
-                    || Tile::nameless_stream(owner, showing),
+                    || Tile::stream(owner, "The stream", showing),
                     |user| Tile::new(feed, user, showing),
                 )
             })
             .into_iter()
             .collect();
+        if video
+            && self.broadcast.active(broadcast::Kind::Screen)
+            && let Some(me) = &client.snapshot.me
+        {
+            let mut tile = Tile::stream(me.id, &me.name, Showing::Playing);
+            tile.live = client
+                .session
+                .broadcast()
+                .is_some_and(|stream| stream.stage == StreamStage::Live);
+            tiles.push(tile);
+        }
         let offers = |user: &&VoiceUser| owner != Some(user.id) && self.can_watch(room, user);
         let offered = people.iter().filter(offers);
         tiles.extend(offered.map(|user| Tile::new(Feed::Stream(user.id), user, Showing::Offered)));
+        let first_person = tiles.len();
         for user in *people {
             let feed = Feed::Camera(user.id);
+            let mine = Self::is_me(client, user.id);
             let filmed = video
-                && if Self::is_me(client, user.id) {
+                && if mine {
                     self.broadcast.active(broadcast::Kind::Camera)
                 } else {
                     user.camera
@@ -303,7 +316,7 @@ impl State {
                 Showing::Face
             };
             let mut tile = Tile::new(feed, user, showing);
-            tile.live = user.streaming && !offers(&user) && owner != Some(user.id);
+            tile.live = !mine && user.streaming && !offers(&user) && owner != Some(user.id);
             tiles.push(tile);
         }
         tiles.extend(
@@ -311,6 +324,11 @@ impl State {
                 .iter()
                 .map(|user| Tile::new(Feed::Camera(user.id), user, Showing::Ringing)),
         );
+        if gathering.private
+            && let Some(participants) = tiles.get_mut(first_person..)
+        {
+            participants.sort_unstable_by_key(|tile| (!Self::is_me(client, tile.user), tile.user));
+        }
         tiles
     }
 

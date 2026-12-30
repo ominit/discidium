@@ -19,7 +19,7 @@ pub struct FriendItem {
     pub status: Status,
     pub platforms: Platforms,
     pub tag: Option<ServerTag>,
-    pub playing: Option<Playing>,
+    pub playing: Vec<Playing>,
     pub activity: Option<StatusLine>,
     pub kind: RelationshipKind,
 }
@@ -147,7 +147,7 @@ pub fn tag_label(tag: &discidium_core::model::ForumTag) -> String {
 
 pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &Today) -> Vec<PostItem> {
     cache
-        .forum_posts(forum)
+        .active_threads(forum)
         .into_iter()
         .map(|post| PostItem {
             id: post.id,
@@ -161,11 +161,7 @@ pub(super) fn post_items(cache: &Cache, forum: &Channel, today: &Today) -> Vec<P
                     .to_owned()
             }),
             replies: post.message_count.unwrap_or_default(),
-            activity: today.label(
-                post.last_message_id
-                    .unwrap_or(post.id.cast())
-                    .timestamp_ms(),
-            ),
+            activity: today.label(cache.thread_activity(post).timestamp_ms()),
             tags: forum
                 .available_tags
                 .iter()
@@ -193,7 +189,7 @@ pub(super) fn friend_items(cache: &Cache) -> Vec<FriendItem> {
                 .map_or(Status::Offline, |presence| presence.status),
             platforms: platforms(cache, user.id),
             tag: user.server_tag(),
-            playing: playing(cache, user.id),
+            playing: activity::all_playing(cache, user.id),
             activity: activity::friend_line(cache, user.id),
             kind,
         })

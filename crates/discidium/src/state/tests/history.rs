@@ -133,7 +133,7 @@ fn a_parked_account_keeps_its_own_back_and_forward_entries() {
     h.click("channel-2102");
     h.change(|state| {
         state.go_back();
-        state.parked.push(
+        state.windows.parked_mut().push(
             SavedAccount {
                 account: Account {
                     kind: AccountKind::User,

@@ -571,6 +571,7 @@ impl Connection<'_> {
             | Event::ThreadDelete(_)
             | Event::ThreadListSync(_)
             | Event::ThreadMemberUpdate(_)
+            | Event::ThreadMemberListUpdate(_)
             | Event::ThreadMembersUpdate(_)
             | Event::UserSettingsProtoUpdate(_)
             | Event::GuildEmojisUpdate(_)

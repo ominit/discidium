@@ -1,4 +1,5 @@
 mod about;
+pub mod music;
 mod ui;
 
 use std::collections::BTreeSet;
@@ -87,6 +88,10 @@ pub trait Plugin: Middleware {
     fn on_screen(&self, _channel: ChannelId, _reacted: &BTreeSet<MessageId>) {}
 
     fn draw(&self, _slot: &Slot<'_>) -> Option<Piece> {
+        None
+    }
+
+    fn player(&self) -> Option<&dyn music::Controller> {
         None
     }
 

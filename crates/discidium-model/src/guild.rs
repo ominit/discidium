@@ -12,6 +12,8 @@ pub struct Guild {
     pub roles: Vec<Role>,
     pub owner_id: Option<UserId>,
     pub features: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub premium_tier: Option<u8>,
     pub members: Vec<Member>,
     pub emojis: Vec<GuildEmoji>,
     pub stickers: Vec<GuildSticker>,
@@ -84,6 +86,8 @@ struct Properties {
     owner_id: Option<UserId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     features: Vec<String>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    premium_tier: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +109,8 @@ struct Wire {
     owner_id: Option<UserId>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     features: Vec<String>,
+    #[serde(default, deserialize_with = "crate::lenient::option")]
+    premium_tier: Option<u8>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     members: Vec<Member>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
@@ -124,14 +130,21 @@ struct Wire {
 impl<'de> Deserialize<'de> for Guild {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        let (name, icon, owner_id, features) = match wire.properties {
+        let (name, icon, owner_id, features, premium_tier) = match wire.properties {
             Some(properties) => (
                 properties.name.or(wire.name),
                 properties.icon.or(wire.icon),
                 properties.owner_id.or(wire.owner_id),
                 properties.features,
+                properties.premium_tier.or(wire.premium_tier),
             ),
-            None => (wire.name, wire.icon, wire.owner_id, wire.features),
+            None => (
+                wire.name,
+                wire.icon,
+                wire.owner_id,
+                wire.features,
+                wire.premium_tier,
+            ),
         };
         let mut channels = wire.channels;
         let mut threads = wire.threads;
@@ -147,6 +160,7 @@ impl<'de> Deserialize<'de> for Guild {
             roles: wire.roles,
             owner_id,
             features,
+            premium_tier,
             members: wire.members,
             emojis: wire.emojis,
             stickers: wire.stickers,

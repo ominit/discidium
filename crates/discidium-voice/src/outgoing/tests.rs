@@ -4,6 +4,7 @@ fn frame(time: u32, keyframe: bool) -> VideoFrame {
     VideoFrame {
         width: 640,
         height: 360,
+        fps: 15,
         time,
         keyframe,
         data: vec![u8::from(!keyframe); 16],
@@ -61,4 +62,7 @@ async fn reconnect_pli_and_resizing_need_a_fresh_keyframe() {
     let mut malformed = frame(8, false);
     malformed.keyframe = true;
     assert!(!queue.send(malformed));
+    let mut invalid_rate = frame(9, true);
+    invalid_rate.fps = 0;
+    assert!(!queue.send(invalid_rate));
 }

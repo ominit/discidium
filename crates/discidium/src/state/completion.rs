@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use discidium_core::Cache;
-use discidium_core::model::{Channel, ListItem, User, UserId};
+use discidium_core::model::{Channel, ListItem, User};
 use rune::TextEdit;
 
-use crate::format::Names;
+use crate::format::{Names, lowercase};
 use crate::snapshot::AVATAR_SIZE;
 use crate::state::ClientScreen;
 
@@ -141,14 +142,15 @@ pub fn complete(cache: &Cache, channel: &Channel, edit: &TextEdit) -> Option<Com
 }
 
 fn rank(names: &[&str], query: &str) -> Option<u8> {
-    let lowered: Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
-    if lowered.iter().any(|name| name.starts_with(query)) {
-        Some(0)
-    } else if lowered.iter().any(|name| name.contains(query)) {
-        Some(1)
-    } else {
-        None
+    let mut found = false;
+    for name in names {
+        let name = lowercase(name);
+        if name.starts_with(query) {
+            return Some(0);
+        }
+        found |= name.contains(query);
     }
+    found.then_some(1)
 }
 
 fn people(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> {
@@ -158,42 +160,48 @@ fn people(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
         .into_iter()
         .flat_map(|messages| messages.entries().iter().rev())
         .map(|entry| &entry.message.author);
-    let members: Vec<&User> = match guild {
-        Some(guild) => cache
-            .member_list(guild)
-            .into_iter()
-            .filter_map(|item| match item {
-                ListItem::Member(member) => Some(&member.user),
-                ListItem::Group(_) => None,
-            })
-            .collect(),
-        None => cache.recipients(channel),
-    };
-    let mut seen = BTreeSet::new();
-    let users: Vec<&User> = authors
-        .chain(members)
-        .filter(|user| seen.insert(user.id))
-        .map(|user| cache.user(user.id).unwrap_or(user))
-        .collect();
-
-    let nick = |id: UserId| guild.and_then(|guild| cache.nickname(guild, id));
-    let mut ranked: Vec<(u8, String, CompletionItem)> = users
+    let members = guild
         .into_iter()
-        .filter_map(|user| {
-            let shown = nick(user.id).unwrap_or_else(|| user.display_name());
-            let rank = rank(&[shown, user.display_name(), &user.username], query)?;
-            Some((
-                rank,
-                shown.to_lowercase(),
-                CompletionItem {
-                    kind: ItemKind::Person,
-                    tag: format!("<@{}>", user.id),
-                    label: format!("@{shown}"),
-                    detail: Some(user.username.clone()),
-                    avatar: user.avatar_url(64),
-                    seed: user.id.get(),
-                },
-            ))
+        .flat_map(|guild| cache.member_rows(guild))
+        .flatten()
+        .filter_map(|item| match item {
+            ListItem::Member(member) => Some(&member.user),
+            ListItem::Group(_) => None,
+        });
+    let recipients = guild.is_none().then(|| cache.recipients(channel));
+    let mut seen = BTreeSet::new();
+    let users = authors
+        .chain(members)
+        .chain(recipients.into_iter().flatten())
+        .filter(|user| seen.insert(user.id))
+        .map(|user| cache.user(user.id).unwrap_or(user));
+
+    let mut ranked: Vec<(u8, Cow<'_, str>, &str, &User)> = Vec::with_capacity(LIMIT);
+    for user in users {
+        let shown = guild
+            .and_then(|guild| cache.nickname(guild, user.id))
+            .unwrap_or_else(|| user.display_name());
+        let Some(rank) = rank(&[shown, user.display_name(), &user.username], query) else {
+            continue;
+        };
+        let key = lowercase(shown);
+        let index = ranked.partition_point(|(r, name, ..)| (*r, name) <= (rank, &key));
+        if index < LIMIT {
+            if ranked.len() == LIMIT {
+                ranked.pop();
+            }
+            ranked.insert(index, (rank, key, shown, user));
+        }
+    }
+    let mut items: Vec<_> = ranked
+        .into_iter()
+        .map(|(_, _, shown, user)| CompletionItem {
+            kind: ItemKind::Person,
+            tag: format!("<@{}>", user.id),
+            label: format!("@{shown}"),
+            detail: Some(user.username.clone()),
+            avatar: user.avatar_url(64),
+            seed: user.id.get(),
         })
         .collect();
     if guild.is_some() {
@@ -201,29 +209,19 @@ fn people(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> 
             ("everyone", "Notify everyone who can see the channel"),
             ("here", "Notify everyone online who can see the channel"),
         ] {
-            if special.starts_with(query) {
-                ranked.push((
-                    2,
-                    special.to_owned(),
-                    CompletionItem {
-                        kind: ItemKind::Everyone,
-                        tag: format!("@{special}"),
-                        label: format!("@{special}"),
-                        detail: Some(detail.to_owned()),
-
-                        avatar: None,
-                        seed: 0,
-                    },
-                ));
+            if items.len() < LIMIT && special.starts_with(query) {
+                items.push(CompletionItem {
+                    kind: ItemKind::Everyone,
+                    tag: format!("@{special}"),
+                    label: format!("@{special}"),
+                    detail: Some(detail.to_owned()),
+                    avatar: None,
+                    seed: 0,
+                });
             }
         }
     }
-    ranked.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    ranked
-        .into_iter()
-        .take(LIMIT)
-        .map(|(_, _, item)| item)
-        .collect()
+    items
 }
 
 fn channels(cache: &Cache, channel: &Channel, query: &str) -> Vec<CompletionItem> {

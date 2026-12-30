@@ -84,7 +84,11 @@ impl ClientScreen {
             .or_else(|| self.account().account.user_id())
     }
 
-    fn account(&self) -> SavedAccount {
+    pub(super) fn signing_in(&self) -> bool {
+        self.source == AccountSource::Waiting && self.save_on_connect
+    }
+
+    pub(super) fn account(&self) -> SavedAccount {
         SavedAccount {
             account: Account {
                 kind: self.session.kind(),
@@ -200,7 +204,8 @@ impl State {
 
     pub fn accounts(&self) -> Vec<KnownAccount> {
         let current = self.client().map(|client| (None, client.account()));
-        let parked = self.parked.iter().enumerate();
+        let pool = self.windows.parked();
+        let parked = pool.iter().enumerate();
         let mut accounts: Vec<_> = current
             .into_iter()
             .chain(parked.map(|(index, other)| (Some(index), other.saved.clone())))
@@ -208,8 +213,7 @@ impl State {
             .collect();
         accounts.sort_by_cached_key(|account| {
             let saved = account.parked.is_none_or(|index| {
-                self.parked
-                    .get(index)
+                pool.get(index)
                     .is_some_and(|other| other.saved.name.is_some())
             });
             let name = saved.then(|| account.name.to_lowercase());
@@ -245,7 +249,7 @@ impl State {
             mut picture,
         } = saved;
         let id = match parked {
-            Some(index) => self.parked.get(index).and_then(Parked::user_id),
+            Some(index) => self.windows.parked().get(index).and_then(Parked::user_id),
             None => self.client().and_then(ClientScreen::user_id),
         };
         if name.is_none()
@@ -288,12 +292,12 @@ impl State {
     pub fn log_out_of(&mut self, parked: Option<usize>) {
         match parked {
             None => self.logout(),
-            Some(index) if index < self.parked.len() => {
-                let gone = self.parked.remove(index);
-                self.forget_account(gone.user_id());
-                self.save_accounts();
+            Some(index) => {
+                if let Some(gone) = self.windows.take(index) {
+                    self.forget_account(gone.user_id());
+                    self.save_accounts();
+                }
             }
-            Some(_) => {}
         }
     }
 
@@ -301,32 +305,73 @@ impl State {
         if let Some(account) = account {
             self.forget_unsent(account);
             self.forget_cached(account);
-            self.last_places.forget(account);
+            self.stores.last_places.borrow_mut().forget(account);
             self.change_settings(|settings| {
                 settings.chosen_landings.remove(&account);
             });
         }
     }
 
-    pub(super) fn has_other_accounts(&self) -> bool {
-        self.behind.is_some() || !self.parked.is_empty()
+    pub(super) fn finish_replacement(&mut self) {
+        let Some(old) = self.replacing.take() else {
+            return;
+        };
+        if let Some(client) = self.client_mut()
+            && client.session.cache().me().is_some_and(|me| {
+                Some(me.id) == old.user_id()
+                    && me.bot == (old.saved.account.kind == AccountKind::Bot)
+            })
+        {
+            client.kept = old.kept;
+        } else {
+            self.windows.parked_mut().push(old);
+        }
+    }
+
+    pub(super) fn cancel_replacement(&mut self) {
+        if let Some(old) = self.replacing.take() {
+            self.windows.parked_mut().push(old);
+        }
+    }
+
+    pub fn has_other_accounts(&self) -> bool {
+        self.behind.is_some() || !self.windows.parked().is_empty()
+    }
+
+    pub(super) fn track_accounts(&self) {
+        let mut accounts = Vec::new();
+        let mut pending = None;
+        let mut track = |saved: SavedAccount, signing_in: bool| {
+            if signing_in {
+                pending = Some(saved.account);
+            } else {
+                accounts.push(saved);
+            }
+        };
+        for client in self.everyone() {
+            track(client.account(), client.signing_in());
+        }
+        if let Some(opening) = &self.opening {
+            track(opening.saved.clone(), false);
+        }
+        for waiting in self.awaiting_properties.iter().flatten() {
+            track(waiting.account.saved.clone(), waiting.save_on_connect);
+        }
+        if let Some(previous) = &self.replacing {
+            accounts.push(previous.saved.clone());
+        }
+        self.windows.track(accounts, pending);
     }
 
     pub(super) fn save_accounts(&self) {
-        if !self.backend.keychain || !self.keychain_writable {
-            return;
+        self.track_accounts();
+        if self.backend.keychain && self.keychain_writable {
+            keychain::save(self.windows.saved());
         }
-        let waiting = self.awaiting_properties.iter().flatten();
-        let accounts = self
-            .everyone()
-            .map(ClientScreen::account)
-            .chain(self.opening.iter().map(|account| account.saved.clone()))
-            .chain(waiting.map(|pending| pending.account.saved.clone()))
-            .chain(self.parked.iter().map(|other| other.saved.clone()));
-        keychain::save(accounts.collect());
     }
 
     fn clear_account_media(&mut self) {
+        self.music.clear();
         self.stop_listening();
         self.listening = super::listening::Desk::default();
         self.call_screen = super::stage::CallScreen::default();
@@ -343,12 +388,16 @@ impl State {
         };
         let current = current?;
         self.clear_account_media();
-        for parked in &mut self.parked {
+        for parked in self.windows.parked_mut().iter_mut() {
             if let Some(kept) = &mut parked.kept {
                 kept.warm = None;
             }
         }
-        let warm = self.offline.as_ref().map(|store| store.park(&current));
+        let warm = self
+            .stores
+            .offline
+            .as_ref()
+            .map(|store| store.park(&current));
         Some(current.set_aside(warm))
     }
 
@@ -375,7 +424,7 @@ impl State {
             && let Some(alert) =
                 notify::alert_for(&client.session.cache(), message, &client.today())
         {
-            notify::post(alert);
+            notify::post(alert, self.windows.id, session);
         }
         let ClientEvent::Connection(connection) = event else {
             return;
@@ -422,16 +471,18 @@ impl State {
     pub fn cancel_add_account(&mut self) {
         if let Some(previous) = self.behind.take() {
             self.screen = Screen::Client(previous);
-        } else if let Some(next) = self.parked.pop() {
-            self.start_saved(next, None);
+        } else {
+            let next = self.windows.parked_mut().pop();
+            if let Some(next) = next {
+                self.start_saved(next, None);
+            }
         }
     }
 
     pub fn switch_account(&mut self, index: usize) {
-        if index >= self.parked.len() {
+        let Some(next) = self.windows.take(index) else {
             return;
-        }
-        let next = self.parked.remove(index);
+        };
         self.start_saved(next, Some(index));
         self.save_accounts();
     }
@@ -445,7 +496,8 @@ impl State {
         self.forget_account(self.client().and_then(ClientScreen::user_id));
         self.images.set_cache(None);
         self.screen = Screen::Starting;
-        match self.parked.pop() {
+        let next = self.windows.parked_mut().pop();
+        match next {
             Some(next) => self.start_saved(next, None),
             None => self.show_login(None),
         }

@@ -98,7 +98,9 @@ fn face(s: &State, tile: &Tile, dim: bool) -> El {
     let picture = |url: &Option<String>| url.as_deref().and_then(|url| s.images.get(url));
     let image = picture(&tile.portrait).or_else(|| picture(&tile.avatar));
     let size = (tile.size.1 * 0.36).clamp(32.0, 80.0).round();
-    avatar(&tile.initials, tile.user.get(), size, image).opacity(if dim { 0.5 } else { 1.0 })
+    avatar(&tile.initials, tile.user.get(), size, image)
+        .key(key("face", tile.feed))
+        .opacity(if dim { 0.5 } else { 1.0 })
 }
 
 const fn above_the_name(tile: &Tile) -> f32 {
@@ -109,21 +111,39 @@ const fn above_the_name(tile: &Tile) -> f32 {
     }
 }
 
+fn stop_width(tile: &Tile) -> f32 {
+    if tile.size.0 >= 224.0 { 96.0 } else { CHIP }
+}
+
 fn ringing(s: &State, tile: &Tile, p: &Palette) -> El {
     let user = tile.user;
     let channel = s.call_here().map(|call| call.channel);
-    col()
+    el().w_full()
+        .h_full()
         .center()
-        .gap(8.0)
-        .pb(above_the_name(tile))
         .child(face(s, tile, true))
-        .children(
-            (tile.size.1 >= ROOM_FOR_WORDS)
-                .then(|| text("Ringing").font(SMALL_STRONG).color(Color::WHITE)),
-        )
+        .children((tile.size.1 >= 200.0).then(|| {
+            text("Ringing")
+                .font(SMALL_STRONG)
+                .color(Color::WHITE)
+                .align(Align::Center)
+                .pin(Some(0.0), Some(tile.size.1 / 2.0 + 48.0), Some(0.0), None)
+        }))
         .children(channel.map(|channel| {
-            text_button(format!("stop-ringing-{user}"), "Stop ringing", p)
-                .label(format!("Stop ringing {}", tile.name))
+            let key = format!("stop-ringing-{user}");
+            let label = format!("Stop ringing {}", tile.name);
+            let stop = if stop_width(tile) == CHIP {
+                icon_button(key, &label, &icons::BELL_OFF, CHIP, p)
+            } else {
+                text_button(key, "Stop ringing", p)
+                    .label(label)
+                    .w(stop_width(tile))
+                    .h(CHIP)
+                    .center()
+                    .radius(8.0)
+            };
+            stop.fill(p.scrim)
+                .pin(None, None, Some(GAP), Some(GAP))
                 .on_press(move |s: &mut State| s.stop_ringing_person(channel, user))
         }))
 }
@@ -208,7 +228,11 @@ fn caption(tile: &Tile, awake: bool, low: bool, p: &Palette) -> El {
         .center_y()
         .radius(8.0)
         .fill(p.scrim)
-        .max_w_frac(0.8)
+        .max_w(if tile.showing == Showing::Ringing {
+            tile.size.0 - stop_width(tile) - GAP * 3.0
+        } else {
+            tile.size.0 * 0.8
+        })
         .opacity(if awake || quiet.is_some() { 1.0 } else { 0.0 })
         .hover(p.selected)
         .cursor(Cursor::Pointer)
@@ -269,7 +293,7 @@ fn tools(s: &State, tile: &Tile, focused: bool, awake: bool, p: &Palette) -> El 
         .radius(10.0)
         .fill(p.popover)
         .opacity(if awake { 1.0 } else { 0.0 });
-    if focused && matches!(feed, Feed::Stream(_)) {
+    if focused && matches!(feed, Feed::Stream(owner) if s.is_watching(owner)) {
         tools = tools
             .children((!narrow).then(|| icon(&icons::VOICE, 16.0).color(p.muted).ml(8.0)))
             .children(stream_volume(s, tile, p))
@@ -408,6 +432,7 @@ fn away(s: &State, user: &VoiceUser, awake: bool, p: &Palette) -> El {
                 .font(SMALL_STRONG)
                 .color(p.muted)
                 .truncate()
+                .help_when_truncated(user.name.clone())
                 .shrink()
                 .min_w(0.0),
         )
@@ -455,6 +480,7 @@ pub(super) fn header(client: &ClientScreen, channel: &ChannelView, chat: bool, p
                 .font(TITLE)
                 .color(p.heading)
                 .truncate()
+                .help_when_truncated(channel.title.clone())
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),

@@ -334,7 +334,7 @@ fn dm_with_devices(devices: serde_json::Value, activities: serde_json::Value) ->
                 .filter_map(|(platform, status)| Some((*platform, (*status)?)));
             friend.id == UserId::new(1001)
                 && friend.platforms.iter().eq(shown)
-                && friend.playing.as_ref().map(|playing| &playing.name) == game.as_ref()
+                && friend.playing.first().map(|playing| &playing.name) == game.as_ref()
         })
     });
     h.rt.frame(0.5);
@@ -450,6 +450,10 @@ fn check_game_line(rt: &Runtime<State>, row: &str, emoji: Option<&str>) {
         .find(|e| e.text.as_deref() == Some("Celeste"))
         .unwrap();
     assert!(glyph.visible[2] >= 14.0, "{:?}", glyph.visible);
+    assert_eq!(
+        glyph.text_color,
+        Some(crate::palette::Palette::dark().online)
+    );
     assert!(glyph.rect[0] + glyph.rect[2] <= name.rect[0]);
     assert!((middle(glyph.rect) - middle(name.rect)).abs() <= 1.0);
     assert!(name.visible[2] > 0.0 && name.visible[3] == name.rect[3]);
@@ -501,8 +505,8 @@ fn friends_show_the_activity_then_the_custom_status() {
         ),
         (
             "friend-1002/",
-            "Night Drive • tea first",
-            "Listening to Night Drive • tea first",
+            "The Compilers • tea first",
+            "Listening to The Compilers • tea first",
         ),
     ] {
         let line = elements
@@ -520,7 +524,7 @@ fn friends_show_the_activity_then_the_custom_status() {
                 .any(|e| e.path.starts_with(&line.path) && e.role == "icon")
         );
     }
-    dm_text(&h, "chapter 3");
+    check_game_line(&h.rt, DM, None);
 }
 
 #[test]
@@ -569,6 +573,83 @@ fn devices_that_do_not_fit_beside_a_dm_name_are_counted() {
         dm_text(&h, "+3");
     }
     check_indicators(&h.rt, "friend-1001/");
+}
+
+#[test]
+fn an_active_dm_keeps_the_activity_and_phone_even_in_a_narrow_sidebar() {
+    let mut h = dm_with_devices(
+        json!({"desktop": "online", "mobile": "idle"}),
+        json!([{"type": 0, "name": "Celeste"}]),
+    );
+    h.click("channel-5000");
+    h.click("start-call");
+    h.frames_until(|rt| {
+        rt.find("stop-ringing-1001").is_some() && rt.state.call_screen.since.is_some()
+    });
+    h.change(|s| s.call_screen.since = Instant::now().checked_sub(Duration::from_hours(1)));
+    for width in [crate::settings::SIDEBAR_WIDTH, 180] {
+        h.change(|s| s.change_settings(|settings| settings.sidebar_width = width));
+        h.rt.frame(0.5);
+        let name = in_dm(&h.rt, |e| e.text.as_deref() == Some("Ada")).remove(0);
+        assert!(!name.text_cut && name.visible[2] >= 23.0);
+        assert!(in_dm(&h.rt, |e| e.key.as_deref() == Some("call-time")).is_empty());
+        let game = dm_text(&h, "Celeste");
+        let phone = in_dm(&h.rt, |e| e.accessible_name.as_deref() == Some("In call")).remove(0);
+        assert!(game[1] >= name.visible[1] + name.visible[3]);
+        assert!(game[2] > 0.0 && game[0] + game[2] <= phone.visible[0]);
+        assert_eq!(phone.rect, phone.visible);
+    }
+
+    let next = h
+        .state()
+        .client()
+        .unwrap()
+        .session
+        .cache()
+        .channel(ChannelId::new(5000))
+        .unwrap()
+        .last_message_id
+        .unwrap()
+        .get()
+        + 1;
+    h.click("friends-entry");
+    let fake = servers::fake(h.state());
+    fake.dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": next.to_string(), "channel_id": "5000", "content": "hello", "timestamp": "",
+            "author": {"id": "1001", "username": "ada", "global_name": "Ada"},
+        }),
+    );
+    fake.dispatch(
+        "TYPING_START",
+        json!({"channel_id": "5000", "user_id": "1001", "timestamp": 1}),
+    );
+    let unread = |e: &rune::ElementInfo| e.accessible_name.as_deref() == Some("1 mentions");
+    h.frames_until(|rt| {
+        let rows = &rt.state.client().unwrap().snapshot.channels;
+        rows.iter()
+            .any(|row| row.id == ChannelId::new(5000) && row.typing)
+            && !in_dm(rt, unread).is_empty()
+    });
+    h.rt.frame(0.5);
+    let badge = in_dm(&h.rt, unread).remove(0);
+    let phone = in_dm(&h.rt, |e| e.accessible_name.as_deref() == Some("In call")).remove(0);
+    assert!(phone.visible[1] + phone.visible[3] <= badge.visible[1]);
+    assert_eq!(badge.visible, badge.rect);
+    let game = dm_text(&h, "Celeste");
+    assert!(game[0] + game[2] <= badge.visible[0]);
+    assert!(dm_text(&h, "Ada")[2] >= 23.0);
+}
+
+#[test]
+fn an_active_dm_without_an_activity_shows_in_call() {
+    let mut h = dm_with_devices(json!({}), json!([]));
+    h.click("channel-5000");
+    h.click("start-call");
+    h.frames_until(|rt| !in_dm(rt, |e| e.text.as_deref() == Some("In call")).is_empty());
+    assert!(dm_text(&h, "In call")[1] > dm_text(&h, "Ada")[1]);
+    assert!(in_dm(&h.rt, |e| e.key.as_deref() == Some("call-time")).is_empty());
 }
 
 #[test]
@@ -716,7 +797,7 @@ fn the_app_badge_sits_beside_a_direct_message_name() {
 }
 
 #[test]
-fn a_friends_name_and_device_stay_put_when_their_activity_ends() {
+fn a_friends_name_device_and_tag_center_when_their_activity_ends() {
     let mut h = dm_with_devices(
         json!({"desktop": "dnd"}),
         json!([{"type": 0, "name": "Celeste"}]),
@@ -730,10 +811,14 @@ fn a_friends_name_and_device_stay_put_when_their_activity_ends() {
             })
             .unwrap();
         let desktop = indicator(rt, "friend-1001/", "Desktop: Do Not Disturb").unwrap();
-        (name.rect, desktop.rect)
+        let tag = indicator(rt, "friend-1001/", "Server tag RUST").unwrap();
+        [name.rect, desktop.rect, tag.rect]
     };
     check_game_line(&h.rt, "friend-1001/", None);
-    let before = heading(&h.rt);
+    let center = middle(area(&h, "friend-1001").unwrap());
+    for rect in heading(&h.rt) {
+        assert!(middle(rect) < center);
+    }
     servers::fake(h.state()).dispatch(
         "PRESENCE_UPDATE",
         json!({"user": {"id": "1001"}, "status": "online", "client_status": {"desktop": "dnd"}, "activities": []}),
@@ -748,25 +833,16 @@ fn a_friends_name_and_device_stay_put_when_their_activity_ends() {
             .any(|friend| friend.id == UserId::new(1001) && friend.activity.is_none())
     });
     h.rt.frame(0.5);
-    assert_eq!(heading(&h.rt), before);
+    for rect in heading(&h.rt) {
+        assert!((middle(rect) - center).abs() <= 1.0, "{rect:?}");
+    }
 }
 
 #[test]
-fn a_friend_without_activity_shows_their_status_below_the_name() {
+fn friends_without_activity_show_presence_only_on_the_avatar() {
     let h = with_app_dm();
     assert!(indicator(&h.rt, "friend-1001/", "Do Not Disturb").is_some());
-    let elements = h.rt.elements();
-    let line = |text: &str| {
-        elements
-            .iter()
-            .find(|e| {
-                !e.exiting && e.path.contains("friend-1001/") && e.text.as_deref() == Some(text)
-            })
-            .unwrap()
-            .visible
-    };
-    let [x, y, _, height] = line("Ada");
-    let status = line("Do Not Disturb");
-    assert_eq!(status[0], x);
-    assert!(status[1] >= y + height && status[3] > 0.0);
+    assert!(!h.rt.elements().iter().any(|e| {
+        !e.exiting && e.path.contains("friend-1001/") && e.text.as_deref() == Some("Do Not Disturb")
+    }));
 }

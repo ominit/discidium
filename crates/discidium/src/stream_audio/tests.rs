@@ -9,6 +9,8 @@ fn only_sends_complete_stereo_frames_and_stops_capture_on_drop() {
     let (sources, opened) = channel();
     let (frames, sent) = channel();
     let audio = StreamAudio::spawn(
+        Playback::Default,
+        None,
         || Some(StreamStage::Live),
         move |config| {
             let (input, feeder) = AudioInputStream::open_synthetic(config)?;
@@ -42,6 +44,8 @@ fn dropping_while_the_device_opens_revokes_buffered_audio() {
     let (resume, ready) = sync_channel(0);
     let (frames, sent) = channel();
     let audio = StreamAudio::spawn(
+        Playback::Default,
+        None,
         || Some(StreamStage::Live),
         move |config| {
             let (input, feeder) = AudioInputStream::open_synthetic(config)?;
@@ -64,6 +68,8 @@ fn dropping_while_the_device_opens_revokes_buffered_audio() {
 fn a_lost_output_reports_why_without_sending_pending_audio() {
     let result = run(
         &Mutex::new(State::Running),
+        &Playback::Default,
+        None,
         || Some(StreamStage::Live),
         |config| {
             let (input, feeder) = AudioInputStream::open_synthetic(config)?;
@@ -82,6 +88,8 @@ fn an_ended_broadcast_discards_buffered_audio_without_waiting_for_ui_teardown() 
     let source = std::cell::OnceCell::new();
     run(
         &Mutex::new(State::Running),
+        &Playback::Default,
+        None,
         || Some(stage.get()),
         |config| {
             let (input, feeder) = AudioInputStream::open_synthetic(config)?;
@@ -94,4 +102,28 @@ fn an_ended_broadcast_discards_buffered_audio_without_waiting_for_ui_teardown() 
     )
     .unwrap();
     assert!(!source.get().unwrap().is_running());
+}
+
+#[test]
+fn sharing_uses_the_chosen_output() {
+    let playback = Playback::Device(AudioOutputDevice::new(
+        "speakers",
+        "Speakers",
+        false,
+        2,
+        SAMPLE_RATE,
+    ));
+    let capture = Capture::open(&playback, None, |config| {
+        AudioInputStream::open_synthetic(config).map(|(input, _)| input)
+    })
+    .unwrap();
+    let endpoint = if cfg!(target_os = "linux") {
+        "speakers.monitor"
+    } else {
+        "speakers"
+    };
+    let Input::Output(input) = &capture.input else {
+        panic!("expected an output device")
+    };
+    assert_eq!(input.device_id().as_deref(), Some(endpoint));
 }

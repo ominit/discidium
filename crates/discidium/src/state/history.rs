@@ -14,6 +14,10 @@ enum Location {
     Channel(Place, ChannelId),
 }
 
+pub(super) fn can_visit(cache: &Cache, id: ChannelId) -> bool {
+    Location::channel(cache, id).is_ok()
+}
+
 impl Location {
     fn channel(cache: &Cache, id: ChannelId) -> Result<Self, &'static str> {
         let missing = "That channel was deleted, or you don't have access to it.";
@@ -115,6 +119,9 @@ impl ClientScreen {
     }
 
     fn display(&mut self, next: Location) {
+        if !matches!(next, Location::Channel(Place::Guild(_), _)) {
+            self.session.stop_watching_thread();
+        }
         match next {
             Location::Channel(place, id) => {
                 self.place = place;

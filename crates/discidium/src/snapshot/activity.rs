@@ -24,6 +24,7 @@ pub struct Playing {
     pub name: String,
     pub detail: Option<String>,
     pub state: Option<String>,
+    pub album: Option<String>,
     pub since_ms: Option<u64>,
     pub until_ms: Option<u64>,
     pub doing: Doing,
@@ -36,7 +37,7 @@ pub struct Playing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusLine {
     Words(String),
-    Song(String),
+    Song { emoji: Option<String>, name: String },
     Game { emoji: Option<String>, name: String },
 }
 
@@ -44,7 +45,14 @@ impl StatusLine {
     pub fn label(&self) -> String {
         match self {
             Self::Words(words) => words.clone(),
-            Self::Song(title) => format!("Listening to {title}"),
+            Self::Song {
+                emoji: None, name, ..
+            } => format!("Listening to {name}"),
+            Self::Song {
+                emoji: Some(emoji),
+                name,
+                ..
+            } => format!("{emoji} Listening to {name}"),
             Self::Game { emoji: None, name } => format!("Playing {name}"),
             Self::Game {
                 emoji: Some(emoji),
@@ -60,6 +68,7 @@ impl Playing {
             name: game.name.clone(),
             detail: None,
             state: None,
+            album: None,
             since_ms: Some(since_ms),
             until_ms: None,
             doing: Doing::Playing,
@@ -79,17 +88,33 @@ impl Playing {
     }
 }
 
-pub fn all_playing(cache: &Cache, user: UserId) -> Vec<Playing> {
-    cache
-        .presence(user)
+fn prioritized(activities: &[Value]) -> impl Iterator<Item = &Value> {
+    activities
         .iter()
-        .flat_map(|presence| &presence.activities)
-        .filter_map(played)
-        .collect()
+        .filter(|item| kind(item) == Some(PLAYING))
+        .chain(activities.iter().filter(|item| kind(item) != Some(PLAYING)))
 }
 
-pub fn playing(cache: &Cache, user: UserId) -> Option<Playing> {
-    cache.presence(user)?.activities.iter().find_map(played)
+pub(super) fn all_playing(cache: &Cache, user: UserId) -> Vec<Playing> {
+    let activities = if cache.me().is_some_and(|me| me.id == user) {
+        cache.own_activities()
+    } else if let Some(presence) = cache.presence(user) {
+        &presence.activities
+    } else {
+        return Vec::new();
+    };
+    prioritized(activities).filter_map(played).collect()
+}
+
+pub(crate) fn listening(cache: &Cache) -> Option<Playing> {
+    cache.own_activities().iter().find_map(|activity| {
+        if kind(activity) != Some(LISTENING) {
+            return None;
+        }
+        let song = played(activity)?;
+        song.detail.as_ref()?;
+        Some(song)
+    })
 }
 
 pub fn custom_status(cache: &Cache, user: UserId) -> Option<String> {
@@ -123,6 +148,11 @@ fn played(activity: &Value) -> Option<Playing> {
         name: words(activity, "name")?.to_owned(),
         detail: words(activity, "details").map(str::to_owned),
         state: words(activity, "state").map(str::to_owned),
+        album: activity
+            .get("assets")
+            .filter(|_| doing == Doing::Listening)
+            .and_then(|assets| words(assets, "large_text"))
+            .map(str::to_owned),
         since_ms: number(activity, "/timestamps/start"),
         until_ms: number(activity, "/timestamps/end"),
         doing,
@@ -172,20 +202,13 @@ pub fn activity_line(cache: &Cache, user: UserId) -> Option<StatusLine> {
 pub(super) fn friend_line(cache: &Cache, user: UserId) -> Option<StatusLine> {
     let activities = &cache.presence(user)?.activities;
     let status = custom(activities).and_then(custom_line);
-    let current = activities.iter().find_map(|activity| {
-        if kind(activity) == Some(LISTENING)
-            && let Some(title) = words(activity, "details")
-        {
-            return Some(StatusLine::Song(title.to_owned()));
-        }
-        line(activity)
-    });
+    let current = prioritized(activities).find_map(line);
     let Some(mut current) = current else {
         return status.map(StatusLine::Words);
     };
     if let Some(status) = status {
         let (StatusLine::Words(text)
-        | StatusLine::Song(text)
+        | StatusLine::Song { name: text, .. }
         | StatusLine::Game { name: text, .. }) = &mut current;
         text.push_str(" • ");
         text.push_str(&status);
@@ -194,22 +217,22 @@ pub(super) fn friend_line(cache: &Cache, user: UserId) -> Option<StatusLine> {
 }
 
 fn summary(activities: &[Value]) -> Option<StatusLine> {
-    let custom = custom(activities);
-    let status = custom.and_then(custom_line);
-    let doing = activities.iter().find_map(line);
-    let has_text = custom.is_some_and(|custom| words(custom, "state").is_some());
-    match (status, doing) {
-        (Some(emoji), Some(doing)) if !has_text => Some(match doing {
-            StatusLine::Game { name, .. } => StatusLine::Game {
-                emoji: Some(emoji),
-                name,
-            },
-            StatusLine::Words(words) | StatusLine::Song(words) => {
-                StatusLine::Words(format!("{emoji} {words}"))
+    let status = custom(activities);
+    let Some(mut current) = prioritized(activities).find_map(line) else {
+        return status.and_then(custom_line).map(StatusLine::Words);
+    };
+    if let Some(emoji) = status
+        .filter(|status| words(status, "state").is_none())
+        .and_then(custom_line)
+    {
+        match &mut current {
+            StatusLine::Game { emoji: slot, .. } | StatusLine::Song { emoji: slot, .. } => {
+                *slot = Some(emoji);
             }
-        }),
-        (status, doing) => status.map(StatusLine::Words).or(doing),
+            StatusLine::Words(words) => *words = format!("{emoji} {words}"),
+        }
     }
+    Some(current)
 }
 
 fn doing(activity: &Value) -> Option<Doing> {
@@ -237,7 +260,15 @@ fn line(activity: &Value) -> Option<StatusLine> {
             });
         }
         Doing::Streaming => format!("Streaming {}", words(activity, "details").or(name)?),
-        Doing::Listening => format!("Listening to {}", name?),
+        Doing::Listening => {
+            return Some(StatusLine::Song {
+                emoji: None,
+                name: words(activity, "state")
+                    .or_else(|| words(activity, "details"))
+                    .or(name)?
+                    .to_owned(),
+            });
+        }
         Doing::Watching => format!("Watching {}", name?),
         Doing::Competing => format!("Competing in {}", name?),
     }))

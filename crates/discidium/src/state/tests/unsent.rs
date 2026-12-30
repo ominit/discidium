@@ -279,7 +279,7 @@ fn logging_out_removes_what_was_not_sent() {
             name: None,
             picture: None,
         };
-        state.parked.push(ada.into());
+        state.windows.parked_mut().push(ada.into());
         state.log_out_of(Some(0));
     });
     h.frames_until(|_| !other.exists());
@@ -317,7 +317,7 @@ fn switching_accounts_keeps_messages_that_failed() {
             name: None,
             picture: None,
         };
-        state.parked.push(second.into());
+        state.windows.parked_mut().push(second.into());
         state.switch_account(0);
     });
     h.frames_until(connected);

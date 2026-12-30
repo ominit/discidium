@@ -14,6 +14,7 @@ mod icons;
 mod images;
 mod keychain;
 mod markdown;
+mod music;
 mod notify;
 mod options;
 mod palette;
@@ -44,7 +45,7 @@ use directories::ProjectDirs;
 use discidium_core::http::WebApp;
 use discidium_outside::{PluginProcess, this_program};
 use discidium_replay::{FakeDiscord, Recorder, Recording};
-use discidium_update::{APP_ID, NAME, Updates};
+use discidium_update::{APP_ID, NAME};
 use rune::{App, AppSpec, ColorScheme};
 use tracing::{error, warn};
 use tracing_subscriber::EnvFilter;
@@ -124,17 +125,12 @@ fn start() -> Result<(), String> {
     let data_dir = data_dir();
     let placement =
         placement::Placement::load(data_dir.as_ref().map(|dir| dir.join("window.json")));
-    let app = window(&placement)
-        .app_id(APP_ID)
-        .emoji_family("Twitter Color Emoji")
-        .color_scheme(ColorScheme::Dark);
+    let app = window(&placement);
     let handle = app.handle();
     let wake: Wake = Arc::new(move || handle.wake());
     let data_dir = data_dir.filter(|_| replay.is_none());
     let backend = Backend {
-        updates: data_dir
-            .as_deref()
-            .and_then(|dir| Updates::start(dir, Arc::clone(&wake))),
+        updates: data_dir.as_deref().and_then(state::UpdateService::start),
         runtime: runtime.handle().clone(),
         activity: Activity::system(Arc::clone(&wake)),
         detect_game: discidium_core::running_game,
@@ -153,18 +149,15 @@ fn start() -> Result<(), String> {
             data_dir.as_ref().map(|dir| dir.join("compiled-plugins")),
         ),
         data_dir,
-        replay,
+        replay: replay.map(Arc::new),
         web_app,
         recorder,
     };
-    let app = app
-        .on_focus(|state: &mut State, focused, _tx| state.window_focus(focused))
-        .on_quit(|state, _tx| state.quit());
     let shortcuts = app.handle();
     app.init(move || {
         let mut state = State::new(backend);
         state.placement = placement;
-        state.talk.app = Some(shortcuts);
+        state.attach(shortcuts);
         state
     })
     .run();
@@ -195,6 +188,12 @@ fn window(placement: &placement::Placement) -> App<State> {
     placement
         .restore(App::new(spec))
         .titlebar(view::title_bar::frame())
+        .app_id(APP_ID)
+        .emoji_family("Twitter Color Emoji")
+        .color_scheme(ColorScheme::Dark)
+        .on_focus(|state, focused, _tx| state.window_focus(focused))
+        .on_close(|state, _tx| state.quit())
+        .on_quit(|state, _tx| state.quit())
         .on_modifiers(|state: &mut State, mods, tx| state.hold_shift(mods.shift, tx))
         .on_field_menu(State::open_field_menu)
 }

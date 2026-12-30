@@ -3,6 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use discidium_core::{Session, StreamStage};
+use discidium_video::{Encoder, Quality};
 use rune::NativeSurface;
 
 use crate::capture_pixels;
@@ -10,7 +11,6 @@ use crate::state::Wake;
 
 use super::Kind;
 
-const FRAME: Duration = Duration::from_millis(66);
 const KEYFRAME: Duration = Duration::from_secs(2);
 
 pub(super) struct Sender {
@@ -23,6 +23,7 @@ impl Sender {
         session: Session,
         kind: Kind,
         surface: NativeSurface,
+        quality: Quality,
         wake: Wake,
     ) -> Result<Self, String> {
         let (tx, errors) = mpsc::channel();
@@ -31,7 +32,7 @@ impl Sender {
         thread::Builder::new()
             .name("encode-video".into())
             .spawn(move || {
-                if let Err(error) = run(&session, kind, &surface, &active) {
+                if let Err(error) = run(&session, kind, &surface, quality, &active) {
                     let _ = tx.send(error);
                     wake();
                 }
@@ -59,9 +60,16 @@ fn run(
     session: &Session,
     kind: Kind,
     surface: &NativeSurface,
+    quality: Quality,
     open: &Mutex<bool>,
 ) -> Result<(), String> {
-    let mut encoder = discidium_video::Encoder::default();
+    let (mut encoder, interval) = match kind {
+        Kind::Camera => (Encoder::default(), Duration::from_millis(66)),
+        Kind::Screen => (
+            Encoder::screen(quality),
+            Duration::from_secs(1) / quality.frame_rate.fps(),
+        ),
+    };
     let started = Instant::now();
     let mut last = None;
     let mut waiting = None;
@@ -75,7 +83,7 @@ fn run(
                 .is_some_and(|stream| stream.stage == StreamStage::Live)
         {
             waiting = None;
-            thread::sleep(FRAME);
+            thread::sleep(interval);
             continue;
         }
         if !session.video_available(screen) {
@@ -85,7 +93,7 @@ fn run(
                 );
             }
             refresh = at;
-            thread::sleep(FRAME);
+            thread::sleep(interval);
             continue;
         }
         waiting = None;
@@ -114,7 +122,7 @@ fn run(
                 }
             }
         }
-        thread::sleep(FRAME.saturating_sub(at.elapsed()));
+        thread::sleep(interval.saturating_sub(at.elapsed()));
     }
     Ok(())
 }

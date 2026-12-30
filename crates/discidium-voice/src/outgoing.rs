@@ -51,6 +51,7 @@ impl Outgoing {
         let size = (frame.width, frame.height);
         if !(1..=0x3fff).contains(&frame.width)
             || !(1..=0x3fff).contains(&frame.height)
+            || frame.fps == 0
             || frame.data.len() > MAX_FRAME
             || frame.data.len() < if frame.keyframe { 10 } else { 3 }
             || frame

@@ -151,8 +151,7 @@ impl State {
             self.notify_problem("You can't attach files here.".to_owned());
             return false;
         }
-        self.staged_files += 1;
-        let id = self.staged_files;
+        let id = self.stores.reserve_files(1);
         let shown = can_show(&name, size);
         let spoiler = name.starts_with(SPOILER);
         let name = name.trim_start_matches(SPOILER).to_owned();

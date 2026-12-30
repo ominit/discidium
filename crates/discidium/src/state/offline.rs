@@ -228,10 +228,11 @@ impl State {
         if let Some(index) = slot
             && let Some(current) = self.set_current_aside().or_else(|| self.opening.take())
         {
-            self.parked.insert(index, current);
+            self.windows.parked_mut().insert(index, current);
         }
         if loading {
             self.opening = Some(account);
+            self.track_accounts();
             self.screen = Screen::Starting;
         } else {
             self.start_loaded(account, false, warm);
@@ -239,7 +240,7 @@ impl State {
     }
 
     fn read_saved(&self, account: &Parked) -> bool {
-        let (Some(store), Some(id)) = (&self.offline, account.user_id()) else {
+        let (Some(store), Some(id)) = (&self.stores.offline, account.user_id()) else {
             return false;
         };
         store
@@ -277,7 +278,7 @@ impl State {
     }
 
     pub(super) fn cache_images(&mut self) {
-        let folder = self.offline.as_ref().and_then(|store| {
+        let folder = self.stores.offline.as_ref().and_then(|store| {
             self.client()?
                 .session
                 .cache()
@@ -288,14 +289,14 @@ impl State {
     }
 
     pub(super) fn forget_cached(&mut self, id: UserId) {
-        if let Some(store) = &self.offline {
+        if let Some(store) = &self.stores.offline {
             self.images.forget_cache(&store.images(id));
             let _ = store.jobs.send(Job::Forget(id));
         }
     }
 
     pub(super) fn save_cached(&self) {
-        if let Some(store) = &self.offline {
+        if let Some(store) = &self.stores.offline {
             for client in self.everyone() {
                 store.save(client, true, None);
             }
@@ -303,7 +304,7 @@ impl State {
     }
 
     pub(super) fn checkpoint(&mut self, tx: &mut Tx) {
-        let Some(store) = self.offline.as_ref() else {
+        let Some(store) = self.stores.offline.as_ref() else {
             return;
         };
         let now = Instant::now();

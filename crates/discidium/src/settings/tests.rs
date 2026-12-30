@@ -10,11 +10,13 @@ fn round_trips_through_a_file() {
     assert_eq!(store.load(), Settings::default());
     let changed = Settings {
         compact: true,
+        show_music: false,
         plugins: SavedPlugins::from([(
             DND_IDLE.to_owned(),
             Saved {
                 on: true,
                 hold: false,
+                status_paused: false,
                 values: BTreeMap::from([("after".to_owned(), json!("15"))]),
             },
         )]),
@@ -32,6 +34,7 @@ fn fills_in_missing_fields() {
     let loaded = Store::at(path).load();
     assert!(loaded.silent_typing);
     assert!(loaded.reply_pings);
+    assert!(loaded.show_music);
 }
 
 #[test]

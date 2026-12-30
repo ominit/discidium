@@ -52,6 +52,7 @@ fn title(s: &State, p: &Palette) -> El {
                 .font(SMALL_STRONG)
                 .color(p.text)
                 .truncate()
+                .help_when_truncated(name)
                 .shrink()
                 .min_w(0.0),
         )

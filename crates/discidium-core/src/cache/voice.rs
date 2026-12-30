@@ -8,6 +8,14 @@ impl Cache {
             && self.permissions(channel).contains(Permissions::CONNECT)
     }
 
+    pub fn stream_boost(&self, channel: ChannelId) -> u8 {
+        self.channel(channel)
+            .filter(|channel| !channel.kind.is_private())
+            .and_then(|channel| channel.guild_id)
+            .and_then(|guild| self.guild(guild))
+            .map_or(0, |guild| guild.premium_tier)
+    }
+
     pub fn voice_members(&self, channel: &Channel) -> Vec<&VoiceState> {
         let mut states: Vec<&VoiceState> = match channel.guild_id {
             Some(guild) => self
@@ -68,3 +76,6 @@ impl Cache {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

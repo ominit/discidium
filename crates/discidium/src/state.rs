@@ -1,7 +1,8 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -43,6 +44,7 @@ use crate::{cookies, keychain, notify, web_app};
 pub use code_login::{CodeLogin, CodeStage, CodeUpdate};
 pub use password_login::{CaptchaPage, PasswordUpdate, SecondStep, SignIn};
 pub use popover::Popover;
+pub(crate) use updating::Service as UpdateService;
 
 const NITRO: u8 = 2;
 const COUNT_FROM_LEFT: usize = 200;
@@ -62,7 +64,11 @@ pub enum Inbox {
         saved: Option<Box<offline::Saved>>,
     },
     Properties(Box<ClientProperties>),
-    OpenChannel(ChannelId),
+    OpenChannel {
+        session: SessionId,
+        channel: ChannelId,
+        activation: Option<String>,
+    },
     CallAction {
         notice: String,
         action: notify::CallAction,
@@ -127,7 +133,6 @@ pub struct LoginForm {
     pub token: TextEdit,
     pub bot: bool,
     pub error: Option<String>,
-    pub adding: bool,
     pub code: Option<CodeLogin>,
     attempt: Option<password_login::Attempt>,
     fingerprint: Fingerprint,
@@ -148,7 +153,6 @@ impl LoginForm {
             token,
             bot: false,
             error,
-            adding: false,
             code: None,
             attempt: None,
             fingerprint: Fingerprint::default(),
@@ -277,6 +281,7 @@ pub struct ClientScreen {
     pub uploading: usize,
     pub history_error: Option<(ChannelId, String)>,
     prefetch: prefetch::Prefetch,
+    pub threads: Option<threads::ThreadList>,
     pub at_bottom: bool,
     reading: HashMap<ChannelId, Vec<rune::ScrollAnchor>>,
     last_channels: std::collections::BTreeMap<GuildId, ChannelId>,
@@ -306,6 +311,7 @@ pub struct ClientScreen {
     pub join: Option<JoinDialog>,
     hold_ack: Option<ChannelId>,
     pub lightbox: Option<Lightbox>,
+    pub image_view: lightbox::ImageView,
     pub search_field: TextEdit,
     pub(crate) panel: Option<SidePanel>,
     pub highlight: Option<MessageId>,
@@ -412,9 +418,9 @@ pub struct Backend {
     pub pictures: Pictures,
     pub settings: Store,
     pub data_dir: Option<PathBuf>,
-    pub replay: Option<FakeDiscord>,
+    pub replay: Option<Arc<FakeDiscord>>,
     pub recorder: Option<Arc<Recorder>>,
-    pub updates: Option<Updates>,
+    pub(crate) updates: Option<UpdateService>,
     pub web_app: Option<WebApp>,
     pub plugins: Arc<PluginProcess>,
 }
@@ -432,17 +438,18 @@ pub struct State {
     pub settings: Settings,
     pub(crate) placement: crate::placement::Placement,
     pub plugins: Plugins,
+    pub music: crate::music::Player,
     open_plugin: Open,
     looking_for_plugins: bool,
     plugin_notice: Option<String>,
     to_copy: Option<String>,
-    staged_files: u64,
+    stores: Rc<stores::Stores>,
     pub images: Images,
     pub games: Games,
     title: String,
     scratch: TextEdit,
     behind: Option<Box<ClientScreen>>,
-    parked: Vec<Parked>,
+    windows: windows::Windows,
     keychain_writable: bool,
     properties: ClientProperties,
     transport: Option<Transport>,
@@ -450,11 +457,10 @@ pub struct State {
     focused: bool,
     last_input: Option<Instant>,
     shift: bool,
-    conversations: conversations::Saved,
-    emoji_uses: emoji_uses::Saved,
+    visit: Option<web_app::Pending>,
     awaiting_properties: Option<Vec<PendingSession>>,
-    offline: Option<offline::Store>,
     opening: Option<Parked>,
+    replacing: Option<Parked>,
     next_save: Instant,
     pub voice: voice::Desk,
     pub talk: talk::Talk,
@@ -463,9 +469,6 @@ pub struct State {
     pub call_screen: stage::CallScreen,
     pub system_hours: Cell<HourCycle>,
     pub listening: listening::Desk,
-    unsent: Option<UnsentStore>,
-    last_call: Option<rejoin::LastCall>,
-    last_places: last_place::Saved,
     pub updating: updating::Updating,
     pub resizing: Option<u16>,
     pub spelling: Spelling,
@@ -475,20 +478,31 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(mut backend: Backend) -> Self {
+    pub fn new(backend: Backend) -> Self {
+        Self::build(backend, None)
+    }
+
+    fn build(mut backend: Backend, parent: Option<&Self>) -> Self {
         let (inbox_tx, inbox) = channel();
-        let properties = ClientProperties::detect();
-        let transport = Transport::browser(
-            &Arc::new(cookies::open(
-                backend
-                    .data_dir
-                    .as_ref()
-                    .map(|dir| dir.join("cookies.json")),
-            )),
-            &properties.accept_language(),
-        )
-        .inspect_err(|error| warn!(%error, "could not set up networking"))
-        .ok();
+        let windows = windows::Windows::join(parent, &backend, inbox_tx.clone());
+        let properties =
+            parent.map_or_else(ClientProperties::detect, |state| state.properties.clone());
+        let transport = parent.map_or_else(
+            || {
+                Transport::browser(
+                    &Arc::new(cookies::open(
+                        backend
+                            .data_dir
+                            .as_ref()
+                            .map(|dir| dir.join("cookies.json")),
+                    )),
+                    &properties.accept_language(),
+                )
+                .inspect_err(|error| warn!(%error, "could not set up networking"))
+                .ok()
+            },
+            |state| state.transport.clone(),
+        );
         let images = Images::new(
             backend.runtime.clone(),
             Arc::clone(&backend.wake),
@@ -499,47 +513,26 @@ impl State {
                 .replay
                 .as_ref()
                 .filter(|_| backend.pictures == Pictures::MadeUp)
-                .map(FakeDiscord::pictures_url),
+                .map(|server| server.pictures_url()),
         );
-        let settings = backend.settings.load();
+        let settings =
+            parent.map_or_else(|| backend.settings.load(), |state| state.settings.shared());
         for word in &settings.learned_words {
             rune::spell::learn(word);
         }
         let spelling = Spelling::new(Arc::clone(&backend.wake));
         let plugins = plugins::set_up(&backend, transport.clone(), inbox_tx.clone());
         let open_plugin = plugins::opener(Arc::clone(&backend.plugins), backend.runtime.clone());
-        let updating = updating::Updating::new(backend.updates.take());
-        let conversations = conversations::Saved::load(
-            backend
-                .data_dir
-                .as_ref()
-                .map(|dir| dir.join("bot-conversations.json")),
-        );
-        let emoji_uses = emoji_uses::Saved::load(
-            backend
-                .data_dir
-                .as_ref()
-                .map(|dir| dir.join("emoji-uses.json")),
-        );
-        let unsent = backend
-            .data_dir
-            .as_ref()
-            .map(|dir| UnsentStore::open(dir.join("unsent")));
-        let last_call = backend.data_dir.as_deref().and_then(rejoin::LastCall::take);
-        let last_places = last_place::Saved::load(
-            backend
-                .data_dir
-                .as_ref()
-                .map(|dir| dir.join("last-place.json")),
+        let updating = updating::Updating::new(backend.updates.take(), windows.id, &backend.wake);
+        let stores = parent.map_or_else(
+            || Rc::new(stores::Stores::open(&backend)),
+            |state| Rc::clone(&state.stores),
         );
         let (goodbye, goodbyes) = mpsc::channel(1);
-        let offline = backend
-            .data_dir
-            .as_ref()
-            .map(|dir| offline::Store::open(dir.join("cache")));
         let mut state = Self {
-            offline,
+            stores,
             opening: None,
+            replacing: None,
             next_save: Instant::now() + Duration::from_secs(5),
             backend,
             inbox_tx,
@@ -547,26 +540,28 @@ impl State {
             screen: Screen::Starting,
             plugins,
             open_plugin,
+            music: crate::music::Player::default(),
             looking_for_plugins: false,
             plugin_notice: None,
             to_copy: None,
             settings,
             placement: crate::placement::Placement::default(),
-            staged_files: 0,
             images,
             games: Games::default(),
             title: String::new(),
             scratch: TextEdit::new(""),
             behind: None,
-            parked: Vec::new(),
-            keychain_writable: true,
+            windows,
+            keychain_writable: parent.is_none_or(|state| state.keychain_writable),
             properties,
             transport: transport.clone(),
             liveness: Arc::default(),
             focused: true,
             last_input: None,
             shift: false,
-            awaiting_properties: None,
+            visit: parent.and_then(|state| state.visit.clone()),
+            awaiting_properties: parent
+                .and_then(|state| state.awaiting_properties.as_ref().map(|_| Vec::new())),
             voice: voice::Desk::default(),
             talk: talk::Talk::default(),
             viewer: video::Viewer::default(),
@@ -574,23 +569,21 @@ impl State {
             call_screen: stage::CallScreen::default(),
             system_hours: Cell::new(HourCycle::H24),
             listening: listening::Desk::default(),
-            unsent,
-            last_call,
-            last_places,
             updating,
             resizing: None,
             spelling,
             field_menu: field_menu::FieldMenu::default(),
             goodbye: Some(goodbye),
             goodbyes,
-            conversations,
-            emoji_uses,
         };
-        if let Some(app) = state.backend.web_app.clone()
+        state.plugins.apply(&state.settings.plugins);
+        state.look_for_plugins();
+        if parent.is_none()
+            && let Some(app) = state.backend.web_app.clone()
             && let Some(transport) = transport
         {
             state.awaiting_properties = Some(Vec::new());
-            web_app::visit(
+            state.visit = Some(web_app::visit(
                 &state.backend.runtime,
                 web_app::Visit {
                     app,
@@ -602,14 +595,17 @@ impl State {
                         .as_ref()
                         .map(|dir| dir.join("installation")),
                 },
+            ));
+        }
+        if let Some(visit) = &state.visit {
+            visit.notify(
+                &state.backend.runtime,
                 state.inbox_tx.clone(),
                 Arc::clone(&state.backend.wake),
             );
         }
-        state.plugins.apply(&state.settings.plugins);
-        state.look_for_plugins();
-        if state.backend.notifications {
-            notify::on_click(state.inbox_tx.clone(), Arc::clone(&state.backend.wake));
+        if parent.is_some() {
+            return state;
         }
         if state.backend.replay.is_some() {
             state.sign_in(AccountKind::User, "replay".to_owned());
@@ -623,7 +619,7 @@ impl State {
 
     #[cfg(feature = "headless")]
     pub fn replay_server(&self) -> Option<&FakeDiscord> {
-        self.backend.replay.as_ref()
+        self.backend.replay.as_deref()
     }
 
     pub fn client(&self) -> Option<&ClientScreen> {
@@ -684,7 +680,7 @@ impl State {
     }
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.sync_windows();
         while let Ok(message) = self.inbox.try_recv() {
             changed = true;
             self.receive(message);
@@ -693,6 +689,7 @@ impl State {
         changed |= self.profile_picture_ready();
         changed |= self.images.cut_faces();
         changed |= self.images.artwork_ready();
+        changed |= self.lightbox_changed();
         if self.images.animations.step() {
             tx.wake_after(crate::images::FRAME);
         }
@@ -714,7 +711,7 @@ impl State {
         self.remember_places();
         self.close_audio_when_due(tx);
         changed |= self.sync_talk();
-        changed |= self.updating.poll(tx);
+        changed |= self.poll_updates(tx);
         changed |= self.spelling.answered();
         self.finish_field_menu(tx);
         self.check_plugins_ahead();
@@ -747,6 +744,7 @@ impl State {
             tx.wake_after(games::SCAN_EVERY);
         }
         self.tick_plugins(tx);
+        changed |= self.music.poll(self.settings.show_music, &self.screen, tx);
         let silent = self.settings.silent_typing;
         let hours = self.settings.time_format.hours(self.system_hours.get());
         let attentive = self.is_attentive();
@@ -802,7 +800,11 @@ impl State {
         changed |= client.follow_jump(tx);
         let now = unix_ms();
         changed |= client.tick_profile(own_game, now, tx);
-        if let Some(step) = client.snapshot.age_step(now) {
+        let age_step = client
+            .snapshot
+            .age_step(now)
+            .or_else(|| client.threads.as_ref().map(|_| 60_000));
+        if let Some(step) = age_step {
             tx.wake_after(Duration::from_millis(step - now % step));
             if client.shown_age != now / step {
                 client.shown_age = now / step;
@@ -1028,12 +1030,25 @@ impl State {
                 }
                 let mut accounts = accounts.into_iter().map(Parked::from);
                 if let Some(first) = accounts.next() {
-                    self.parked.extend(accounts);
+                    let mut parked = self.windows.parked_mut();
+                    for other in accounts {
+                        let same = |known: &Parked| {
+                            windows::same_account(&known.saved.account, &other.saved.account)
+                        };
+                        if !same(&first) && !parked.iter().any(same) {
+                            parked.push(other);
+                        }
+                    }
+                    drop(parked);
                     self.start_saved(first, None);
+                    for index in self.parked_calls() {
+                        self.pop_out_account(index);
+                    }
                 }
             }
             Inbox::Cached { id, saved } => self.cached(id, saved),
             Inbox::Properties(properties) => {
+                self.visit = None;
                 self.properties = *properties;
                 let latest = self.properties.clone();
                 for client in self.everyone_mut() {
@@ -1063,10 +1078,11 @@ impl State {
                 }
             }
             Inbox::CallAction { notice, action } => self.call_action(&notice, action),
-            Inbox::OpenChannel(channel) => {
-                self.reveal_channel(channel);
-                self.show_chat();
-            }
+            Inbox::OpenChannel {
+                session,
+                channel,
+                activation,
+            } => self.open_notification(session, channel, activation),
             Inbox::Avatar { url, bytes } => self.images.loaded(url, bytes),
             Inbox::Artwork { url, bytes } => self.images.artwork_loaded(url, bytes),
             Inbox::GameIcon { application, url } => self.images.game_icon_loaded(application, url),
@@ -1120,7 +1136,11 @@ impl State {
             self.background_event(session, &event, notifications);
             return;
         }
+        if matches!(event, ClientEvent::Connection(ConnectionState::Connected)) {
+            self.finish_replacement();
+        }
         self.prefetch_finished(&event);
+        let window = self.windows.id;
         let Some(client) = self.client_mut() else {
             return;
         };
@@ -1133,7 +1153,7 @@ impl State {
             && let Some(alert) =
                 notify::alert_for(&client.session.cache(), message, &client.today())
         {
-            notify::post(alert);
+            notify::post(alert, window, session);
         }
         if let ClientEvent::ProfileSaved { problem } = event {
             self.profile_saved(problem);
@@ -1311,28 +1331,43 @@ impl State {
     }
 
     fn sign_in(&mut self, kind: AccountKind, token: String) {
-        let known = |other: &Parked| other.saved.account.token == token;
-        if let Some(index) = self.parked.iter().position(known) {
-            self.switch_account(index);
-        } else if self
-            .behind
-            .as_ref()
-            .is_some_and(|client| client.token == token)
+        let account = Account { kind, token };
+        let known = self
+            .windows
+            .parked()
+            .iter()
+            .enumerate()
+            .find_map(|(index, other)| {
+                let saved = &other.saved.account;
+                windows::same_account(saved, &account).then_some((index, saved == &account))
+            });
+        if let Some((index, unchanged)) = known {
+            if unchanged {
+                self.switch_account(index);
+                return;
+            }
+            self.replacing = self.windows.take(index);
+        } else if self.windows.focus_other(&account)
+            || self
+                .behind
+                .as_ref()
+                .is_some_and(|client| windows::same_account(&client.account().account, &account))
         {
-            self.cancel_add_account();
-        } else {
-            let account = Account { kind, token };
-            self.start_loaded(
-                SavedAccount {
-                    account,
-                    name: None,
-                    picture: None,
-                }
-                .into(),
-                true,
-                None,
-            );
+            if self.behind.is_some() {
+                self.cancel_add_account();
+            }
+            return;
         }
+        self.start_loaded(
+            SavedAccount {
+                account,
+                name: None,
+                picture: None,
+            }
+            .into(),
+            true,
+            None,
+        );
     }
 
     pub fn toggle_bot(&mut self) {
@@ -1355,6 +1390,7 @@ impl State {
                 save_on_connect,
             });
             self.screen = Screen::Starting;
+            self.track_accounts();
             return;
         }
         let Parked {
@@ -1402,7 +1438,18 @@ impl State {
         let session = match started {
             Ok(session) => session,
             Err(error) => {
+                if !save_on_connect {
+                    self.windows.parked_mut().push(Parked {
+                        saved: SavedAccount {
+                            account: Account { kind, token },
+                            name,
+                            picture,
+                        },
+                        kept,
+                    });
+                }
                 self.show_login(Some(error.to_string()));
+                self.track_accounts();
                 return;
             }
         };
@@ -1436,6 +1483,7 @@ impl State {
             uploading: 0,
             history_error: None,
             prefetch: prefetch::Prefetch::default(),
+            threads: None,
             at_bottom: true,
             reading: HashMap::new(),
             last_channels: std::collections::BTreeMap::new(),
@@ -1466,6 +1514,7 @@ impl State {
             join: None,
             hold_ack: None,
             lightbox: None,
+            image_view: lightbox::ImageView::default(),
             search_field: TextEdit::new(""),
             panel: None,
             highlight: None,
@@ -1515,19 +1564,23 @@ impl State {
             kept,
         };
         if let Some(previous) = self.set_current_aside() {
-            self.parked.push(previous);
+            self.windows.parked_mut().push(previous);
         }
         let restored = cached.is_some();
         if let Some(saved) = cached {
             saved.restore(&mut client);
         }
         self.screen = Screen::Client(Box::new(client));
+        self.track_accounts();
         if restored {
             self.show_saved(id);
         }
     }
 
     pub fn quit(&mut self) {
+        if self.goodbye.is_none() {
+            return;
+        }
         self.broadcast = broadcast::Broadcast::default();
         self.placement.save();
         self.save_unsent();
@@ -1535,13 +1588,21 @@ impl State {
         self.images.finish_cache();
         self.remember_places();
         self.remember_call();
-        self.updating.quitting();
+        self.updating.closing(self.windows.id);
+        let last = self.release_window();
+        self.music.clear();
         self.plugins.quit();
-        self.backend.plugins.close();
+        if last {
+            self.stores
+                .calls
+                .borrow()
+                .save(self.backend.data_dir.as_deref());
+            self.backend.plugins.close();
+        }
         if let Some((client, _)) = self.call() {
             client.session.leave_call();
         }
-        if let Some(store) = &self.offline {
+        if last && let Some(store) = &self.stores.offline {
             store.finish();
         }
         self.goodbye = None;
@@ -1555,7 +1616,7 @@ impl State {
         if said.is_err() {
             warn!("quit before Discord was told");
         }
-        if let Some(unsent) = &self.unsent {
+        if let Some(unsent) = &self.stores.unsent {
             unsent.finish();
         }
         self.updating.finish_quitting();
@@ -1656,10 +1717,12 @@ impl ClientScreen {
         self.seen_version = Some(version);
         self.snapshot = snapshot;
         self.check_message_text();
+        self.refresh_threads();
         self.images_due = true;
     }
 
     pub(super) fn leave_channel(&mut self) {
+        self.threads = None;
         self.panel = None;
         self.message_text = None;
         self.translations.clear();
@@ -1682,6 +1745,7 @@ impl ClientScreen {
     fn open(&mut self, channel: ChannelId) {
         self.keep_landing();
         if self.channel == Some(channel) {
+            self.threads = None;
             self.settings = None;
             self.composer.focused = !self.hides_chat();
             self.load_open_channel();
@@ -1989,6 +2053,7 @@ pub mod groups;
 pub mod guilds;
 mod history;
 mod last_place;
+pub mod lightbox;
 pub mod listening;
 pub mod message_text;
 mod messages;
@@ -2012,12 +2077,15 @@ pub mod search;
 pub mod servers;
 pub mod shortcuts;
 pub mod stage;
+mod stores;
 mod talk;
 #[cfg(test)]
 mod tests;
+pub mod threads;
 mod unsent;
 mod updating;
 pub mod user_card;
 pub mod video;
 mod voice;
 pub mod votes;
+mod windows;

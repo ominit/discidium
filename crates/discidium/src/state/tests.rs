@@ -18,12 +18,14 @@ mod guilds;
 mod history;
 mod images;
 mod last_place;
+mod lightbox;
 mod loading;
 mod login;
 mod members;
 mod mentions;
 mod message_text;
 mod microphone_test;
+mod music;
 mod offline;
 mod people;
 mod pickers;
@@ -43,6 +45,7 @@ mod shortcuts;
 mod sound;
 mod spelling;
 mod talk;
+mod threads;
 mod unsent;
 mod updating;
 mod user_card;
@@ -112,7 +115,14 @@ impl Harness {
             api: replay.api_url(),
             remote_auth: replay.gateway_url(),
         });
-        Self::open(tokio, replay, web_app, data_dir, settings, pictures)
+        Self::open(
+            tokio,
+            Arc::new(replay),
+            web_app,
+            data_dir,
+            settings,
+            pictures,
+        )
     }
 
     fn restart(mut self) -> Self {
@@ -128,7 +138,7 @@ impl Harness {
 
     fn open(
         tokio: tokio::runtime::Runtime,
-        replay: FakeDiscord,
+        replay: Arc<FakeDiscord>,
         web_app: Option<WebApp>,
         data_dir: Option<std::path::PathBuf>,
         settings: crate::settings::Store,
@@ -496,6 +506,11 @@ fn plugin_settings_survive_a_restart() {
     assert_eq!(saved.values["after"], "15");
     assert!(second.plugins.status_setter().is_some());
     assert!(!second.settings.share_games);
+    first.choose_status_plugin(None);
+    let manual = start();
+    assert!(manual.settings.plugins[DND_IDLE].on);
+    assert!(manual.plugins.status_setter().is_none());
+    assert!(!manual.plugins.silences_notifications());
 }
 
 #[test]
@@ -1597,7 +1612,7 @@ fn posted(rt: &Runtime<State>, method: &str, path: &str) -> Vec<serde_json::Valu
         .backend
         .replay
         .iter()
-        .flat_map(FakeDiscord::requests)
+        .flat_map(|server| server.requests())
         .filter(|request| request.method == method && request.path == path)
         .map(|request| request.body.unwrap_or_default())
         .collect()
@@ -1712,7 +1727,7 @@ fn the_emoji_panel_fills_the_composer_and_reacts() {
             .backend
             .replay
             .iter()
-            .flat_map(FakeDiscord::requests)
+            .flat_map(|server| server.requests())
             .any(|request| {
                 request.method == "PUT"
                     && request
@@ -1878,7 +1893,7 @@ fn a_profile_fills_in_once_it_loads() {
             .backend
             .replay
             .iter()
-            .flat_map(FakeDiscord::requests)
+            .flat_map(|server| server.requests())
             .filter(|request| request.path.starts_with("/users/1002/profile"))
             .count()
     };

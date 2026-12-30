@@ -81,6 +81,36 @@ fn stays_quiet(h: &mut Harness) {
 }
 
 #[test]
+fn ringing_does_not_move_the_call_avatar() {
+    let mut h = home();
+    h.click("channel-5000");
+    h.click("start-call");
+    h.frames_until(|rt| in_call(rt, ADA) && rt.find("stop-ringing-1001").is_some());
+    let windows = [(1200.0, 760.0), (720.0, 480.0)];
+    let geometry = |h: &mut Harness, window| {
+        h.rt.set_viewport(window, 1.0);
+        h.rt.frame(0.5);
+        h.rt.frame(0.5);
+        let [x, y, w, height] = area(h, "tile-camera-1001").unwrap();
+        let [left, top, width, tall] = area(h, "face-camera-1001").unwrap();
+        assert!((left + width / 2.0 - x - w / 2.0).abs() <= 1.0);
+        assert!((top + tall / 2.0 - y - height / 2.0).abs() <= 1.0);
+        if let Some([sx, sy, sw, sh]) = area(h, "stop-ringing-1001") {
+            let [nx, _, nw, _] = area(h, "name-camera-1001").unwrap();
+            assert!(sx >= nx + nw && sx + sw <= x + w && sy + sh <= y + height);
+            assert!(sx >= left + width || sy >= top + tall);
+        }
+        [left, top, width, tall]
+    };
+    let before = windows.map(|window| geometry(&mut h, window));
+    fake(&h).join_call("1001", "5000");
+    h.frames_until(|rt| {
+        rt.find("stop-ringing-1001").is_none() && rt.find("face-camera-1001").is_some()
+    });
+    assert_eq!(windows.map(|window| geometry(&mut h, window)), before);
+}
+
+#[test]
 fn calling_a_friend_rings_them_until_they_answer() {
     let mut h = home();
     h.click("channel-5000");

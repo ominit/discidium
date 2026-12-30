@@ -37,7 +37,7 @@ pub(crate) fn open(backend: Backend) -> Runtime<State> {
 #[cfg(feature = "headless")]
 pub fn replay(runtime: Handle, server: discidium_replay::FakeDiscord) -> Runtime<State> {
     open(Backend {
-        replay: Some(server),
+        replay: Some(Arc::new(server)),
         ..offline(runtime)
     })
 }

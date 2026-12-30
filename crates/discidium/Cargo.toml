@@ -39,20 +39,28 @@ rune-kit-core = { workspace = true }
 rune-notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sysinfo = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+flexaudio-os-linux = { workspace = true }
 rune-dbus = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+flexaudio-core = { workspace = true }
 system-idle-time = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+flexaudio-os-windows = { workspace = true }
+winsafe = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-graphics = { workspace = true }
+screencapturekit = { workspace = true }
 
 [build-dependencies]
 rune-update = { features = ["win-resources"], workspace = true }

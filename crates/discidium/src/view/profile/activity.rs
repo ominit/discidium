@@ -1,15 +1,14 @@
-use rune::{Cursor, El, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, Tx, col, icon, row, text};
 
 use super::super::{artwork, controls::open_url};
-use crate::format::{call_time, stopwatch};
+use crate::format::stopwatch;
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{DETAIL_STRONG, Palette, SMALL, TICKING};
-use crate::snapshot::{Doing, Playing};
+use crate::snapshot::{Doing, Playing, ProfileView};
 use crate::state::{State, unix_ms};
 
 const ART: f32 = 60.0;
-const BAR: f32 = 3.0;
 
 fn heading(playing: &Playing) -> String {
     match playing.doing {
@@ -26,7 +25,6 @@ fn opens(part: El, key: &str, song: &str, playing: &Playing) -> El {
         return part;
     };
     part.key(key.to_owned())
-        .hover_group()
         .cursor(Cursor::Pointer)
         .role("link")
         .label(format!("Open {song} on Spotify"))
@@ -34,54 +32,11 @@ fn opens(part: El, key: &str, song: &str, playing: &Playing) -> El {
         .on_press(move |_s: &mut State, tx: &mut Tx| open_url(&link, tx))
 }
 
-fn progress(since: u64, until: u64, now: u64, p: &Palette) -> El {
-    let length = until.saturating_sub(since);
-    let played = now.saturating_sub(since).min(length);
-    let part = |ms: u64| std::time::Duration::from_millis(ms).as_secs_f32();
-    let share = if length == 0 {
-        1.0
-    } else {
-        part(played) / part(length)
-    };
-    let time = |ms: u64| text(call_time(ms / 1000)).font(TICKING).color(p.text);
-    row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(time(played).key("activity-played"))
-        .child(
-            row()
-                .key("activity-progress")
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .h(BAR)
-                .radius(BAR / 2.0)
-                .fill(p.selected)
-                .role("progressbar")
-                .label("Played")
-                .a11y_value(format!(
-                    "{} of {}",
-                    call_time(played / 1000),
-                    call_time(length / 1000)
-                ))
-                .child(
-                    el().w(0.0)
-                        .grow(share)
-                        .h(BAR)
-                        .radius(BAR / 2.0)
-                        .fill(p.heading),
-                )
-                .child(el().w(0.0).grow(1.0 - share).h(BAR)),
-        )
-        .child(time(length).key("activity-length"))
-}
-
 fn time(playing: &Playing, p: &Palette) -> Option<El> {
     let since = playing.since_ms?;
     let now = unix_ms();
     Some(match playing.until_ms {
-        Some(until) => progress(since, until, now, p),
+        Some(until) => artwork::progress("activity", since, until, now, p, std::convert::identity),
         None => text(format!("{} elapsed", stopwatch(since, now)))
             .key("activity-elapsed")
             .font(TICKING)
@@ -89,7 +44,21 @@ fn time(playing: &Playing, p: &Palette) -> Option<El> {
     })
 }
 
-pub(super) fn view(index: usize, playing: &Playing, images: &Images, p: &Palette) -> El {
+pub(super) fn list(
+    profile: &ProfileView,
+    images: &Images,
+    p: &Palette,
+) -> impl Iterator<Item = El> {
+    let first = profile.playing.first();
+    profile
+        .playing
+        .iter()
+        .enumerate()
+        .filter(move |(index, playing)| !profile.own || *index == 0 || Some(*playing) != first)
+        .map(move |(index, playing)| view(index, playing, images, p))
+}
+
+fn view(index: usize, playing: &Playing, images: &Images, p: &Palette) -> El {
     let named_above = !matches!(playing.doing, Doing::Playing | Doing::Competing);
     let mut lines = [playing.detail.as_deref(), playing.state.as_deref()]
         .into_iter()
@@ -99,16 +68,14 @@ pub(super) fn view(index: usize, playing: &Playing, images: &Images, p: &Palette
     } else {
         &playing.name
     };
-    let mut name = text(title.to_owned())
+    let name = text(title)
+        .truncate()
         .font(DETAIL_STRONG)
         .color(p.heading)
-        .truncate()
         .shrink()
         .min_w(0.0);
-    if playing.track.is_some() {
-        name = name.group_color(p.link);
-    }
     let words = col()
+        .key("activity-words")
         .grow(1.0)
         .shrink()
         .min_w(0.0)
@@ -118,8 +85,21 @@ pub(super) fn view(index: usize, playing: &Playing, images: &Images, p: &Palette
             title,
             playing,
         )))
-        .children(lines.map(|line| text(line.to_owned()).font(SMALL).color(p.text).truncate()))
-        .children(time(playing, p).map(|time| row().w_full().pt(3.0).child(time)));
+        .children(
+            lines
+                .chain(playing.album.as_deref())
+                .enumerate()
+                .map(|(slot, line)| {
+                    text(line)
+                        .key(format!("activity-line-{slot}"))
+                        .truncate()
+                        .font(SMALL)
+                        .color(p.text)
+                }),
+        )
+        .children(
+            time(playing, p).map(|time| row().key("activity-time").w_full().pt(3.0).child(time)),
+        );
     let art = (playing.image.is_some() || playing.game_icon.is_some()).then(|| {
         opens(
             row().child(artwork::cover(playing, images, ART, p)),
@@ -145,9 +125,9 @@ pub(super) fn view(index: usize, playing: &Playing, images: &Images, p: &Palette
                 .center_y()
                 .child(
                     text(heading(playing))
+                        .truncate()
                         .font(SMALL)
                         .color(p.text)
-                        .truncate()
                         .shrink()
                         .min_w(0.0),
                 )
