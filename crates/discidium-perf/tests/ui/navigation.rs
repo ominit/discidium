@@ -8,13 +8,17 @@ use crate::chat::{Chat, FRAME, history};
 fn switch(chat: &mut Chat, query: &str) {
     chat.ui.key(KeyEvent {
         key: Key::Command('k'),
-        mods: Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
+        mods: Mods::CMD,
     });
     chat.ui.frame(FRAME);
+    assert!(
+        chat.ui
+            .state
+            .client()
+            .is_some_and(|client| client.switcher.is_some()),
+        "shortcut did not open the switcher on {:?}",
+        chat.ui.key_platform()
+    );
     chat.type_text(query);
     chat.press(Key::Enter);
 }
@@ -79,12 +83,15 @@ fn quick_switch_on_large_account() {
         ("ada", 5000, "msg-5003"),
         ("general", 2101, "msg-3005"),
     ];
+    let platform = chat.ui.key_platform();
+    chat.ui.set_key_platform(rune::KeyPlatform::Mac);
     for (query, _, message) in destinations {
         switch(&mut chat, query);
         chat.until(query, |ui| ui.find(message).is_some()).unwrap();
         chat.settle();
     }
 
+    chat.ui.set_key_platform(platform);
     chat.measure(3 * 36 + 8, |chat| {
         for _ in 0..3 {
             for (query, channel, message) in destinations {

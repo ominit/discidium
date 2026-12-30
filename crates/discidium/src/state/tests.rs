@@ -194,6 +194,11 @@ impl Harness {
         at
     }
 
+    fn press(&mut self, key: Key, mods: Mods) {
+        self.rt.key(KeyEvent { key, mods });
+        self.rt.frame(0.0);
+    }
+
     fn click(&mut self, key: &str) {
         let (x, y) = self.point_at(key);
         self.rt.pointer_down(x, y);

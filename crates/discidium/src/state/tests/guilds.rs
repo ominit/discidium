@@ -247,18 +247,17 @@ fn a_refused_keyboard_move_keeps_the_order_and_can_be_retried() {
     h.rt.frame(0.5);
     h.rt.update(|_, tx| tx.focus("role-2901", true));
     h.rt.frame(0.0);
-    let down = || KeyEvent {
-        key: Key::Down,
-        mods: Mods::SHIFT,
-    };
-    h.rt.key(down());
+    h.press(Key::Down, Mods::SHIFT);
     h.frames_until(|rt| !asked(&rt.state, "PATCH", path).is_empty());
-    h.rt.key(down());
+    let first = h.state().client().unwrap().manage.busy.unwrap();
+    h.press(Key::Down, Mods::SHIFT);
+    assert_eq!(h.state().client().unwrap().manage.busy, Some(first));
     pending.send(()).unwrap();
     h.frames_until(|rt| rt.find("manage-error").is_some());
     assert!(says(&h, "Missing Permissions"));
+    assert_eq!(asked(h.state(), "PATCH", path).len(), 1);
     assert_eq!(role(h.state(), 2901).unwrap().position, 2);
-    h.rt.key(down());
+    h.press(Key::Down, Mods::SHIFT);
     h.frames_until(|rt| idle(rt) && asked(&rt.state, "PATCH", path).len() == 2);
     assert!(h.rt.find("manage-error").is_none());
     assert_eq!(role(h.state(), 2901).unwrap().position, 2);

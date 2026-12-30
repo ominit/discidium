@@ -40,14 +40,6 @@ fn sent(h: &Harness, op: u8) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn press(h: &mut Harness, key: Key) {
-    h.rt.key(KeyEvent {
-        key,
-        mods: Mods::default(),
-    });
-    h.rt.frame(0.0);
-}
-
 #[test]
 fn cameras_show_up_in_the_call() {
     let mut h = in_server();
@@ -92,7 +84,7 @@ fn full_screen_opens_and_escape_closes_it() {
     h.change(|state| state.scroll_tile(Feed::Stream(GRACE), false));
     h.rt.frame(0.0);
     assert!(playing(&h.rt, Feed::Stream(GRACE)));
-    press(&mut h, Key::Escape);
+    h.press(Key::Escape, Mods::NONE);
     h.frames_until(|rt| rt.find("full-screen").is_none());
     assert!(playing(&h.rt, Feed::Stream(GRACE)));
 }

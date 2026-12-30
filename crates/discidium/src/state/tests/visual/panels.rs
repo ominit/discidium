@@ -19,14 +19,6 @@ fn members(h: &mut Harness, window: (f32, f32), shown: bool) -> Layout {
     ui
 }
 
-fn press(h: &mut Harness, key: Key) {
-    h.rt.key(KeyEvent {
-        key,
-        mods: Mods::NONE,
-    });
-    h.rt.frame(0.0);
-}
-
 #[test]
 fn members_use_the_left_pane_only_when_asked_below_the_width_limit() {
     let mut h = Harness::with_pictures();
@@ -81,9 +73,9 @@ fn narrow_members_leave_the_saved_wide_preference_alone() {
     h.click("member-1001");
     let ui = layout(&mut h, SMALL);
     assert!(ui.key("profile").left >= ui.key("members").right);
-    press(&mut h, Key::Escape);
+    h.press(Key::Escape, Mods::NONE);
     members(&mut h, SMALL, true);
-    press(&mut h, Key::Escape);
+    h.press(Key::Escape, Mods::NONE);
     members(&mut h, SMALL, false);
 
     h.click("toggle-members");
@@ -116,7 +108,7 @@ fn the_last_opened_panel_replaces_the_previous_one() {
         h.frames_until(|rt| rt.find("pin-3003").is_some());
         members(&mut h, window, false);
         assert!(h.rt.find("search-panel").is_none());
-        press(&mut h, Key::Escape);
+        h.press(Key::Escape, Mods::NONE);
         assert!(h.rt.find("pins").is_none());
         assert!(h.rt.find("search-panel").is_none());
 
@@ -130,8 +122,8 @@ fn the_last_opened_panel_replaces_the_previous_one() {
         h.click("pins-button");
         h.change(|s| s.search_field().clear());
         h.click("search");
-        press(&mut h, Key::Text("share".into()));
-        press(&mut h, Key::Enter);
+        h.press(Key::Text("share".into()), Mods::NONE);
+        h.press(Key::Enter, Mods::NONE);
         members(&mut h, window, false);
         assert!(h.rt.find("search-panel").is_some());
         h.click("pins-button");
@@ -148,7 +140,7 @@ fn the_last_opened_panel_replaces_the_previous_one() {
         members(&mut h, window, true);
         assert!(h.rt.find("search-panel").is_none());
         h.click("open-mentions");
-        press(&mut h, Key::Escape);
+        h.press(Key::Escape, Mods::NONE);
         members(&mut h, window, window != SMALL);
         assert!(h.rt.find("search-panel").is_none());
         assert!(h.rt.find("pins").is_none());
