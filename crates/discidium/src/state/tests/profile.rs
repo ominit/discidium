@@ -349,6 +349,42 @@ fn the_picture_and_the_mutual_line_open_the_full_profile() {
 }
 
 #[test]
+fn the_activity_tab_disappears_when_the_last_activity_ends() {
+    let mut h = in_general();
+    h.change(|s| s.show_full_profile(ADA, ProfileTab::About));
+    loaded(&mut h);
+    h.frames_until(|rt| rt.find("profile-tab-activity").is_some());
+    h.click("profile-tab-activity");
+    assert!(h.rt.find("profile-pane-Activity").is_some());
+    let update = |h: &Harness, activities: serde_json::Value| {
+        servers::fake(h.state()).dispatch(
+            "PRESENCE_UPDATE",
+            json!({"user": {"id": "1001"}, "status": "online", "activities": activities}),
+        );
+    };
+    update(&h, json!([]));
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .profile
+            .as_ref()
+            .unwrap()
+            .playing
+            .is_empty()
+    });
+    h.rt.frame(0.5);
+    assert!(h.rt.find("profile-tab-activity").is_none());
+    assert!(h.rt.find("profile-pane-About").is_some());
+    update(&h, json!([{"type": 0, "name": "Celeste"}]));
+    h.frames_until(|rt| rt.find("profile-tab-activity").is_some());
+    assert!(h.rt.find("profile-pane-About").is_some());
+    h.click("profile-tab-activity");
+    assert!(has_text(&h, "Celeste"));
+}
+
+#[test]
 fn profile_connections_fit_and_link_to_the_right_accounts_in_a_short_window() {
     let mut h = in_general();
     h.rt.set_viewport((720.0, 480.0), 1.0);
@@ -365,6 +401,8 @@ fn profile_connections_fit_and_link_to_the_right_accounts_in_a_short_window() {
     let [right, second, other, _] = element(&h, "profile-connection-1").rect;
     assert!(left >= x && left + width < right && right + other <= x + w);
     assert_eq!(top, second);
+    let [_, note_top, _, note_height] = element(&h, "profile-note").rect;
+    assert!(note_top >= top + row && note_top + note_height <= y + height);
     assert!(
         top >= y && top + row <= y + height,
         "row {top}+{row}, pane {y}+{height}"

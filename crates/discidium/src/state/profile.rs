@@ -287,6 +287,16 @@ impl ClientScreen {
         let (Some(open), Some(profile)) = (&mut self.profile, &self.snapshot.profile) else {
             return false;
         };
+        let active = if profile.own {
+            own_game
+        } else {
+            !profile.playing.is_empty()
+        };
+        if open.full == Some(ProfileTab::Activity) && !active {
+            open.full = Some(ProfileTab::About);
+            open.on_screen.clear();
+            return true;
+        }
         let moves = |index: &usize| {
             if profile.own {
                 own_game

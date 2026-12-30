@@ -1,6 +1,6 @@
 use rune::{Color, Cursor, El, ScrollSpec, col, el, row, text};
 
-use super::super::controls::{Face, Tone, button, dialog, face, icon_button, note};
+use super::super::controls::{Face, Tone, button, dialog, face, icon_button};
 use super::parts::{self, Skin, Stage};
 use crate::icons;
 use crate::images::Images;
@@ -113,11 +113,13 @@ fn tabs(profile: &ProfileView, current: ProfileTab, p: &Palette) -> El {
     let servers = !profile.mutual_servers.is_empty() || current == ProfileTab::Servers;
     let shown = [
         Some(("profile-tab-about", "About".to_owned(), ProfileTab::About)),
-        Some((
-            "profile-tab-activity",
-            "Activity".to_owned(),
-            ProfileTab::Activity,
-        )),
+        (!profile.playing.is_empty()).then(|| {
+            (
+                "profile-tab-activity",
+                "Activity".to_owned(),
+                ProfileTab::Activity,
+            )
+        }),
         friends.then(|| {
             (
                 "profile-tab-friends",
@@ -177,7 +179,6 @@ fn details(profile: &ProfileView, note: Option<El>, images: &Images, p: &Palette
             p,
         ));
     }
-    list = list.children(note);
     list = list.child(parts::block(
         "On Discord since",
         words(profile.created.clone()),
@@ -193,13 +194,10 @@ fn details(profile: &ProfileView, note: Option<El>, images: &Images, p: &Palette
             p,
         ));
     }
-    list
+    list.children(note)
 }
 
 fn activity(profile: &ProfileView, images: &Images, p: &Palette) -> El {
-    if profile.playing.is_empty() {
-        return note("Nothing right now.", p);
-    }
     col().w_full().gap(12.0).children(
         profile
             .playing

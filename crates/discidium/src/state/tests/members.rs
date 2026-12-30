@@ -676,6 +676,42 @@ fn the_app_badge_sits_beside_a_direct_message_name() {
 }
 
 #[test]
+fn a_friends_name_and_device_stay_put_when_their_activity_ends() {
+    let mut h = dm_with_devices(
+        json!({"desktop": "dnd"}),
+        json!([{"type": 0, "name": "Celeste"}]),
+    );
+    let heading = |rt: &Runtime<State>| {
+        let name = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting && e.path.contains("friend-1001/") && e.text.as_deref() == Some("Ada")
+            })
+            .unwrap();
+        let desktop = indicator(rt, "friend-1001/", "Desktop: Do not disturb").unwrap();
+        (name.rect, desktop.rect)
+    };
+    check_game_line(&h.rt, "friend-1001/", None);
+    let before = heading(&h.rt);
+    servers::fake(h.state()).dispatch(
+        "PRESENCE_UPDATE",
+        json!({"user": {"id": "1001"}, "status": "online", "client_status": {"desktop": "dnd"}, "activities": []}),
+    );
+    h.frames_until(|rt| {
+        rt.state
+            .client()
+            .unwrap()
+            .snapshot
+            .friends
+            .iter()
+            .any(|friend| friend.id == UserId::new(1001) && friend.activity.is_none())
+    });
+    h.rt.frame(0.5);
+    assert_eq!(heading(&h.rt), before);
+}
+
+#[test]
 fn an_inactive_friend_keeps_the_status_dot_without_repeating_it_in_text() {
     let h = with_app_dm();
     assert!(indicator(&h.rt, "friend-1001/", "Do not disturb").is_some());

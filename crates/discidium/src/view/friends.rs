@@ -142,6 +142,7 @@ fn friend_row(
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
+                .min_h(NAME.line_height + SMALL.line_height)
                 .child(
                     row()
                         .w_full()
