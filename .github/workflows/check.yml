@@ -276,9 +276,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq 'map(select(.draft | not) | {
-            version: (.tag_name | ltrimstr("v")), published: .published_at, notes: .body
-          })' > releases.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq '
+            add | map(select(.draft | not))
+            | sort_by(.published_at) | reverse | .[:30]
+            | map({version: (.tag_name | ltrimstr("v")), published: .published_at, notes: .body})
+          ' > releases.json
           jq --slurp --rawfile notes notes.md --slurpfile releases releases.json --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" '{
             schema: 1,
             app: "discidium",

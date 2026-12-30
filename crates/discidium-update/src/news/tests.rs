@@ -26,6 +26,25 @@ fn every_version_that_was_skipped_is_listed() {
 }
 
 #[test]
+fn history_is_sorted_before_stopping_at_the_installed_version() {
+    let news = News::default();
+    let history = [11, 9, 8, 10, 7].map(|build| {
+        json!({
+            "version": format!("0.1.0-{build}"),
+            "published": format!("2026-01-01T00:00:{build:02}Z")
+        })
+    });
+    let manifest = json!({"release": {"history": history}}).to_string();
+    news.publish(&manifest, "0.1.0-10");
+    assert_eq!(versions(&news, "0.1.0-11"), ["0.1.0-11"]);
+    news.publish(&manifest, "0.1.0-8");
+    assert_eq!(
+        versions(&news, "0.1.0-11"),
+        ["0.1.0-11", "0.1.0-10", "0.1.0-9"]
+    );
+}
+
+#[test]
 fn a_release_has_its_changes_and_its_date() {
     let news = News::default();
     let history = json!([{

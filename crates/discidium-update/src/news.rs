@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::sync::{Mutex, PoisonError};
 
 use jiff::Timestamp;
@@ -33,13 +34,24 @@ impl News {
     pub fn publish(&self, manifest: &str, current: &str) {
         let manifest: Value = serde_json::from_str(manifest).unwrap_or_default();
         let history = manifest.pointer("/release/history");
-        let releases = history
+        let mut releases: Vec<_> = history
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(release)
-            .take_while(|release| release.version != current)
             .collect();
+        if releases
+            .iter()
+            .all(|release| release.published_ms.is_some())
+        {
+            releases.sort_by_key(|release| Reverse(release.published_ms));
+        }
+        if let Some(installed) = releases
+            .iter()
+            .position(|release| release.version == current)
+        {
+            releases.truncate(installed);
+        }
         *self.releases.lock().unwrap_or_else(PoisonError::into_inner) = releases;
     }
 
