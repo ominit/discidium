@@ -16,11 +16,76 @@ fn help_has(rt: &Runtime<State>, message: u64) -> bool {
         .is_some_and(|help| help.get(MessageId::new(message)).is_some())
 }
 
-fn with_an_unseen_emoji_in_help() -> Harness {
+fn general_with_pictures() -> Harness {
     let mut h = Harness::with_pictures();
     h.frames_until(connected);
     h.click("guild-2000");
     h.frames_until(|rt| rt.find("msg-3005").is_some());
+    h
+}
+
+#[test]
+fn typing_a_mention_requests_the_suggestion_but_not_the_chat_avatar() {
+    let mut h = general_with_pictures();
+    let (suggestion, face) = {
+        let cache = h.state().client().unwrap().session.cache();
+        let grace = cache
+            .user(discidium_core::model::UserId::new(1002))
+            .unwrap();
+        let urls = (
+            grace.avatar_url(64).unwrap(),
+            grace.avatar_url(crate::snapshot::AVATAR_SIZE).unwrap(),
+        );
+        drop(cache);
+        urls
+    };
+    h.change(|state| {
+        assert!(state.images.is_expected(&face));
+        state.images.fail_at(&face, long_ago());
+        assert!(state.images.release_failed(Instant::now()));
+        assert!(!state.images.is_expected(&suggestion));
+        state.composer_field().insert("@gr");
+        state.composer_changed();
+        assert!(state.images.is_expected(&suggestion));
+        assert!(!state.images.is_expected(&face));
+
+        state.pick_completion(0);
+        state.composer_changed();
+        assert!(state.images.is_expected(&face));
+    });
+    h.frames_until(|rt| rt.state.images.face(&face).is_some());
+}
+
+#[test]
+fn pasted_custom_emoji_load_without_opening_the_picker() {
+    let mut h = general_with_pictures();
+    assert!(!wants(&h, 501));
+    h.change(|state| {
+        completion::insert_with_pills(
+            state.composer_field(),
+            "look <:wave:501>",
+            &crate::format::Names::none(),
+        );
+        state.composer_changed();
+    });
+    assert!(wants(&h, 501));
+}
+
+#[test]
+fn a_failed_composer_emoji_retries_without_another_edit() {
+    let mut h = general_with_pictures();
+    let url = Emoji::url_for(501, false);
+    h.change(|state| {
+        state.images.expect(&url, EMOJI_PT);
+        state.composer_field().insert_pill("<:wave:501>", ":wave:");
+        state.composer_changed();
+        state.images.fail_at(&url, long_ago());
+    });
+    h.frames_until(|rt| rt.state.images.is_loaded(&url));
+}
+
+fn with_an_unseen_emoji_in_help() -> Harness {
+    let mut h = general_with_pictures();
     h.change(|state| state.select_channel(HELP));
     h.frames_until(|rt| rt.find("msg-3203").is_some());
     h.change(|state| state.select_channel(GENERAL));

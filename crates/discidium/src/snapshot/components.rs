@@ -381,7 +381,7 @@ impl MessageItem {
             .stickers
             .iter()
             .map(|(_, url)| (Cow::Borrowed(url.as_str()), STICKER_PT));
-        let (mut texts, mut previews) = (vec![&self.formatted], Vec::new());
+        let (mut texts, mut previews) = (Vec::new(), Vec::new());
         previews.extend(
             self.attachments
                 .iter()
@@ -399,8 +399,8 @@ impl MessageItem {
             .chain(reactions)
             .chain(stickers)
             .chain(
-                texts
-                    .into_iter()
+                std::iter::once(&self.formatted)
+                    .chain(texts)
                     .flat_map(Rendered::images)
                     .map(|(url, size)| (Cow::Owned(url), size)),
             )

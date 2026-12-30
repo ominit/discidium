@@ -184,6 +184,7 @@ fn gif_columns(
     images: &Images,
     p: &Palette,
 ) -> El {
+    let favorites = matches!(panel.gifs.shown, Shown::Favorites);
     grid.child(
         row()
             .w_full()
@@ -212,7 +213,7 @@ fn gif_columns(
                                 favorite_star(
                                     format!("gif-star-{index}"),
                                     to_favorite(gif),
-                                    panel.gifs.is_favorite(&gif.url),
+                                    favorites || panel.gifs.is_favorite(&gif.url),
                                     p,
                                 )
                             }))

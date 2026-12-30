@@ -165,7 +165,7 @@ fn content(s: &State, tile: &Tile, p: &Palette) -> El {
         Showing::Ringing => still().child(ringing(s, tile, p)),
         Showing::Offered => still().child(offered(s, tile, p)),
         Showing::Playing => screen(),
-        Showing::Loading => screen().child(spinner(24.0, p)),
+        Showing::Loading => screen().children(s.call_screen.is_visible().then(|| spinner(24.0, p))),
         Showing::Paused => screen().child(
             row()
                 .key(key("paused", tile.feed))
@@ -387,7 +387,7 @@ fn gallery(s: &State, scene: &Scene, p: &Palette) -> El {
         .items_center()
         .children(scene.focused.as_ref().map(|tile| card(s, tile, true, p)))
         .children(strip)
-        .children(empty.then(|| spinner(28.0, p)))
+        .children((empty && s.call_screen.is_visible()).then(|| spinner(28.0, p)))
 }
 
 fn away(s: &State, user: &VoiceUser, awake: bool, p: &Palette) -> El {

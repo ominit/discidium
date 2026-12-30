@@ -1,5 +1,5 @@
 use discidium_core::model::{ChannelId, MessageId};
-use discidium_replay::Entry;
+use discidium_replay::{Entry, Recording};
 use rune::{Key, KeyEvent, Mods};
 use serde_json::json;
 
@@ -23,23 +23,16 @@ fn switch(chat: &mut Chat, query: &str) {
     chat.press(Key::Enter);
 }
 
-#[test]
-fn quick_switch_on_large_account() {
+fn large_account() -> Option<Recording> {
     let mut recording = history();
-    let ready = recording
-        .entries
-        .iter_mut()
-        .find_map(|entry| match entry {
-            Entry::GatewayReceived { payload } if payload["t"] == "READY" => {
-                Some(&mut payload["d"])
-            }
-            Entry::GatewayConnected { .. }
-            | Entry::GatewayReceived { .. }
-            | Entry::GatewaySent { .. }
-            | Entry::Http { .. } => None,
-        })
-        .unwrap();
-    ready.as_object_mut().unwrap().remove("user_settings_proto");
+    let ready = recording.entries.iter_mut().find_map(|entry| match entry {
+        Entry::GatewayReceived { payload } if payload["t"] == "READY" => Some(&mut payload["d"]),
+        Entry::GatewayConnected { .. }
+        | Entry::GatewayReceived { .. }
+        | Entry::GatewaySent { .. }
+        | Entry::Http { .. } => None,
+    })?;
+    ready.as_object_mut()?.remove("user_settings_proto");
     for server in 0..100 {
         let base = 100_000 + 100 * server;
         let channels: Vec<_> = (1..=48)
@@ -50,26 +43,43 @@ fn quick_switch_on_large_account() {
                 })
             })
             .collect();
-        ready["guilds"].as_array_mut().unwrap().push(json!({
+        ready["guilds"].as_array_mut()?.push(json!({
             "id": base.to_string(), "properties": {"name": format!("Workshop {server}")},
             "channels": channels,
         }));
     }
     for i in 0..200 {
         let user = (20_000 + i).to_string();
-        ready["users"].as_array_mut().unwrap().push(json!({
+        ready["users"].as_array_mut()?.push(json!({
             "id": user, "username": format!("designer{i:03}")
         }));
-        ready["private_channels"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "id": (30_000 + i).to_string(), "type": 1, "recipient_ids": [user],
-                "last_message_id": (40_000 + i).to_string(),
-            }));
+        ready["private_channels"].as_array_mut()?.push(json!({
+            "id": (30_000 + i).to_string(), "type": 1, "recipient_ids": [user],
+            "last_message_id": (40_000 + i).to_string(),
+        }));
     }
 
-    let mut chat = Chat::with_history(&recording).unwrap();
+    Some(recording)
+}
+
+#[test]
+fn scroll_large_server_list() {
+    let mut chat = Chat::with_history(&large_account().unwrap()).unwrap();
+    let (x, y) = chat.ui.find("rail-scroll").unwrap();
+    let top = chat.ui.find("guild-2000").unwrap().1;
+    chat.measure(2, |chat| {
+        for _ in 0..32 {
+            chat.ui.wheel(x, y, -96.0);
+            chat.ui.frame(FRAME);
+        }
+    });
+    let moved = top - chat.ui.find("guild-2000").unwrap().1;
+    assert!(moved > 1500.0, "rail moved {moved} px");
+}
+
+#[test]
+fn quick_switch_on_large_account() {
+    let mut chat = Chat::with_history(&large_account().unwrap()).unwrap();
     {
         let cache = chat.ui.state.client().unwrap().session.cache();
         assert!(cache.known_channels() >= 100 * 48);

@@ -30,7 +30,7 @@ use crate::activity::Activity;
 use crate::clock::Today;
 use crate::emoji::Purpose;
 use crate::games::{self, Games};
-use crate::images::{AVATAR_PT, Images};
+use crate::images::{AVATAR_PT, EMOJI_PT, Images};
 use crate::markdown::Rendered;
 use crate::plugins::{FoundPlugin, Open, PluginAsk, Plugins};
 use crate::settings::{Settings, Store};
@@ -296,7 +296,7 @@ pub struct ClientScreen {
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub ballots: HashMap<MessageId, votes::Ballot>,
     pub open_folders: std::collections::BTreeSet<i64>,
-    pub rail_seen: std::collections::BTreeSet<String>,
+    pub rail_seen: std::collections::BTreeSet<crate::snapshot::RailKey>,
     pub voice_chats: std::collections::BTreeSet<ChannelId>,
     drafts: std::collections::BTreeMap<ChannelId, Unsent>,
     polls: std::collections::BTreeMap<ChannelId, polls::PollDraft>,
@@ -719,7 +719,6 @@ impl State {
         self.finish_field_menu(tx);
         self.check_plugins_ahead();
         changed |= self.poll_broadcast(tx);
-        changed |= self.update_video(tx);
         changed |= self.follow_stage(tx);
         changed |= self.end_statuses(tx);
         let input = rune::last_input();
@@ -856,6 +855,34 @@ impl State {
         }
     }
 
+    fn request_composer_images(&mut self) {
+        let Screen::Client(client) = &self.screen else {
+            return;
+        };
+        for url in client
+            .completion
+            .iter()
+            .flat_map(|completion| &completion.items)
+            .filter_map(|item| item.avatar.as_deref())
+        {
+            self.images.request(url, AVATAR_PT);
+        }
+        if client.composer.pills().next().is_none() {
+            return;
+        }
+        for (_, url) in client.mentioned_faces(&client.composer) {
+            self.images.request(&url, AVATAR_PT);
+            self.images.want_face(&url);
+        }
+        for emoji in client
+            .composer
+            .pills()
+            .filter_map(|(_, tag)| crate::markdown::Emoji::parse(completion::inside(tag)?))
+        {
+            self.images.request(&emoji.url(), EMOJI_PT);
+        }
+    }
+
     fn request_images(&mut self) {
         let Some(client) = self.client() else {
             return;
@@ -876,8 +903,6 @@ impl State {
             .iter()
             .filter_map(|profile| profile.bio.as_ref());
         let elsewhere: Vec<&Rendered> = pinned.chain(found).chain(bio).collect();
-        let typed = client.mentioned_faces(&client.composer);
-        let typed: Vec<String> = typed.into_iter().map(|(_, url)| url).collect();
         let faces: Vec<String> = snapshot
             .channel
             .iter()
@@ -886,26 +911,19 @@ impl State {
             .chain(elsewhere.iter().copied())
             .flat_map(Rendered::faces)
             .map(str::to_owned)
-            .chain(typed.iter().cloned())
             .collect();
+        let reactors = self.plugins.reaches(&Reach::Reactions);
         let chat: Vec<(String, f32)> = snapshot
             .channel
             .iter()
             .flat_map(|channel| channel.messages.iter().rev())
-            .flat_map(|message| message.images(self.plugins.reaches(&Reach::Reactions)))
+            .flat_map(|message| message.images(reactors))
             .map(|(url, size)| (url.into_owned(), size))
             .collect();
         let wanted: Vec<(String, f32)> = snapshot
             .me
             .iter()
             .filter_map(|me| me.avatar.clone())
-            .chain(
-                client
-                    .completion
-                    .iter()
-                    .flat_map(|completion| &completion.items)
-                    .filter_map(|item| item.avatar.clone()),
-            )
             .chain(
                 snapshot
                     .friends
@@ -920,9 +938,6 @@ impl State {
                     .chain(snapshot.profile.iter().filter_map(|item| item.tag.as_ref()))
                     .filter_map(|tag| tag.badge.clone()),
             )
-            .chain(client.composer.pills().filter_map(|(_, tag)| {
-                crate::markdown::Emoji::parse(completion::inside(tag)?).map(|emoji| emoji.url())
-            }))
             .chain(
                 snapshot
                     .channel
@@ -957,7 +972,6 @@ impl State {
                     .filter_map(|user| user.avatar.clone()),
             )
             .chain(self.call_faces())
-            .chain(typed)
             .chain(
                 client
                     .switcher
@@ -999,6 +1013,7 @@ impl State {
         for url in faces {
             self.images.want_face(&url);
         }
+        self.request_composer_images();
     }
 
     fn receive(&mut self, message: Inbox) {

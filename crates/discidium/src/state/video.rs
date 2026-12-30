@@ -7,7 +7,7 @@ use discidium_core::{CallAudio, Feed, StreamState};
 use rune::NativeSurface;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::stage::Tile;
+use super::stage::{Scene, Tile};
 use super::*;
 use crate::screens::Wall;
 use crate::snapshot::{ChannelItem, VoiceUser};
@@ -124,16 +124,13 @@ impl State {
         self.viewer.wall.picture(feed)
     }
 
-    fn feeds_on_screen(&self, scale: f32) -> BTreeMap<Feed, f64> {
+    fn feeds_on_screen(&self, scene: &Scene, scale: f32) -> BTreeMap<Feed, f64> {
         let covered = self
             .client()
             .is_none_or(|client| client.settings.is_some() || client.is_locked());
-        let Some(scene) = self
-            .scene()
-            .filter(|_| !covered && !self.chat_covers_stage())
-        else {
+        if covered || self.chat_covers_stage() {
             return BTreeMap::new();
-        };
+        }
         let wanted = |tile: &Tile| {
             if matches!(tile.feed, Feed::Camera(user) if self.broadcast.local(user).is_some()) {
                 return None;
@@ -156,12 +153,15 @@ impl State {
             .collect()
     }
 
-    pub(super) fn update_video(&mut self, tx: &mut Tx) -> bool {
-        let feeds = if tx.window_visible() {
-            self.feeds_on_screen(tx.scale())
-        } else {
-            BTreeMap::new()
-        };
+    pub(super) fn update_video(
+        &mut self,
+        scene: Option<&Scene>,
+        on_stage: bool,
+        tx: &mut Tx,
+    ) -> bool {
+        let feeds = scene
+            .map(|scene| self.feeds_on_screen(scene, tx.scale()))
+            .unwrap_or_default();
         let session = self
             .call_here()
             .and(self.client())
@@ -175,7 +175,7 @@ impl State {
         } else if let Some((client, _)) = self.call() {
             client.session.show_feeds(&BTreeMap::new());
         }
-        if self.viewer.full_screen && self.scene().is_none() {
+        if self.viewer.full_screen && !on_stage {
             self.viewer.full_screen = false;
         }
         if self.viewer.window_full != self.viewer.full_screen {

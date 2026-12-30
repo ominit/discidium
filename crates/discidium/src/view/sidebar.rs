@@ -1,5 +1,7 @@
 mod dock;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use discidium_core::model::{ChannelId, Permissions, ServerTag};
 use rune::{Color, Cursor, Drag, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 
@@ -24,6 +26,8 @@ const GRIP: f32 = 6.0;
 const TITLE_GAP: f32 = 6.0;
 const MARK_GAP: f32 = 6.0;
 const DIRECT_GAP: f32 = 12.0;
+const DIRECT_HEIGHT: f32 = 44.0;
+const CHANNEL_GAP: f32 = 1.0;
 
 pub(super) fn width(s: &State, window: f32) -> f32 {
     let wanted = s.resizing.unwrap_or(s.settings.sidebar_width);
@@ -86,13 +90,28 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .px(8.0)
         .pt(8.0)
         .pb(8.0)
-        .gap(1.0)
+        .gap(CHANNEL_GAP)
         .scroll(ScrollSpec::default())
         .on_scroll_offset_state(|s: &mut State, at, tx| {
             s.keep_channels_place(at.offset[1]);
             tx.live_only();
         });
-    if client.place == Place::Home {
+    if let Place::Guild(guild) = client.place {
+        let sorting = Sorting {
+            allowed: client
+                .session
+                .cache()
+                .guild_permissions(guild)
+                .contains(Permissions::MANAGE_CHANNELS),
+            over: client.manage.drop_on,
+        };
+        channels = channels.children(
+            snapshot
+                .channels
+                .iter()
+                .map(|item| sortable(channel_row(s, item, width, p), item, sorting, p)),
+        );
+    } else {
         let has_friends = client.session.capabilities().relationships;
         channels = channels
             .children(has_friends.then(|| friends_entry(client, p)))
@@ -143,24 +162,10 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
                 .px(10.0),
             );
         }
+        if !snapshot.channels.is_empty() {
+            channels = channels.child(direct_rows(&snapshot.channels, width));
+        }
     }
-    let sorting = match client.place {
-        Place::Guild(guild) => Sorting {
-            allowed: client
-                .session
-                .cache()
-                .guild_permissions(guild)
-                .contains(Permissions::MANAGE_CHANNELS),
-            over: client.manage.drop_on,
-        },
-        Place::Home => Sorting::default(),
-    };
-    channels = channels.children(
-        snapshot
-            .channels
-            .iter()
-            .map(|item| sortable(channel_row(s, item, width, p), item, sorting, p)),
-    );
     col()
         .key("sidebar")
         .w(width)
@@ -169,6 +174,42 @@ fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.separator)
         .child(header(client, p))
         .child(side_list(channels, p))
+}
+
+fn direct_rows(items: &[ChannelItem], width: f32) -> El {
+    fn item_at(s: &State, index: usize) -> Option<&ChannelItem> {
+        s.client()?.snapshot.channels.get(index)
+    }
+
+    let mut order = DefaultHasher::new();
+    for item in items {
+        item.id.hash(&mut order);
+    }
+    col()
+        .key("direct-rows")
+        .w_full()
+        .gap(CHANNEL_GAP)
+        .no_scroll_anchor()
+        .virtual_rows(
+            items.len(),
+            DIRECT_HEIGHT,
+            |s: &State, index| {
+                item_at(s, index)
+                    .map_or_else(
+                        || format!("dm-row-{index}"),
+                        |item| format!("channel-{}", item.id),
+                    )
+                    .into()
+            },
+            move |s, index| {
+                item_at(s, index).map_or_else(
+                    || el().h(DIRECT_HEIGHT),
+                    |item| channel_row(s, item, width, super::palette()),
+                )
+            },
+        )
+        .virtual_rows_version(order.finish())
+        .virtual_overscan(0.5, 0.25)
 }
 
 fn header(client: &ClientScreen, p: &Palette) -> El {
@@ -286,7 +327,7 @@ pub(super) const fn channel_icon(look: ChannelLook) -> &'static Icon {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Sorting {
     allowed: bool,
     over: Option<ChannelId>,
@@ -495,7 +536,7 @@ fn channel_row(s: &State, item: &ChannelItem, width: f32, p: &Palette) -> El {
     let mut entry = row()
         .key(format!("channel-{id}"))
         .w_full()
-        .h(if direct { 44.0 } else { 34.0 })
+        .h(if direct { DIRECT_HEIGHT } else { 34.0 })
         .pl(if item.look == ChannelLook::Thread {
             30.0
         } else {

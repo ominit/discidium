@@ -319,18 +319,28 @@ fn contact_details_stay_hidden_until_asked_for() {
 
 #[test]
 fn a_starred_gif_shows_up_under_favorites() {
+    let star_label = |h: &Harness, key: &str| {
+        h.rt.elements()
+            .into_iter()
+            .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+            .and_then(|element| element.label)
+            .unwrap()
+    };
     let mut h = in_general();
     h.click("emoji-button");
     h.click("picker-gifs");
     h.frames_until(|rt| rt.find("gif-trending").is_some());
     h.click("gif-trending");
     h.frames_until(|rt| rt.find("gif-star-1").is_some());
+    assert_eq!(star_label(&h, "gif-star-1"), "Add to favorites");
     h.click("gif-star-1");
     let saved = "/users/@me/settings-proto/2";
     h.frames_until(|rt| !posted(rt, "PATCH", saved).is_empty());
     assert!(posted(&h.rt, "POST", MESSAGES).is_empty());
     h.click("gif-back");
     h.click("gif-favorites");
+    h.frames_until(|rt| rt.find("gif-star-0").is_some());
+    assert_eq!(star_label(&h, "gif-star-0"), "Remove from favorites");
     h.click("gif-0");
     assert_eq!(sent(&mut h)["content"], "https://example.com/gifs/2");
     assert!(posted(&h.rt, "POST", "/gifs/select").is_empty());

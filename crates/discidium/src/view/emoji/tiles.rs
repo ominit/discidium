@@ -112,7 +112,8 @@ impl Tile for Choice {
             tile = tile.fill(p.selected);
         }
         match self.image.clone() {
-            Some(url) => tile.on_visible(move |s: &mut State, visible, _tx| {
+            Some(url) => tile.on_visible(move |s: &mut State, visible, tx| {
+                tx.live_only();
                 if visible {
                     s.images.request(&url, EMOJI);
                 }
@@ -140,7 +141,8 @@ impl Tile for StickerItem {
             tile = tile.fill(p.selected);
         }
         match self.image_url() {
-            Some(url) => tile.on_visible(move |s: &mut State, visible, _tx| {
+            Some(url) => tile.on_visible(move |s: &mut State, visible, tx| {
+                tx.live_only();
                 if visible {
                     s.images.request(&url, STICKER);
                 }

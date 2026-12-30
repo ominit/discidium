@@ -1,3 +1,5 @@
+use discidium_core::Feed;
+use discidium_core::model::UserId;
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
 
 use super::*;
@@ -42,6 +44,7 @@ fn render_demo_screens() {
     draw(&mut gallery::mixed(), "attachments");
     let mut h = voice::in_lounge();
     h.change(|s| s.change_settings(|settings| settings.voice.push_to_talk = true));
+    h.frames_until(|rt| rt.state.picture(Feed::Camera(UserId::new(1001))).is_some());
     draw(&mut h, "call");
     let fake = broadcast::display().picker_kind(rune::ScreenPickerKind::InApp);
     let _guard = fake.install();

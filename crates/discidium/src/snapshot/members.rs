@@ -41,6 +41,7 @@ impl MemberRow {
 pub struct MemberRows {
     count: usize,
     loaded: BTreeMap<usize, MemberRow>,
+    version: u64,
 }
 
 impl MemberRows {
@@ -52,12 +53,8 @@ impl MemberRows {
         self.loaded.get(&index)
     }
 
-    pub fn version(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        for (index, row) in &self.loaded {
-            (index, row.key()).hash(&mut hasher);
-        }
-        hasher.finish()
+    pub const fn version(&self) -> u64 {
+        self.version
     }
 }
 
@@ -116,7 +113,11 @@ pub(super) fn member_rows(cache: &Cache, guild: GuildId) -> MemberRows {
         .filter(|access| !access.members)
         .map(|_| MemberRow::Note(MEMBERS_HIDDEN));
     let items = cache.member_rows(guild);
+    if items.is_empty() && note.is_none() {
+        return MemberRows::default();
+    }
     let first = usize::from(note.is_some());
+    let mut hasher = DefaultHasher::new();
     MemberRows {
         count: first + items.len(),
         loaded: note
@@ -128,6 +129,18 @@ pub(super) fn member_rows(cache: &Cache, guild: GuildId) -> MemberRows {
                     .enumerate()
                     .filter_map(|(index, item)| Some((first + index, row(item.as_ref()?)))),
             )
+            .inspect(|(index, row)| {
+                (index, std::mem::discriminant(row)).hash(&mut hasher);
+                match row {
+                    MemberRow::Note(_) => {}
+                    MemberRow::Group { key, .. } => key.hash(&mut hasher),
+                    MemberRow::Member { id, .. } => id.hash(&mut hasher),
+                }
+            })
             .collect(),
+        version: hasher.finish(),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,7 +1,7 @@
 use discidium_core::http::ServerRequest;
 
 use super::*;
-use crate::snapshot::RailItem;
+use crate::snapshot::{RailItem, RailKey};
 
 impl ClientScreen {
     pub(super) fn pins_open(&self) -> bool {
@@ -413,12 +413,12 @@ impl State {
         client.refresh();
     }
 
-    pub fn rail_item_seen(&mut self, key: &str, visible: bool) {
+    pub fn rail_item_seen(&mut self, key: RailKey, visible: bool) {
         if let Some(client) = self.client_mut() {
             if visible {
-                client.rail_seen.insert(key.to_owned());
+                client.rail_seen.insert(key);
             } else {
-                client.rail_seen.remove(key);
+                client.rail_seen.remove(&key);
             }
         }
     }
@@ -436,9 +436,7 @@ impl State {
                 && closed.id == folder
             {
                 for guild in &closed.guilds {
-                    client
-                        .rail_seen
-                        .remove(&crate::view::rail::guild_key(guild.id));
+                    client.rail_seen.remove(&RailKey::Guild(guild.id));
                 }
             }
         }

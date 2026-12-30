@@ -31,6 +31,7 @@ pub struct Images {
     replies: mpsc::UnboundedReceiver<Reply>,
     cache: ImageCache,
     images: HashMap<String, Image>,
+    revision: u64,
     game_icons: HashMap<Id<Application>, Option<String>>,
     failed_art: HashSet<String>,
     decoding_art: Vec<Image>,
@@ -82,6 +83,7 @@ impl Images {
             replies,
             cache: ImageCache::new(decoded),
             images: HashMap::new(),
+            revision: 0,
             game_icons: HashMap::new(),
             failed_art: HashSet::new(),
             decoding_art: Vec::new(),
@@ -106,6 +108,7 @@ impl Images {
         self.fetch.online = watch::channel(online).0;
         (self.fetch.inbox, self.replies) = mpsc::unbounded_channel();
         self.images.clear();
+        self.revision = self.revision.wrapping_add(1);
         self.game_icons.clear();
         self.failed_art.clear();
         self.decoding_art.clear();
@@ -125,6 +128,10 @@ impl Images {
 
     pub fn finish_cache(&self) {
         self.disk.finish();
+    }
+
+    pub const fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn get(&self, url: &str) -> Option<&Image> {
@@ -288,6 +295,7 @@ impl Images {
             self.decoding_art.push(image.clone());
         }
         self.images.insert(url, image);
+        self.revision = self.revision.wrapping_add(1);
     }
 }
 

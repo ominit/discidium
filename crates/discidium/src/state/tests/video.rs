@@ -148,6 +148,75 @@ fn video_stops_when_it_is_not_on_screen() {
     h.frames_until(|rt| rt.state.picture(Feed::Stream(GRACE)).is_none());
 }
 
+fn watching() -> Harness {
+    let mut h = in_server();
+    h.click("live-1002");
+    h.frames_until(|rt| {
+        in_call(rt)
+            && rt.state.call_screen.since.is_some()
+            && playing(rt, Feed::Stream(GRACE))
+            && playing(rt, Feed::Camera(ADA))
+    });
+    h
+}
+
+fn minimize(h: &mut Harness) {
+    h.rt.set_live_visible(false);
+    h.frames_until(|rt| {
+        rt.state.picture(Feed::Stream(GRACE)).is_none()
+            && rt.state.picture(Feed::Camera(ADA)).is_none()
+    });
+}
+
+#[test]
+fn restoring_the_window_resumes_both_feeds_without_watching_again() {
+    let mut h = watching();
+    let since = h.state().call_screen.since;
+    minimize(&mut h);
+    assert!(in_call(&h.rt));
+    assert_eq!(stage(&h.rt), Some(StreamStage::Live));
+    assert!(!h.state().call_screen.is_awake());
+    assert!(
+        !h.rt.elements().iter().any(|element| {
+            !element.exiting && element.role == "progressbar" && element.path.contains("tile-")
+        }),
+        "hidden video tiles should not animate loading spinners"
+    );
+
+    h.rt.set_live_visible(true);
+    h.rt.frame(0.0);
+    assert!(h.state().call_screen.is_awake());
+    h.frames_until(|rt| playing(rt, Feed::Stream(GRACE)) && playing(rt, Feed::Camera(ADA)));
+    assert_eq!(h.state().call_screen.since, since);
+    assert_eq!(sent(&h, 20).len(), 1);
+    assert!(sent(&h, 19).is_empty());
+}
+
+#[test]
+fn disconnecting_while_minimized_closes_the_full_screen_call() {
+    let mut h = watching();
+    h.click("full-screen-stream-1002");
+    h.frames_until(|rt| rt.find("full-screen").is_some());
+    minimize(&mut h);
+    assert!(h.state().is_full_screen());
+
+    h.state().backend.replay.as_ref().unwrap().dispatch(
+        "VOICE_STATE_UPDATE",
+        json!({"guild_id": "2000", "channel_id": null, "user_id": "1000",
+            "session_id": "demo-session"}),
+    );
+    h.frames_until(|rt| rt.state.client().unwrap().notice.is_some());
+    assert!(h.state().call().is_none());
+    assert!(h.state().call_screen.since.is_none());
+    assert!(!h.state().is_full_screen());
+    assert_eq!(stage(&h.rt), None);
+
+    h.rt.set_live_visible(true);
+    h.frames_until(|rt| rt.find("full-screen").is_none() && rt.find("gallery").is_none());
+    assert!(h.state().picture(Feed::Stream(GRACE)).is_none());
+    assert!(h.state().picture(Feed::Camera(ADA)).is_none());
+}
+
 #[test]
 fn streams_have_their_own_volume() {
     let mut h = in_server();

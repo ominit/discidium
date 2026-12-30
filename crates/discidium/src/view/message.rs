@@ -183,8 +183,9 @@ fn content(message: &MessageItem, words: &Rendered, view: &RowView<'_>, p: &Pale
         Delivery::Pending => p.faint,
         Delivery::Failed(_) => p.danger_text,
     };
-    let mut formatted = words.clone();
+    let mut formatted = std::borrow::Cow::Borrowed(words);
     if let Some(at) = &message.edited {
+        let formatted = formatted.to_mut();
         let start = formatted.text.len();
         formatted.text.push_str(" (edited)");
         let end = formatted.text.len();

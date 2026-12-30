@@ -246,7 +246,8 @@ fn shortcut(shortcut: &Shortcut, active: bool, images: &Images, p: &Palette) -> 
         .help_side(Side::Left)
         .focusable(true)
         .on_press(move |s: &mut State, tx: &mut Tx| s.jump_to_section(&id, tx))
-        .on_visible(move |s: &mut State, visible, _tx| {
+        .on_visible(move |s: &mut State, visible, tx| {
+            tx.live_only();
             if visible && let Some(url) = &wanted {
                 s.images.request(url, RAIL_ICON);
             }

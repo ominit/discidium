@@ -44,7 +44,7 @@ impl Person {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GuildItem {
     pub id: GuildId,
     pub muted: bool,
@@ -57,7 +57,7 @@ pub struct GuildItem {
     pub mentions: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FolderItem {
     pub id: i64,
     pub name: String,
@@ -68,7 +68,13 @@ pub struct FolderItem {
     pub mentions: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RailKey {
+    Guild(GuildId),
+    Folder(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RailItem {
     Guild(GuildItem),
     Folder(FolderItem),
@@ -156,7 +162,7 @@ pub struct ChannelItem {
     pub detail: Option<StatusLine>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DirectItem {
     pub id: ChannelId,
     pub name: String,

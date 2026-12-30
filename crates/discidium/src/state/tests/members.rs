@@ -188,6 +188,122 @@ fn platform_indicators_follow_each_session_in_member_and_message_rows() {
 
 const DM: &str = "channel-5000/";
 
+fn many_dms() -> Harness {
+    let mut recording = Recording::demo();
+    for entry in &mut recording.entries {
+        if let discidium_replay::Entry::GatewayReceived { payload } = entry
+            && payload["t"] == "READY"
+        {
+            let dms = payload["d"]["private_channels"].as_array_mut().unwrap();
+            dms.retain(|dm| dm["id"] == "5000");
+            dms.extend((0..400).map(|i| {
+                json!({
+                    "id": (30_000 + i).to_string(), "type": 1,
+                    "recipients": [{"id": (20_000 + i).to_string(), "username": format!("person{i}")}],
+                    "last_message_id": (40_000 + i).to_string(),
+                })
+            }));
+        }
+    }
+    let mut h = Harness::with(recording);
+    h.frames_until(connected);
+    h.rt.frame(0.5);
+    assert_eq!(h.state().client().unwrap().snapshot.channels.len(), 401);
+    h
+}
+
+#[track_caller]
+fn check_mounted_dms(h: &Harness) {
+    let mounted =
+        h.rt.elements()
+            .iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("close-dm-"))
+            })
+            .count();
+    assert!((1..=40).contains(&mounted), "{mounted} DMs mounted");
+}
+
+#[test]
+fn a_long_dm_list_mounts_a_window_and_can_open_and_close_the_last_row() {
+    let mut h = many_dms();
+    check_mounted_dms(&h);
+    assert!(h.rt.find("channel-5000").is_none());
+    let heading = area(&h, "conversations-heading").unwrap();
+    let first = area(&h, "channel-30399").unwrap();
+    assert_eq!(first[1], heading[1] + heading[3] + 1.0);
+    assert_eq!(first[3], 44.0);
+    assert_eq!(area(&h, "channel-30398").unwrap()[1], first[1] + 45.0);
+
+    let (x, y) = h.place("channel-30399");
+    h.rt.pointer_move(x, y);
+    h.rt.wheel(x, y, -45.0 * 200.0);
+    h.frames_until(|rt| rt.find("channel-30199").is_some());
+    h.rt.frame(0.5);
+    check_mounted_dms(&h);
+    assert!(h.rt.find("channel-30399").is_none());
+    assert!(h.rt.find("channel-5000").is_none());
+
+    h.change_with_tx(|_, tx| tx.scroll_center_in_instant("channels", "channel-5000"));
+    h.frames_until(|rt| rt.find("channel-5000").is_some());
+    h.rt.frame(0.5);
+    check_mounted_dms(&h);
+    assert!(h.rt.find("channel-30199").is_none());
+    let [_, top, _, height] = area(&h, "channels").unwrap();
+    let last = area(&h, "channel-5000").unwrap();
+    assert!(last[1] >= top && last[1] + last[3] <= top + height);
+    let close = |e: &rune::ElementInfo| e.key.as_deref() == Some("close-dm-5000");
+    assert_eq!(in_dm(&h.rt, close)[0].opacity, 0.0);
+    h.point_at("channel-5000");
+    h.frames_until(|rt| in_dm(rt, close).iter().any(|e| e.opacity > 0.9));
+    h.click("channel-5000");
+    h.frames_until(|rt| rt.find("msg-5003").is_some());
+    assert_eq!(
+        h.state().client().unwrap().channel,
+        Some(ChannelId::new(5000))
+    );
+
+    let path = "/channels/5000?silent=false";
+    let deleted = json!({"id": "5000", "type": 1});
+    servers::fake(h.state()).respond("DELETE", path, 200, deleted.clone());
+    h.click("close-dm-5000");
+    h.frames_until(|rt| !posted(rt, "DELETE", path).is_empty());
+    assert_eq!(h.state().client().unwrap().channel, None);
+    servers::fake(h.state()).dispatch("CHANNEL_DELETE", deleted);
+    h.frames_until(|rt| rt.find("channel-5000").is_none());
+    assert!(h.rt.find("channel-30000").is_some());
+    check_mounted_dms(&h);
+}
+
+#[test]
+fn a_new_message_moves_an_unmounted_dm_to_the_top_with_its_unread_badge() {
+    let mut h = many_dms();
+    let first = area(&h, "channel-30399").unwrap();
+    assert!(h.rt.find("channel-5000").is_none());
+    servers::fake(h.state()).dispatch(
+        "MESSAGE_CREATE",
+        json!({
+            "id": "50000", "channel_id": "5000", "content": "hello", "timestamp": "",
+            "author": {"id": "1001", "username": "ada", "global_name": "Ada"},
+        }),
+    );
+    h.frames_until(|rt| {
+        !in_dm(rt, |e| e.accessible_name.as_deref() == Some("1 mentions")).is_empty()
+    });
+    h.rt.frame(0.5);
+    assert_eq!(area(&h, "channel-5000").unwrap(), first);
+    assert_eq!(area(&h, "channel-30399").unwrap()[1], first[1] + 45.0);
+    check_mounted_dms(&h);
+    h.click("channel-5000");
+    assert_eq!(
+        h.state().client().unwrap().channel,
+        Some(ChannelId::new(5000))
+    );
+}
+
 fn dm_with_devices(devices: serde_json::Value, activities: serde_json::Value) -> Harness {
     let mut h = Harness::demo();
     h.frames_until(|rt| rt.find("friend-1001").is_some());

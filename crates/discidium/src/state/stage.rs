@@ -155,6 +155,10 @@ impl Default for CallScreen {
 }
 
 impl CallScreen {
+    pub const fn is_visible(&self) -> bool {
+        self.shown.is_some()
+    }
+
     pub const fn is_awake(&self) -> bool {
         self.awake
     }
@@ -206,6 +210,9 @@ impl State {
     fn call_room(&self) -> Option<Gathering<'_>> {
         let call = self.call_here()?;
         let client = self.client()?;
+        if client.channel != Some(call.channel) {
+            return None;
+        }
         if call.guild.is_some() {
             let mut channels = client.snapshot.channels.iter();
             let item = channels.find(|channel| channel.id == call.channel)?;
@@ -308,12 +315,11 @@ impl State {
     }
 
     pub fn scene(&self) -> Option<Scene> {
-        let gathering = self.call_room()?;
-        if gathering.client.channel != Some(gathering.channel) {
-            return None;
-        }
-        let mut tiles = self.cast(&gathering);
-        let away = gathering.away.to_vec();
+        self.call_room().map(|room| self.layout_scene(&room))
+    }
+
+    fn layout_scene(&self, gathering: &Gathering<'_>) -> Scene {
+        let mut tiles = self.cast(gathering);
         let focused = self
             .viewer
             .focused
@@ -321,12 +327,12 @@ impl State {
             .map(|index| tiles.remove(index));
         let (width, height) = self.call_screen.room.unwrap_or(USUAL_ROOM);
         let full = self.is_full_screen();
-        if let Some(mut focused) = focused.clone().filter(|_| full) {
+        if full && let Some(mut focused) = focused {
             focused.size = (width, height);
-            return Some(Scene {
+            return Scene {
                 focused: Some(focused),
                 ..Scene::default()
-            });
+            };
         }
         let direct = (gathering.private && !full).then(|| {
             let video = tiles
@@ -336,7 +342,7 @@ impl State {
             let share = if video { DIRECT_WITH_VIDEO } else { DIRECT };
             (height * share).max(DIRECT_LOWEST).floor()
         });
-        let chips = if away.is_empty() { 0.0 } else { AWAY };
+        let chips = if gathering.away.is_empty() { 0.0 } else { AWAY };
         let (width, height) = (
             width - 2.0 * GAP,
             direct.map_or(height - TOP, |height| height - GAP) - BOTTOM - chips,
@@ -366,12 +372,12 @@ impl State {
         for tile in &mut tiles {
             tile.size = size;
         }
-        Some(Scene {
+        Scene {
             focused,
             tiles,
-            away,
+            away: gathering.away.to_vec(),
             height: direct,
-        })
+        }
     }
 
     pub fn measure_room(&mut self, width: f32, height: f32) {
@@ -417,18 +423,15 @@ impl State {
         self.call_screen.moved = tx.clock();
     }
 
-    fn dim_stage(&mut self, tx: &mut Tx) -> bool {
+    fn dim_stage(&mut self, shown: Option<ChannelId>, tx: &mut Tx) -> bool {
         let now = tx.clock();
-        let shown = self
-            .scene()
-            .and(self.client())
-            .and_then(|client| client.channel);
         let stage = &mut self.call_screen;
         if stage.shown != shown {
             stage.shown = shown;
             stage.moved = now;
             stage.keyboard = false;
-            return std::mem::replace(&mut stage.awake, shown.is_some()) != stage.awake;
+            stage.awake = shown.is_some();
+            return true;
         }
         if shown.is_none() || !stage.awake {
             return false;
@@ -480,21 +483,34 @@ impl State {
     }
 
     pub(super) fn follow_stage(&mut self, tx: &mut Tx) -> bool {
+        let room = if tx.window_visible() || self.is_full_screen() {
+            self.call_room()
+        } else {
+            None
+        };
+        let on_stage = room.is_some();
+        let visible = room.filter(|_| tx.window_visible());
+        let shown = visible.as_ref().map(|room| room.channel);
+        let scene = visible.map(|room| self.layout_scene(&room));
+        let mut changed = self.update_video(scene.as_ref(), on_stage, tx);
         let last = self.call_screen.last_stats;
         self.time_call(tx);
-        let refresh = self.call_screen.ping == Popover::Open && last != self.call_screen.last_stats;
-        let mut tinted = false;
-        for url in self.portraits() {
-            tinted |= self.images.mix_tint(&url);
+        changed |= self.call_screen.ping == Popover::Open && last != self.call_screen.last_stats;
+        if let Some(scene) = scene {
+            let tiles = scene.tiles.iter().chain(&scene.focused);
+            for url in tiles.filter_map(|tile| tile.portrait.as_deref()) {
+                changed |= self.images.mix_tint(url);
+            }
         }
-        self.dim_stage(tx) || tinted || refresh
+        changed |= self.dim_stage(shown, tx);
+        changed
     }
 
     pub(super) fn portraits(&self) -> Vec<String> {
-        self.scene()
+        self.call_room()
             .into_iter()
-            .flat_map(|scene| scene.tiles.into_iter().chain(scene.focused))
-            .filter_map(|tile| tile.portrait)
+            .flat_map(|room| room.people.iter().chain(room.ringing))
+            .filter_map(|user| user.portrait.clone())
             .collect()
     }
 

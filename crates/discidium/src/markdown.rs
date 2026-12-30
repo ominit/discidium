@@ -189,9 +189,9 @@ impl Rendered {
         {
             return false;
         }
-        let mut rest = self.text.clone();
+        let mut rest = std::borrow::Cow::Borrowed(&self.text);
         for &(start, end, _) in self.emojis.iter().rev() {
-            rest.replace_range(start..end, "");
+            rest.to_mut().replace_range(start..end, "");
         }
         crate::emoji::names::count_if_only(&rest)
             .map(|standard| standard + self.emojis.len())
