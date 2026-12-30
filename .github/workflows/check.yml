@@ -32,7 +32,7 @@ jobs:
           git config --global core.longpaths true
           choco install nasm --no-progress --yes
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+      - uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         timeout-minutes: 8
         continue-on-error: true
         env:
@@ -125,7 +125,7 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/bin/hdiutil"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+      - uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         timeout-minutes: 8
         continue-on-error: true
         env:
