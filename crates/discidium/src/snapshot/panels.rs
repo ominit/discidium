@@ -194,7 +194,7 @@ pub(super) fn friend_items(cache: &Cache) -> Vec<FriendItem> {
             platforms: platforms(cache, user.id),
             tag: user.server_tag(),
             playing: playing(cache, user.id),
-            activity: activity_line(cache, user.id),
+            activity: activity::friend_line(cache, user.id),
             kind,
         })
         .collect()

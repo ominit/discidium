@@ -139,7 +139,7 @@ fn check_indicators(rt: &Runtime<State>, row: &str) -> f32 {
     for (label, color) in [
         ("Desktop: Online", p.online),
         ("Mobile: Idle", p.idle),
-        ("Web: Do not disturb", p.dnd),
+        ("Web: Do Not Disturb", p.dnd),
         ("Console: Online", p.online),
     ] {
         let badge = indicator(rt, row, label).unwrap();
@@ -162,7 +162,7 @@ fn platform_indicators_follow_each_session_in_member_and_message_rows() {
     h.change(|state| state.change_settings(|settings| settings.platform_indicators = true));
     let rows = ["member-1001/", "msg-3003/"];
     update_platforms(&h, "dnd");
-    h.frames_until(|rt| indicator(rt, rows[0], "Web: Do not disturb").is_some());
+    h.frames_until(|rt| indicator(rt, rows[0], "Web: Do Not Disturb").is_some());
     h.rt.frame(0.5);
     for row in rows {
         check_indicators(&h.rt, row);
@@ -176,7 +176,7 @@ fn platform_indicators_follow_each_session_in_member_and_message_rows() {
             .all(|row| indicator(rt, row, "Web: Idle").is_some())
     });
     for row in rows {
-        assert!(indicator(&h.rt, row, "Web: Do not disturb").is_none());
+        assert!(indicator(&h.rt, row, "Web: Do Not Disturb").is_none());
     }
     h.change(|state| state.change_settings(|settings| settings.platform_indicators = false));
     h.rt.frame(0.5);
@@ -398,7 +398,7 @@ fn devices_beside_name(h: &Harness) -> Vec<String> {
 #[test]
 fn one_device_sits_beside_a_dm_name_without_adding_a_line() {
     let h = dm_with_devices(json!({"desktop": "dnd"}), json!([]));
-    assert_eq!(devices_beside_name(&h), ["Desktop: Do not disturb"]);
+    assert_eq!(devices_beside_name(&h), ["Desktop: Do Not Disturb"]);
     let row = area(&h, "channel-5000").unwrap();
     assert!((middle(dm_text(&h, "Ada")) - middle(row)).abs() <= 1.0);
 }
@@ -484,6 +484,46 @@ fn a_game_shows_a_controller_and_its_name_in_every_list() {
 }
 
 #[test]
+fn friends_show_the_activity_then_the_custom_status() {
+    let h = dm_with_devices(
+        json!({"desktop": "online"}),
+        json!([
+            {"type": 0, "name": "Celeste"},
+            {"type": 4, "name": "Custom Status", "state": "chapter 3"},
+        ]),
+    );
+    let elements = h.rt.elements();
+    for (row, text, label) in [
+        (
+            "friend-1001/",
+            "Celeste • chapter 3",
+            "Playing Celeste • chapter 3",
+        ),
+        (
+            "friend-1002/",
+            "Night Drive • tea first",
+            "Listening to Night Drive • tea first",
+        ),
+    ] {
+        let line = elements
+            .iter()
+            .find(|e| {
+                !e.exiting && e.path.contains(row) && e.accessible_name.as_deref() == Some(label)
+            })
+            .unwrap();
+        assert!(elements.iter().any(|e| e.path.starts_with(&line.path)
+            && e.text.as_deref() == Some(text)
+            && !e.text_cut));
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.path.starts_with(&line.path) && e.role == "icon")
+        );
+    }
+    dm_text(&h, "chapter 3");
+}
+
+#[test]
 fn a_custom_status_that_mentions_a_game_gets_no_controller() {
     let h = dm_with_devices(
         json!({"desktop": "idle"}),
@@ -521,7 +561,7 @@ fn devices_that_do_not_fit_beside_a_dm_name_are_counted() {
         json!({"desktop": "online", "mobile": "idle", "web": "dnd", "embedded": "online"}),
         json!([]),
     );
-    let rest = "Mobile: Idle, Web: Do not disturb, Console: Online";
+    let rest = "Mobile: Idle, Web: Do Not Disturb, Console: Online";
     for width in [248, 180] {
         h.change(|state| state.change_settings(|settings| settings.sidebar_width = width));
         h.rt.frame(0.5);
@@ -545,8 +585,8 @@ fn call_and_unread_marks_beside_a_dm_push_out_devices_before_the_name() {
     h.frames_until(|rt| !in_dm(rt, calling).is_empty() && !in_dm(rt, unread).is_empty());
     for (width, devices) in [
         (180, &[][..]),
-        (200, &["Desktop: Do not disturb, Mobile: Idle"][..]),
-        (320, &["Desktop: Do not disturb", "Mobile: Idle"][..]),
+        (200, &["Desktop: Do Not Disturb, Mobile: Idle"][..]),
+        (320, &["Desktop: Do Not Disturb", "Mobile: Idle"][..]),
     ] {
         h.change(|state| state.change_settings(|settings| settings.sidebar_width = width));
         h.rt.frame(0.5);
@@ -609,7 +649,7 @@ fn device_only_updates_do_not_show_an_offline_dot() {
         "PRESENCE_UPDATE",
         json!({"user":{"id":"1003"}, "client_status":{"desktop":"online","web":"dnd"}}),
     );
-    h.frames_until(|rt| indicator(rt, "member-1003/", "Web: Do not disturb").is_some());
+    h.frames_until(|rt| indicator(rt, "member-1003/", "Web: Do Not Disturb").is_some());
     assert!(indicator(&h.rt, "member-1003/", "Desktop: Online").is_some());
     assert!(indicator(&h.rt, "member-1003/", "Offline").is_none());
 }
@@ -633,7 +673,7 @@ fn with_app_dm() -> Harness {
     );
     h.frames_until(|rt| {
         rt.find("channel-5210").is_some()
-            && indicator(rt, "friend-1001/", "Do not disturb").is_some()
+            && indicator(rt, "friend-1001/", "Do Not Disturb").is_some()
     });
     h.rt.frame(0.5);
     h
@@ -689,7 +729,7 @@ fn a_friends_name_and_device_stay_put_when_their_activity_ends() {
                 !e.exiting && e.path.contains("friend-1001/") && e.text.as_deref() == Some("Ada")
             })
             .unwrap();
-        let desktop = indicator(rt, "friend-1001/", "Desktop: Do not disturb").unwrap();
+        let desktop = indicator(rt, "friend-1001/", "Desktop: Do Not Disturb").unwrap();
         (name.rect, desktop.rect)
     };
     check_game_line(&h.rt, "friend-1001/", None);
@@ -712,10 +752,21 @@ fn a_friends_name_and_device_stay_put_when_their_activity_ends() {
 }
 
 #[test]
-fn an_inactive_friend_keeps_the_status_dot_without_repeating_it_in_text() {
+fn a_friend_without_activity_shows_their_status_below_the_name() {
     let h = with_app_dm();
-    assert!(indicator(&h.rt, "friend-1001/", "Do not disturb").is_some());
-    assert!(!h.rt.elements().iter().any(|e| !e.exiting
-        && e.path.contains("friend-1001/")
-        && e.text.as_deref() == Some("Do not disturb")));
+    assert!(indicator(&h.rt, "friend-1001/", "Do Not Disturb").is_some());
+    let elements = h.rt.elements();
+    let line = |text: &str| {
+        elements
+            .iter()
+            .find(|e| {
+                !e.exiting && e.path.contains("friend-1001/") && e.text.as_deref() == Some(text)
+            })
+            .unwrap()
+            .visible
+    };
+    let [x, y, _, height] = line("Ada");
+    let status = line("Do Not Disturb");
+    assert_eq!(status[0], x);
+    assert!(status[1] >= y + height && status[3] > 0.0);
 }

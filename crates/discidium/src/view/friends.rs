@@ -6,11 +6,11 @@ use super::controls::{
     Face, Tone, button, divider, empty, face, icon_button, name_badges, note, platform_badges,
     section, spinner, status_line, strong, with_scroll_bar,
 };
-use crate::format::elapsed;
+use crate::format::{elapsed, status_label};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, NAME, Palette, SMALL, SMALL_STRONG, TIME, TITLE};
-use crate::snapshot::{FriendItem, FriendsTab, Playing, StatusLine};
+use crate::snapshot::{FriendItem, FriendsTab, Playing};
 use crate::state::{ClientScreen, ContextTarget, Pressed, Spot, State, unix_ms};
 
 fn tab(label: &str, count: usize, tab: FriendsTab, current: FriendsTab, p: &Palette) -> El {
@@ -64,13 +64,24 @@ fn friend_row(
     p: &Palette,
 ) -> El {
     let id = friend.id;
+    let detail = |label: &str| {
+        text(label)
+            .font(SMALL)
+            .color(p.muted)
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+    };
     let subtitle = match friend.kind {
-        RelationshipKind::Incoming => Some(StatusLine::Words("Wants to be your friend".to_owned())),
-        RelationshipKind::Outgoing => Some(StatusLine::Words("Friend request sent".to_owned())),
+        RelationshipKind::Incoming => detail("Wants to be your friend"),
+        RelationshipKind::Outgoing => detail("Friend request sent"),
         RelationshipKind::Friend
         | RelationshipKind::None
         | RelationshipKind::Blocked
-        | RelationshipKind::Unknown(_) => friend.activity.clone(),
+        | RelationshipKind::Unknown(_) => friend.activity.as_ref().map_or_else(
+            || detail(status_label(friend.status)),
+            |line| status_line(line, SMALL, p.muted),
+        ),
     };
     let actions = match friend.kind {
         RelationshipKind::Incoming => row()
@@ -142,7 +153,6 @@ fn friend_row(
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .min_h(NAME.line_height + SMALL.line_height)
                 .child(
                     row()
                         .w_full()
@@ -173,11 +183,7 @@ fn friend_row(
                                 .group_opacity(0.0, 1.0),
                         ),
                 )
-                .children(
-                    subtitle
-                        .as_ref()
-                        .map(|line| status_line(line, SMALL, p.muted)),
-                ),
+                .child(subtitle),
         )
         .child(actions.gap(4.0));
     col()

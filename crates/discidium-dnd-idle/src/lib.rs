@@ -61,7 +61,7 @@ impl Default for DndIdle {
         };
         Self {
             about: About {
-                name: "Do not disturb, idle when away".to_owned(),
+                name: "Do Not Disturb, idle when away".to_owned(),
                 description: "Shows Do Not Disturb while you use your computer and Idle when you step away. Desktop notifications stay off either way.".to_owned(),
                 author: None,
                 version: None,

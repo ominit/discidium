@@ -36,6 +36,7 @@ pub struct Playing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusLine {
     Words(String),
+    Song(String),
     Game { emoji: Option<String>, name: String },
 }
 
@@ -43,6 +44,7 @@ impl StatusLine {
     pub fn label(&self) -> String {
         match self {
             Self::Words(words) => words.clone(),
+            Self::Song(title) => format!("Listening to {title}"),
             Self::Game { emoji: None, name } => format!("Playing {name}"),
             Self::Game {
                 emoji: Some(emoji),
@@ -91,12 +93,13 @@ pub fn playing(cache: &Cache, user: UserId) -> Option<Playing> {
 }
 
 pub fn custom_status(cache: &Cache, user: UserId) -> Option<String> {
-    cache
-        .presence(user)?
-        .activities
+    custom(&cache.presence(user)?.activities).and_then(custom_line)
+}
+
+fn custom(activities: &[Value]) -> Option<&Value> {
+    activities
         .iter()
         .find(|activity| kind(activity) == Some(CUSTOM))
-        .and_then(custom_line)
 }
 
 fn words<'a>(activity: &'a Value, name: &str) -> Option<&'a str> {
@@ -166,14 +169,34 @@ pub fn activity_line(cache: &Cache, user: UserId) -> Option<StatusLine> {
     summary(&cache.presence(user)?.activities)
 }
 
+pub(super) fn friend_line(cache: &Cache, user: UserId) -> Option<StatusLine> {
+    let activities = &cache.presence(user)?.activities;
+    let status = custom(activities).and_then(custom_line);
+    let current = activities.iter().find_map(|activity| {
+        if kind(activity) == Some(LISTENING)
+            && let Some(title) = words(activity, "details")
+        {
+            return Some(StatusLine::Song(title.to_owned()));
+        }
+        line(activity)
+    });
+    let Some(mut current) = current else {
+        return status.map(StatusLine::Words);
+    };
+    if let Some(status) = status {
+        let (StatusLine::Words(text)
+        | StatusLine::Song(text)
+        | StatusLine::Game { name: text, .. }) = &mut current;
+        text.push_str(" • ");
+        text.push_str(&status);
+    }
+    Some(current)
+}
+
 fn summary(activities: &[Value]) -> Option<StatusLine> {
-    let is_custom = |activity: &&Value| kind(activity) == Some(CUSTOM);
-    let custom = activities.iter().find(is_custom);
+    let custom = custom(activities);
     let status = custom.and_then(custom_line);
-    let doing = activities
-        .iter()
-        .filter(|activity| !is_custom(activity))
-        .find_map(line);
+    let doing = activities.iter().find_map(line);
     let has_text = custom.is_some_and(|custom| words(custom, "state").is_some());
     match (status, doing) {
         (Some(emoji), Some(doing)) if !has_text => Some(match doing {
@@ -181,7 +204,9 @@ fn summary(activities: &[Value]) -> Option<StatusLine> {
                 emoji: Some(emoji),
                 name,
             },
-            StatusLine::Words(words) => StatusLine::Words(format!("{emoji} {words}")),
+            StatusLine::Words(words) | StatusLine::Song(words) => {
+                StatusLine::Words(format!("{emoji} {words}"))
+            }
         }),
         (status, doing) => status.map(StatusLine::Words).or(doing),
     }

@@ -7,9 +7,10 @@ const GLYPH: f32 = 14.0;
 
 pub(in crate::view) fn status_line(line: &StatusLine, font: TextStyle, color: Color) -> El {
     let words = |words: &str| text(words).font(font).color(color);
-    let (emoji, name) = match line {
+    let (emoji, glyph, name) = match line {
         StatusLine::Words(line) => return words(line).truncate().shrink().min_w(0.0),
-        StatusLine::Game { emoji, name } => (emoji, name),
+        StatusLine::Song(title) => (None, &icons::MUSIC, title),
+        StatusLine::Game { emoji, name } => (emoji.as_deref(), &icons::GAMEPAD_SOLID, name),
     };
     row()
         .w_full()
@@ -18,7 +19,7 @@ pub(in crate::view) fn status_line(line: &StatusLine, font: TextStyle, color: Co
         .center_y()
         .role("text")
         .label(line.label())
-        .children(emoji.as_deref().map(|emoji| words(emoji).role("none")))
-        .child(icon(&icons::GAMEPAD_SOLID, GLYPH).color(color))
+        .children(emoji.map(|emoji| words(emoji).role("none")))
+        .child(icon(glyph, GLYPH).color(color))
         .child(words(name).truncate().shrink().min_w(0.0).role("none"))
 }

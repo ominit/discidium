@@ -9,7 +9,7 @@ pub const fn status_label(status: Status) -> &'static str {
     match status {
         Status::Online => "Online",
         Status::Idle => "Idle",
-        Status::Dnd => "Do not disturb",
+        Status::Dnd => "Do Not Disturb",
         Status::Invisible => "Invisible",
         Status::Offline => "Offline",
         Status::Unknown => "Status unavailable",

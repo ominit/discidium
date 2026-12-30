@@ -544,7 +544,7 @@ fn my_card_distinguishes_this_session_from_the_public_status() {
                 && element.accessible_name.as_deref() == Some(name)
         })
     };
-    h.frames_until(|rt| icon(rt, "Desktop: Online") && icon(rt, "Web: Do not disturb"));
+    h.frames_until(|rt| icon(rt, "Desktop: Online") && icon(rt, "Web: Do Not Disturb"));
     assert!(h.texts().iter().any(|text| text == "Others see: Online"));
     h.state().backend.replay.as_ref().unwrap().dispatch(
         "SESSIONS_REPLACE",
@@ -553,7 +553,7 @@ fn my_card_distinguishes_this_session_from_the_public_status() {
         ]),
     );
     h.frames_until(|rt| !icon(rt, "Desktop: Online"));
-    assert!(icon(&h.rt, "Web: Do not disturb"));
+    assert!(icon(&h.rt, "Web: Do Not Disturb"));
     assert!(!h.texts().iter().any(|text| text == "Others see: Online"));
     assert_eq!(
         h.state().client().unwrap().session.presence().status,
