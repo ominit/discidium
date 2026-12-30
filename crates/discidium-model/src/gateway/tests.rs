@@ -131,6 +131,47 @@ fn skips_entries_that_do_not_parse() {
 }
 
 #[test]
+fn malformed_channels_and_read_marks_do_not_drop_their_neighbors() {
+    let json = r#"{
+        "user":{"id":"1","username":"me"},"session_id":"s",
+        "guilds":[
+            {"id":"10","channels":[{"id":"11","type":0},{"id":"bad","type":0},{"id":"12","type":0}],
+             "threads":[null,{"id":"13","type":11,"parent_id":"11"}]},
+            {"id":"20","channels":null,"threads":null}
+        ],
+        "read_state":{"entries":[{"id":"11"},false,{"id":"12"}]}
+    }"#;
+    let ready: Ready = serde_json::from_str(json).unwrap();
+    let value = serde_json::from_str(json).unwrap();
+    assert_eq!(serde_json::from_value::<Ready>(value).unwrap(), ready);
+    assert_eq!(
+        serde_json::from_reader::<_, Ready>(json.as_bytes()).unwrap(),
+        ready
+    );
+    let [first, second] = ready.guilds.as_slice() else {
+        panic!("expected two guilds");
+    };
+    assert!(second.channels.is_empty() && second.threads.is_empty());
+    let ids: Vec<_> = first
+        .channels
+        .iter()
+        .chain(&first.threads)
+        .map(|channel| {
+            assert_eq!(channel.guild_id, Some(first.id));
+            channel.id.get()
+        })
+        .collect();
+    assert_eq!(ids, [11, 12, 13]);
+    let marks: Vec<_> = ready
+        .read_state
+        .0
+        .iter()
+        .map(|mark| mark.id.get())
+        .collect();
+    assert_eq!(marks, [11, 12]);
+}
+
+#[test]
 fn reads_member_list_operations() {
     let data = RawValue::from_string(
         r#"{"guild_id":"1","id":"everyone","member_count":3,"online_count":2,"groups":[{"id":"online","count":2}],

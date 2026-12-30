@@ -95,9 +95,9 @@ struct Wire {
     icon: Option<String>,
     #[serde(default)]
     properties: Option<Properties>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     channels: Vec<Channel>,
-    #[serde(default, deserialize_with = "crate::lenient::vec")]
+    #[serde(default, deserialize_with = "crate::lenient::text_vec")]
     threads: Vec<Channel>,
     #[serde(default, deserialize_with = "crate::lenient::vec")]
     roles: Vec<Role>,

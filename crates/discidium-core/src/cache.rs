@@ -1168,20 +1168,32 @@ impl Cache {
     }
 
     fn remember_author(&mut self, message: &Message) {
-        self.users.insert(message.author.id, message.author.clone());
+        let author = &message.author;
+        self.users
+            .entry(author.id)
+            .and_modify(|cached| {
+                if cached != author {
+                    cached.clone_from(author);
+                }
+            })
+            .or_insert_with(|| author.clone());
+
+        let Some(member) = &message.member else {
+            return;
+        };
         let guild = message.guild_id.or_else(|| {
             self.channels
                 .get(&message.channel_id)
                 .and_then(|channel| channel.guild_id)
         });
-        if let (Some(guild), Some(member)) = (guild, &message.member) {
-            self.guild_members.insert(
-                (guild, message.author.id),
-                GuildMember {
-                    nick: member.nick.clone(),
-                    roles: member.roles.clone(),
-                },
-            );
+        if let Some(guild) = guild {
+            let cached = self.guild_members.entry((guild, author.id)).or_default();
+            if cached.nick != member.nick {
+                cached.nick.clone_from(&member.nick);
+            }
+            if cached.roles != member.roles {
+                cached.roles.clone_from(&member.roles);
+            }
         }
     }
 

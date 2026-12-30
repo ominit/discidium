@@ -747,6 +747,62 @@ fn arranges_the_rail_by_folders() {
 }
 
 #[test]
+fn messages_without_member_data_refresh_the_author_and_keep_guild_details() {
+    let mut cache = ready_cache();
+    let id = UserId::new(2);
+    let key = (GuildId::new(100), id);
+    let mut first = message("10", "111", &user("2", "friend"), "hello");
+    first["member"] = json!({"nick": "Buddy", "roles": ["501"]});
+    cache.apply(&event("MESSAGE_CREATE", &first));
+
+    let mut author = user("2", "renamed");
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("11", "111", &author, "hi"),
+    ));
+    assert_eq!(cache.user(id).unwrap().username, "renamed");
+
+    author["avatar"] = json!("new_avatar");
+    cache.apply(&event(
+        "MESSAGE_CREATE",
+        &message("12", "111", &author, "bye"),
+    ));
+    assert_eq!(
+        cache.user(id).unwrap().avatar.as_deref(),
+        Some("new_avatar")
+    );
+    let member = cache.guild_members.get(&key).unwrap();
+    assert_eq!(member.nick.as_deref(), Some("Buddy"));
+    assert_eq!(member.roles, [RoleId::new(501)]);
+}
+
+#[test]
+fn an_unchanged_author_can_change_nickname_and_roles_independently() {
+    let mut cache = ready_cache();
+    let key = (GuildId::new(100), UserId::new(2));
+    let author = user("2", "friend");
+    let send = |cache: &mut Cache, id: &str, member: Value| {
+        let mut sent = message(id, "111", &author, "hello");
+        sent["member"] = member;
+        cache.apply(&event("MESSAGE_CREATE", &sent));
+    };
+
+    send(&mut cache, "10", json!({"nick": "Buddy", "roles": ["501"]}));
+    send(&mut cache, "11", json!({"nick": "Pal", "roles": ["501"]}));
+    let member = cache.guild_members.get(&key).unwrap();
+    assert_eq!(member.nick.as_deref(), Some("Pal"));
+    assert_eq!(member.roles, [RoleId::new(501)]);
+
+    send(&mut cache, "12", json!({"nick": "Pal", "roles": ["502"]}));
+    let member = cache.guild_members.get(&key).unwrap();
+    assert_eq!(member.nick.as_deref(), Some("Pal"));
+    assert_eq!(member.roles, [RoleId::new(502)]);
+
+    send(&mut cache, "13", json!({"nick": null, "roles": []}));
+    assert_eq!(cache.guild_members.get(&key), Some(&GuildMember::default()));
+}
+
+#[test]
 fn knows_member_nicknames_role_colors_and_role_mentions() {
     let mut cache = Cache::default();
     cache.apply(&event(

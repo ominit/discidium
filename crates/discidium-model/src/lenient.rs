@@ -51,12 +51,15 @@ where
     D: Deserializer<'de>,
     T: DeserializeOwned,
 {
-    let items: Option<Vec<Box<RawValue>>> = Option::deserialize(deserializer)?;
-    Ok(items
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|item| from_text(item))
-        .collect())
+    let Some(array) = Option::<Box<RawValue>>::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    if let Ok(items) = serde_json::from_str(array.get()) {
+        return Ok(items);
+    }
+    let items: Vec<&RawValue> =
+        serde_json::from_str(array.get()).map_err(serde::de::Error::custom)?;
+    Ok(items.into_iter().filter_map(from_text).collect())
 }
 
 pub fn text_seq<'de, A, T>(mut seq: A) -> Result<Vec<T>, A::Error>
