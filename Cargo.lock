@@ -525,7 +525,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "baseline-perf"
 version = "0.1.0"
-source = "git+https://github.com/ominit/baseline?rev=e3f08c0ed0fae7e06045c84e03502fdde7c4116b#e3f08c0ed0fae7e06045c84e03502fdde7c4116b"
+source = "git+https://github.com/ominit/baseline?rev=fffac6bbd62bae9112fa78f80b895eb87aced99b#fffac6bbd62bae9112fa78f80b895eb87aced99b"
 
 [[package]]
 name = "basic-toml"
