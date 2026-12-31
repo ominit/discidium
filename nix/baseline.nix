@@ -9,6 +9,12 @@
       enable = true;
       dynamicDerivations.enable = true;
       deny.settings = {
+        advisories.ignore = [
+          {
+            id = "RUSTSEC-2026-0293";
+            reason = "Discidium uses FlexAudio's raw_ring backed by rtrb, not its ringbuf-backed chunk queues.";
+          }
+        ];
         licenses.exceptions = [
           {
             crate = "webpki-root-certs";
