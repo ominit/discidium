@@ -11,10 +11,10 @@ use crate::state::stage::{Device, DeviceMenu, Spotted};
 const ARROW: f32 = 20.0;
 const DOT: f32 = 9.0;
 
-pub(super) const fn arrow_key(menu: DeviceMenu) -> &'static str {
+pub(super) const fn menu_anchor(menu: DeviceMenu) -> &'static str {
     match (menu.from, menu.device) {
-        (Spotted::Panel, Device::Microphone) => "choose-microphone",
-        (Spotted::Panel, Device::Speakers) => "choose-speakers",
+        (Spotted::Panel, Device::Microphone) => "toggle-microphone",
+        (Spotted::Panel, Device::Speakers) => "toggle-headphones",
         (Spotted::Stage, Device::Microphone) => "stage-choose-microphone",
         (Spotted::Stage, Device::Speakers) => "stage-choose-speakers",
     }
@@ -38,6 +38,37 @@ fn half(key: &str, label: &str, glyph: &'static Icon, off: bool, p: &Palette) ->
         )
 }
 
+fn control(menu: DeviceMenu, toggle: El, off: bool, size: f32, p: &Palette) -> El {
+    match menu.from {
+        Spotted::Panel => {
+            let toggle = toggle
+                .size(size, size)
+                .radius(8.0)
+                .role("switch")
+                .checked(!off)
+                .on_secondary_press(move |s: &mut State, _, _: &mut Tx| s.choose_device(menu));
+            if off {
+                toggle
+                    .fill(p.danger.alpha(0.22))
+                    .hover(p.danger.alpha(0.32))
+            } else {
+                toggle
+            }
+        }
+        Spotted::Stage => split(menu, toggle, off, size, p),
+    }
+}
+
+fn hint(menu: DeviceMenu, label: &str) -> String {
+    match (menu.from, menu.device) {
+        (Spotted::Panel, Device::Microphone) => {
+            format!("{label}. Right-click to choose a microphone.")
+        }
+        (Spotted::Panel, Device::Speakers) => format!("{label}. Right-click to choose speakers."),
+        (Spotted::Stage, _) => label.to_owned(),
+    }
+}
+
 fn split(menu: DeviceMenu, toggle: El, off: bool, size: f32, p: &Palette) -> El {
     let label = match menu.device {
         Device::Microphone => "Choose a microphone",
@@ -49,7 +80,7 @@ fn split(menu: DeviceMenu, toggle: El, off: bool, size: f32, p: &Palette) -> El 
         Color::TRANSPARENT
     };
     let arrow = el()
-        .key(arrow_key(menu))
+        .key(menu_anchor(menu))
         .size(ARROW, size)
         .center()
         .corners([0.0, 8.0, 8.0, 0.0])
@@ -102,8 +133,10 @@ pub(super) fn microphone(s: &State, from: Spotted, size: f32, p: &Palette) -> El
         device: Device::Microphone,
         from,
     };
-    let toggle = half(key, label, glyph, off, p).on_press(|s: &mut State| s.toggle_microphone());
-    split(menu, toggle, off, size, p)
+    let toggle = half(key, label, glyph, off, p)
+        .help(hint(menu, label))
+        .on_press(|s: &mut State| s.toggle_microphone());
+    control(menu, toggle, off, size, p)
 }
 
 pub(super) fn headphones(s: &State, from: Spotted, size: f32, p: &Palette) -> El {
@@ -121,8 +154,10 @@ pub(super) fn headphones(s: &State, from: Spotted, size: f32, p: &Palette) -> El
         device: Device::Speakers,
         from,
     };
-    let toggle = half(key, label, glyph, off, p).on_press(|s: &mut State| s.toggle_deafen());
-    split(menu, toggle, off, size, p)
+    let toggle = half(key, label, glyph, off, p)
+        .help(hint(menu, label))
+        .on_press(|s: &mut State| s.toggle_deafen());
+    control(menu, toggle, off, size, p)
 }
 
 pub(super) fn hung_up(size: f32, color: Color) -> El {

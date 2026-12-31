@@ -30,49 +30,96 @@ fn details(kind: Kind, active: bool) -> (&'static str, &'static Icon, &'static s
     }
 }
 
-pub(super) fn buttons(s: &State, stage: bool, pinned: bool, p: &Palette) -> Option<El> {
-    let (client, call) = s.call()?;
-    if !client.session.capabilities().video
-        || call.status != discidium_core::voice::Status::Connected
-    {
-        return None;
-    }
-    let size = if stage { 36.0 } else { 30.0 };
-    let prefix = if stage { "stage" } else { "share" };
-    let mut buttons = row().center_y().gap(if stage { 4.0 } else { 2.0 });
-    for kind in [Kind::Camera, Kind::Screen] {
-        let active = s.broadcast.active(kind);
-        let (name, glyph, title) = details(kind, active);
-        let button = bare_button(format!("{prefix}-{name}"), title, size, p)
-            .help_above()
-            .modal_exempt(pinned)
-            .child(
-                icon(glyph, (size * 0.6).round())
-                    .color(if active { p.online_text } else { p.muted })
-                    .group_color(if active { p.online_text } else { p.heading }),
+fn can_share(s: &State) -> bool {
+    s.call().is_some_and(|(client, call)| {
+        client.session.capabilities().video
+            && call.status == discidium_core::voice::Status::Connected
+    })
+}
+
+fn toggle(s: &State, kind: Kind, prefix: &str, size: f32, p: &Palette) -> El {
+    let active = s.broadcast.active(kind);
+    let (name, glyph, title) = details(kind, active);
+    bare_button(format!("{prefix}-{name}"), title, size, p)
+        .help_above()
+        .child(
+            icon(glyph, (size * 0.6).round())
+                .color(if active { p.online_text } else { p.muted })
+                .group_color(if active { p.online_text } else { p.heading }),
+        )
+        .on_press(move |s: &mut State| s.toggle_capture(kind))
+}
+
+fn settings(prefix: &str, size: f32, p: &Palette) -> El {
+    bare_button(format!("{prefix}-settings"), "Stream settings", size, p)
+        .help_above()
+        .on_press(State::edit_share)
+        .child(
+            icon(&icons::CHEVRON_DOWN, 14.0)
+                .color(p.muted)
+                .group_color(p.heading),
+        )
+}
+
+pub(super) fn stage_buttons(s: &State, p: &Palette) -> Option<El> {
+    let size = 36.0;
+    can_share(s).then(|| {
+        row()
+            .center_y()
+            .gap(4.0)
+            .children([Kind::Camera, Kind::Screen].map(|kind| toggle(s, kind, "stage", size, p)))
+            .children(
+                s.broadcast
+                    .active(Kind::Screen)
+                    .then(|| settings("stage", size, p).w(18.0)),
             )
-            .on_press(move |s: &mut State| s.toggle_capture(kind));
-        buttons = buttons.child(if active && !stage {
-            button.fill(p.online.alpha(0.2)).hover(p.online.alpha(0.34))
-        } else {
-            button
-        });
-        if active && kind == Kind::Screen {
-            buttons = buttons.child(
-                bare_button(format!("{prefix}-settings"), "Stream settings", size, p)
-                    .w(18.0)
-                    .help_above()
-                    .modal_exempt(pinned)
-                    .on_press(State::edit_share)
-                    .child(
-                        icon(&icons::CHEVRON_DOWN, 14.0)
-                            .color(p.muted)
-                            .group_color(p.heading),
-                    ),
-            );
-        }
+    })
+}
+
+pub(super) fn live_buttons(s: &State, p: &Palette) -> Vec<El> {
+    if !can_share(s) {
+        return Vec::new();
     }
-    Some(buttons)
+    [Kind::Camera, Kind::Screen]
+        .into_iter()
+        .filter(|kind| s.broadcast.active(*kind))
+        .map(|kind| {
+            toggle(s, kind, "live", 32.0, p)
+                .fill(p.online.alpha(0.2))
+                .hover(p.online.alpha(0.34))
+        })
+        .collect()
+}
+
+pub(super) fn panel_buttons(s: &State, pinned: bool, p: &Palette) -> Vec<El> {
+    if !can_share(s) {
+        return Vec::new();
+    }
+    [Kind::Camera, Kind::Screen]
+        .into_iter()
+        .map(|kind| {
+            let active = s.broadcast.active(kind);
+            let (rest, lit) = if active {
+                (p.online.alpha(0.2), p.online.alpha(0.34))
+            } else {
+                (p.chip, p.chip_hover)
+            };
+            let button = toggle(s, kind, "share", 32.0, p)
+                .w_full()
+                .fill(rest)
+                .hover(lit)
+                .modal_exempt(pinned);
+            let arrow = (active && kind == Kind::Screen).then(|| {
+                settings("share", 32.0, p).w(22.0).modal_exempt(pinned).pin(
+                    None,
+                    Some(0.0),
+                    Some(0.0),
+                    None,
+                )
+            });
+            el().w(0.0).grow(1.0).child(button).children(arrow)
+        })
+        .collect()
 }
 
 pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {

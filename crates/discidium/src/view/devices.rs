@@ -134,7 +134,12 @@ fn view(s: &State, open: DeviceMenu, p: &Palette) -> El {
             )
             .on_press(|s: &mut State| s.open_voice_settings()),
         )
-        .anchored_fit(super::call::arrow_key(open), Side::Top, Align::Center, 8.0)
+        .anchored_fit(
+            super::call::menu_anchor(open),
+            Side::Top,
+            Align::Center,
+            8.0,
+        )
 }
 
 pub(super) fn open(s: &State, p: &Palette) -> Option<El> {

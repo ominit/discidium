@@ -7,13 +7,18 @@ use crate::palette::{ENTRY, Palette, SMALL_STRONG, TIME};
 use crate::snapshot::Playing;
 use crate::state::stage::Spotted;
 use crate::state::{ClientScreen, Popover, SettingsPage, State};
-use crate::view::controls::{Face, face, icon_button};
+use crate::view::controls::{Face, Ring, face, icon_button};
 use crate::view::{artwork, call, voice_panel};
 
 const TOOL: f32 = 32.0;
+const TOOL_GAP: f32 = 2.0;
+const MARGIN: f32 = 8.0;
+const PICTURE: f32 = 32.0;
+const PICTURE_PAD: f32 = 5.0;
+const NAME_GAP: f32 = 8.0;
 
 pub(super) fn view(s: &State, client: &ClientScreen, p: &Palette) -> El {
-    col().key("dock").w_full().px(8.0).pb(8.0).child(
+    col().key("dock").w_full().px(MARGIN).pb(MARGIN).child(
         col()
             .key("user-panel")
             .w_full()
@@ -108,12 +113,13 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .h(42.0)
-        .px(4.0)
-        .gap(8.0)
+        .h(2.0f32.mul_add(PICTURE_PAD, PICTURE))
+        .px(PICTURE_PAD)
+        .gap(NAME_GAP)
         .center_y()
         .radius(8.0)
-        .hover(p.hover)
+        .hover_group()
+        .hover(p.dock_hover)
         .cursor(Cursor::Pointer)
         .role("button")
         .label("Your account")
@@ -126,8 +132,11 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
                 image,
                 status: Some(status),
             },
-            32.0,
-            p.dock,
+            PICTURE,
+            Ring {
+                rest: p.dock,
+                hovered: p.dock_hover,
+            },
             p,
         ))
         .child(
@@ -157,15 +166,20 @@ fn user_panel(s: &State, client: &ClientScreen, p: &Palette) -> El {
     row()
         .w_full()
         .h(PANEL)
-        .px(6.0)
-        .gap(2.0)
+        .pl(PICTURE_PAD)
+        .pr(MARGIN)
+        .gap(TOOL_GAP)
         .center_y()
         .child(me)
-        .children(game)
-        .child(call::microphone(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
-        .child(call::headphones(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
         .child(
-            icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
-                .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
+            row()
+                .gap(TOOL_GAP)
+                .children(game)
+                .child(call::microphone(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
+                .child(call::headphones(s, Spotted::Panel, TOOL, p).modal_exempt(pinned))
+                .child(
+                    icon_button("open-settings", "Settings", &icons::SETTINGS, TOOL, p)
+                        .on_press(|s: &mut State| s.show_settings(Some(SettingsPage::Account))),
+                ),
         )
 }

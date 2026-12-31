@@ -58,7 +58,7 @@ fn the_picker_groups_sources_and_only_captures_the_selected_one() {
     let _guard = fake.install();
     let mut h = voice::in_lounge();
     h.rt.set_viewport((720.0, 480.0), 1.0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-thumbnail-0").is_some());
     assert!(fake.started_configs().is_empty());
     assert!(h.rt.find("capture-thumbnail-1").is_none());
@@ -113,7 +113,7 @@ fn quality_controls_work_in_the_shortest_window_before_going_live() {
     let _guard = fake.install();
     let mut h = voice::in_lounge();
     h.rt.set_viewport((720.0, 480.0), 1.0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-start").is_some());
     h.rt.frame(0.5);
     let quality = |h: &Harness| h.state().broadcast.chooser.as_ref().unwrap().quality;
@@ -148,30 +148,6 @@ fn quality_controls_work_in_the_shortest_window_before_going_live() {
     h.click("capture-start");
     h.frames_until(|rt| rt.state.broadcast.active(Kind::Screen));
     assert_eq!(fake.active_count(), 1);
-}
-
-#[test]
-fn capture_buttons_fit_next_to_the_call_name() {
-    let mut h = voice::in_lounge();
-    h.change(|s| s.change_settings(|settings| settings.sidebar_width = 180));
-    h.rt.frame(0.5);
-    let [left, top, width, height] = area(&h, "call-line").unwrap();
-    let [start, _, name, _] = area(&h, "call-place").unwrap();
-    assert!(name >= 32.0);
-    let mut end = start + name;
-    for key in [
-        "share-camera",
-        "share-screen",
-        "toggle-noise-suppression",
-        "leave-call",
-    ] {
-        let [x, y, w, h] = area(&h, key).unwrap();
-        assert!(
-            x >= end && x + w <= left + width && y >= top && y + h <= top + height,
-            "{key}"
-        );
-        end = x + w;
-    }
 }
 
 fn update_plan(h: &mut Harness, plan: u8) {
@@ -209,7 +185,7 @@ fn nitro_video_choices_are_reachable_without_restarting_capture() {
     let _guard = fake.install();
     let mut h = nitro_call();
     h.rt.set_viewport((720.0, 480.0), 1.0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-start").is_some());
@@ -280,7 +256,7 @@ fn choosing_stream_audio_never_changes_call_playback() {
     h.rt.set_viewport((720.0, 480.0), 1.0);
     let call_output = h.state().settings.voice.output.clone();
     let call_volume = h.state().settings.voice.output_volume;
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-start").is_some());
     assert!(h.rt.find("share-mode-off").is_some());
     h.change(|s| {
@@ -347,7 +323,7 @@ fn stream_audio_is_inline_with_quality_and_only_selected_requires_an_app() {
     let _guard = fake.install();
     let mut h = voice::in_lounge();
     h.rt.set_viewport((720.0, 480.0), 1.0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-2").is_some());
     h.click("capture-source-2");
     h.frames_until(|rt| rt.find("capture-start").is_some());
@@ -460,7 +436,7 @@ fn window_audio_defaults_to_its_owner_but_never_to_us_or_the_whole_output() {
         (Some(me), None),
         (None, None),
     ] {
-        h.click("share-screen");
+        h.click_call_button("share-screen");
         h.frames_until(|rt| rt.find("capture-source-2").is_some());
         h.click("capture-source-2");
         h.frames_until(|rt| rt.find("capture-start").is_some());

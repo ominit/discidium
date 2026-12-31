@@ -161,7 +161,24 @@ pub(super) fn divider(p: &Palette) -> El {
     el().w_full().h(1.0).fill(p.separator)
 }
 
-pub(super) fn status_dot(status: Status, size: f32, ring: Color, p: &Palette) -> El {
+#[derive(Clone, Copy)]
+pub(super) struct Ring {
+    pub rest: Color,
+    pub hovered: Color,
+}
+
+impl From<Color> for Ring {
+    fn from(color: Color) -> Self {
+        Self {
+            rest: color,
+            hovered: color,
+        }
+    }
+}
+
+pub(super) fn status_dot(status: Status, size: f32, ring: impl Into<Ring>, p: &Palette) -> El {
+    let ring = ring.into();
+    let cutout = || el().fill(ring.rest).group_fill(ring.hovered);
     let inner = el()
         .size(size, size)
         .radius(size / 2.0)
@@ -171,26 +188,22 @@ pub(super) fn status_dot(status: Status, size: f32, ring: Color, p: &Palette) ->
     let inner = match status {
         Status::Online => inner,
         Status::Idle => inner.child(
-            el().size(size * 0.7, size * 0.7)
+            cutout()
+                .size(size * 0.7, size * 0.7)
                 .radius(size * 0.35)
-                .fill(ring)
                 .absolute(-size * 0.08, -size * 0.08),
         ),
-        Status::Dnd => inner.center().child(
-            el().size(size * 0.58, size * 0.2)
-                .radius(size * 0.1)
-                .fill(ring),
-        ),
-        Status::Invisible | Status::Offline | Status::Unknown => inner.center().child(
-            el().size(size * 0.46, size * 0.46)
-                .radius(size * 0.23)
-                .fill(ring),
-        ),
+        Status::Dnd => inner
+            .center()
+            .child(cutout().size(size * 0.58, size * 0.2).radius(size * 0.1)),
+        Status::Invisible | Status::Offline | Status::Unknown => inner
+            .center()
+            .child(cutout().size(size * 0.46, size * 0.46).radius(size * 0.23)),
     };
-    el().size(size + 6.0, size + 6.0)
+    cutout()
+        .size(size + 6.0, size + 6.0)
         .radius(size / 2.0 + 3.0)
         .center()
-        .fill(ring)
         .child(inner.clip_rounded(size / 2.0))
 }
 
@@ -201,7 +214,7 @@ pub(super) struct Face<'a> {
     pub status: Option<Status>,
 }
 
-pub(super) fn face(face: &Face<'_>, size: f32, ring: Color, p: &Palette) -> El {
+pub(super) fn face(face: &Face<'_>, size: f32, ring: impl Into<Ring>, p: &Palette) -> El {
     let picture = avatar(face.initials, face.seed, size, face.image);
     let Some(status) = face.status.filter(|status| *status != Status::Unknown) else {
         return picture;

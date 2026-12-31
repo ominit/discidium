@@ -121,6 +121,7 @@ pub struct DeviceMenu {
 pub struct CallScreen {
     pub devices: Option<DeviceMenu>,
     pub ping: Popover,
+    pub controls: bool,
     pub debug_connection: bool,
     last_stats: Option<Instant>,
     page: Option<f32>,
@@ -139,6 +140,7 @@ impl Default for CallScreen {
         Self {
             devices: None,
             ping: Popover::Closed,
+            controls: false,
             debug_connection: false,
             last_stats: None,
             page: None,
@@ -475,6 +477,7 @@ impl State {
         if self.call_screen.line != line {
             self.call_screen.line = line;
             self.call_screen.ping = Popover::Closed;
+            self.call_screen.controls = false;
             self.call_screen.since = None;
             self.call_screen.clock.set("");
         }

@@ -29,6 +29,15 @@ fn render_demo_screens() {
         {
             h.rt.pointer_move(1.0, 1.0);
             layout(h, (width as f32, height as f32));
+            if name == "narrow-call-hover" {
+                h.point_at("call-line");
+                h.rt.frame(0.5);
+                h.rt.frame(0.5);
+            }
+            if matches!(name, "narrow-name" | "narrow-long-name") {
+                h.point_at("status-picker");
+                h.rt.frame(0.3);
+            }
             if name == "music-hover" {
                 h.point_at("music-track");
                 h.rt.frame(0.3);
@@ -203,7 +212,7 @@ fn render_demo_screens() {
     h.frames_until(|rt| rt.state.picture(Feed::Camera(UserId::new(1001))).is_some());
     draw(&mut h, "call");
     let _guard = fake.install();
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-thumbnail-0").is_some());
     draw(&mut h, "sources");
     h.click("capture-source-2");
@@ -265,14 +274,34 @@ fn render_demo_screens() {
             .is_some_and(|stream| stream.stage == discidium_core::StreamStage::Live)
     });
     draw(&mut h, "own-stream");
+    h.change(|s| {
+        s.change_settings(|settings| {
+            settings.sidebar_width = 180;
+            settings.game_button = true;
+        });
+    });
+    draw(&mut h, "narrow-call");
+    draw(&mut h, "narrow-call-hover");
+    draw(&mut h, "narrow-name");
+    let rename = |h: &mut Harness, name: &'static str| {
+        h.change(move |s| {
+            s.client_mut().unwrap().snapshot.me.as_mut().unwrap().name = name.to_owned();
+        });
+    };
+    rename(&mut h, "Robin Longname");
+    draw(&mut h, "narrow-long-name");
+    rename(&mut h, "You");
+    h.change(|s| {
+        s.change_settings(|settings| settings.sidebar_width = crate::settings::SIDEBAR_WIDTH)
+    });
     h.click("tile-stream-1000");
     draw(&mut h, "focused-stream");
-    h.click("share-settings");
+    h.click_call_button("share-settings");
     h.frames_until(|rt| rt.find("capture-cursor").is_some());
     broadcast::chooser::audio_list(&mut h);
     draw(&mut h, "stream-settings");
     h.click("capture-close");
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     draw(&mut h, "camera-warning");
     drop(h);
     let mut song = music::playing();

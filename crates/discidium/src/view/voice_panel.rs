@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use discidium_core::CallState;
 use discidium_core::voice::Status;
-use rune::{Align, Color, Cursor, El, Side, Tx, col, el, icon, memo, row, text};
+use rune::{Align, Color, Cursor, Curve, El, Side, Tx, col, el, icon, memo, row, text};
 
 use super::call::hung_up;
 use super::controls::icon_button;
@@ -13,6 +13,9 @@ use crate::state::{Popover, State};
 mod connection;
 
 const TOOL: f32 = 32.0;
+const TOOL_GAP: f32 = 2.0;
+const STRIP: &str = "call-strip";
+const SLIDE: Curve = Curve::ease_in_out(0.16);
 
 const fn described(status: Status) -> &'static str {
     match status {
@@ -157,10 +160,13 @@ fn noise(on: bool, p: &Palette) -> El {
     };
     let ink = if on { p.online_text } else { p.muted };
     el().key("toggle-noise-suppression")
-        .size(TOOL, TOOL)
+        .w(0.0)
+        .grow(1.0)
+        .h(TOOL)
         .radius(8.0)
         .center()
-        .hover(p.hover)
+        .fill(p.chip)
+        .hover(p.chip_hover)
         .press(p.selected)
         .cursor(Cursor::Pointer)
         .role("switch")
@@ -175,6 +181,14 @@ fn noise(on: bool, p: &Palette) -> El {
             });
         })
         .child(icon(&icons::NOISE, 20.0).color(ink))
+}
+
+fn live(s: &State, open: bool, p: &Palette) -> Option<El> {
+    let buttons = super::broadcast::live_buttons(s, p);
+    if buttons.is_empty() || open {
+        return None;
+    }
+    Some(row().key("call-live").gap(TOOL_GAP).children(buttons))
 }
 
 fn notice(words: &str, ink: Color, most_lines: usize) -> El {
@@ -293,13 +307,14 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
     });
     let suppressing = s.settings.voice.noise_suppression;
     let pinned = s.call_screen.ping == Popover::Open;
+    let open = s.call_screen.controls || pinned;
     let talk = talk_label(s);
     let version = (
         &talk,
         s.broadcast.active(crate::state::broadcast::Kind::Camera),
         s.broadcast.active(crate::state::broadcast::Kind::Screen),
         (call.channel, described(call.status), call.ping_ms()),
-        pinned,
+        (pinned, open),
         s.call_here().is_some(),
         &place,
         &stream,
@@ -310,11 +325,18 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
     let problem = s.voice.problem.as_deref().filter(|_| !pinned);
     let build = || {
         col()
-            .key("call-strip")
+            .key(STRIP)
             .w_full()
             .padding(8.0)
             .fill(p.dock_lit)
             .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+            .hover_delays(Duration::from_millis(120), Duration::from_millis(220))
+            .on_hover_change(|s: &mut State, inside, tx: &mut Tx| {
+                s.call_screen.controls = inside || (tx.focus_visible() && tx.focus_within(STRIP));
+            })
+            .on_focus_within_change(|s: &mut State, focused, tx: &mut Tx| {
+                s.call_screen.controls = (focused && tx.focus_visible()) || tx.is_hovered(STRIP);
+            })
             .children(unsettled.map(|words| notice(words, p.idle, 0)))
             .children(problem.map(|words| notice(words, p.danger_text, 0)))
             .child(
@@ -325,24 +347,26 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
                     .center_y()
                     .child(signal(&call, pinned, p))
                     .child(words(s, &call, &place, p))
+                    .children(live(s, open, p))
+                    .child(
+                        super::controls::bare_button("leave-call", "Leave the call", TOOL, p)
+                            .help_above()
+                            .modal_exempt(pinned)
+                            .child(hung_up(20.0, p.muted).group_color(p.heading))
+                            .on_press(|s: &mut State| s.leave_voice()),
+                    ),
+            )
+            .child(
+                el().key("call-controls")
+                    .w_full()
+                    .animated_height_auto(open, SLIDE)
                     .child(
                         row()
-                            .center_y()
-                            .gap(2.0)
-                            .children(super::broadcast::buttons(s, false, pinned, p))
-                            .child(noise(suppressing, p).modal_exempt(pinned))
-                            .child(
-                                super::controls::bare_button(
-                                    "leave-call",
-                                    "Leave the call",
-                                    TOOL,
-                                    p,
-                                )
-                                .help_above()
-                                .modal_exempt(pinned)
-                                .child(hung_up(20.0, p.muted).group_color(p.heading))
-                                .on_press(|s: &mut State| s.leave_voice()),
-                            ),
+                            .w_full()
+                            .pt(6.0)
+                            .gap(6.0)
+                            .children(super::broadcast::panel_buttons(s, pinned, p))
+                            .child(noise(suppressing, p).modal_exempt(pinned)),
                     ),
             )
             .children(
@@ -351,5 +375,5 @@ pub(super) fn view(s: &State, p: &Palette) -> Option<El> {
             )
             .children(stream.as_deref().map(|name| watching(name, pinned, p)))
     };
-    Some(memo("call-strip", version, build))
+    Some(memo(STRIP, version, build))
 }

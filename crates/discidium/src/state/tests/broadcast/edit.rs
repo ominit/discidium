@@ -22,7 +22,7 @@ fn published(rt: &Runtime<State>, fps: u32) -> bool {
 fn start() -> Harness {
     let mut h = voice::in_lounge();
     h.rt.set_viewport((720.0, 480.0), 1.0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-cursor").is_some());
@@ -65,7 +65,7 @@ fn cancelling_stream_edits_releases_only_the_new_preview() {
     h.press(Key::Escape, Mods::NONE);
     assert_eq!(screen.active_count(), 1);
     assert!(published(&h.rt, 15));
-    h.click("share-settings");
+    h.click_call_button("share-settings");
     assert!(settings(&h).show_cursor);
     assert_eq!(settings(&h).quality, Quality::default());
     h.click("capture-back");
@@ -84,7 +84,7 @@ fn changing_quality_audio_and_source_keeps_the_same_stream() {
     let screen = chooser::sources();
     let _guard = screen.install();
     let mut h = start();
-    h.click("share-settings");
+    h.click_call_button("share-settings");
     h.click("capture-back");
     h.frames_until(|rt| rt.find("capture-source-1").is_some());
     h.click("capture-source-1");
@@ -104,7 +104,7 @@ fn changing_quality_audio_and_source_keeps_the_same_stream() {
     h.frames_until(|rt| published(rt, 30));
     assert!(h.state().broadcast.sharing_audio());
     assert_eq!(screen.active_count(), 1);
-    h.click("share-settings");
+    h.click_call_button("share-settings");
     assert_eq!(
         settings(&h).quality,
         Quality {
@@ -122,7 +122,7 @@ fn changing_quality_audio_and_source_keeps_the_same_stream() {
     assert_eq!(screen.started_configs(), configs);
     assert_eq!(outgoing(&h, 18), 1);
     assert_eq!(outgoing(&h, 19), 0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     assert_eq!(screen.active_count(), 0);
 }
 
@@ -133,7 +133,7 @@ fn cursor_choice_reopens_the_desktop_picker_before_broadcasting() {
         .system_picker_choice("window:1");
     let _guard = screen.install();
     let mut h = voice::in_lounge();
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-cursor").is_some());
     h.click("capture-cursor");
     h.frames_until(|rt| rt.find("capture-start").is_some());
@@ -146,7 +146,7 @@ fn cursor_choice_reopens_the_desktop_picker_before_broadcasting() {
     assert_eq!(outgoing(&h, 18), 0);
     h.click("capture-start");
     h.frames_until(|rt| published(rt, 15));
-    h.click("share-settings");
+    h.click_call_button("share-settings");
     assert!(!settings(&h).show_cursor);
     h.change(|s| s.toggle_capture(Kind::Screen));
     assert!(h.state().broadcast.chooser.is_none());

@@ -49,7 +49,7 @@ fn camera_preview_is_local_until_confirmed_and_shutdown_stops_the_device() {
     let _guard = fake.install();
     let mut h = voice::in_lounge();
     let before = outgoing(&h, 4);
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-preview").is_some());
     assert_eq!(fake.active_count(), 1);
@@ -57,7 +57,7 @@ fn camera_preview_is_local_until_confirmed_and_shutdown_stops_the_device() {
     assert!(!h.state().broadcast.active(Kind::Camera));
     h.click("capture-close");
     assert_eq!(fake.active_count(), 0);
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     h.click("capture-source-0");
     h.click("capture-start");
     assert!(h.state().broadcast.active(Kind::Camera), "{:?}", h.texts());
@@ -95,7 +95,7 @@ fn a_window_preview_never_broadcasts_on_escape_or_call_exit() {
     let _guard = fake.install();
     let mut h = voice::in_lounge();
     h.rt.set_viewport((720.0, 480.0), 1.0);
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     assert!(h.texts().contains(&"Drawing board".to_owned()));
     h.click("capture-source-0");
@@ -129,7 +129,7 @@ fn the_desktop_picker_only_starts_streaming_on_go_live() {
         .system_picker_choice("window:1");
     let _guard = fake.install();
     let mut h = voice::in_lounge();
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-start").is_some());
     assert_eq!(outgoing(&h, 18), 0);
     h.click("capture-start");
@@ -153,7 +153,7 @@ fn the_desktop_picker_only_starts_streaming_on_go_live() {
             .is_some_and(|voice| voice.video_frames(1000) > 0)
     });
     assert!(h.state().broadcast.active(Kind::Screen));
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     assert_eq!(fake.active_count(), 0);
     assert!(!h.state().broadcast.active(Kind::Screen));
     h.frames_until(|rt| {
@@ -175,11 +175,11 @@ fn a_gateway_disconnect_closes_the_camera_and_any_pending_preview() {
     let display = display().picker_kind(ScreenPickerKind::InApp);
     let _display = display.install();
     let mut h = voice::in_lounge();
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     h.click("capture-source-0");
     h.click("capture-start");
     assert!(h.state().broadcast.active(Kind::Camera));
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-preview").is_some());
@@ -201,7 +201,7 @@ fn a_denied_camera_does_not_start_video() {
         .answers(MediaPermission::Denied);
     let _guard = fake.install();
     let mut h = voice::in_lounge();
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     h.frames_until(|rt| rt.find("capture-back").is_some());
     assert!(h.rt.find("capture-start").is_none());
     assert_eq!(fake.active_count(), 0);
@@ -245,18 +245,18 @@ fn sharing_a_display_warns_before_opening_the_camera() {
     let camera = camera();
     let _camera = camera.install();
     let mut h = voice::in_lounge();
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
     h.click("capture-start");
     h.frames_until(|rt| rt.state.broadcast.active(Kind::Screen));
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     assert!(h.rt.find("capture-confirm").is_some());
     assert!(h.rt.find("capture-source-0").is_none());
     h.click("capture-cancel");
     assert_eq!(camera.active_count(), 0);
     assert_eq!(screen.active_count(), 1);
-    h.click("share-camera");
+    h.click_call_button("share-camera");
     h.click("capture-confirm");
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-preview").is_some());
@@ -270,7 +270,7 @@ fn sharing_system_audio_disables_microphone_playback_until_stopped() {
     let screen = display().picker_kind(ScreenPickerKind::InApp);
     let _guard = screen.install();
     let mut h = voice::in_lounge();
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
     h.click("share-mode-device");
@@ -296,7 +296,7 @@ fn a_microphone_test_cannot_be_sent_as_system_audio() {
     let screen = display().picker_kind(ScreenPickerKind::InApp);
     let _guard = screen.install();
     let mut h = voice::in_lounge();
-    h.click("share-screen");
+    h.click_call_button("share-screen");
     h.frames_until(|rt| rt.find("capture-source-0").is_some());
     h.click("capture-source-0");
     h.frames_until(|rt| rt.find("capture-start").is_some());

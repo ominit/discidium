@@ -12,6 +12,7 @@ mod call_screen;
 mod calls;
 mod channels;
 mod chat_images;
+mod dock;
 mod gallery;
 mod game_dock;
 mod guilds;
@@ -214,6 +215,12 @@ impl Harness {
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
         self.rt.frame(0.0);
+    }
+
+    fn click_call_button(&mut self, key: &str) {
+        self.point_at("call-line");
+        self.rt.frame(0.5);
+        self.click(key);
     }
 
     fn right_click(&mut self, key: &str) {

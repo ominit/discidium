@@ -594,7 +594,7 @@ fn controls(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette
                 .border(1.0, p.outline)
                 .child(microphone(s, Spotted::Stage, TOOL, p))
                 .child(headphones(s, Spotted::Stage, TOOL, p))
-                .children(super::broadcast::buttons(s, true, false, p)),
+                .children(super::broadcast::stage_buttons(s, p)),
         )
         .child(
             bare_button("stage-leave", "Leave the call", TOOL, p)

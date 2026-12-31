@@ -216,7 +216,7 @@ fn choosing_a_device_on_the_call_screen_keeps_the_controls() {
 }
 
 #[test]
-fn the_arrows_in_the_user_panel_open_device_menus() {
+fn right_clicking_the_microphone_or_headphones_opens_their_devices() {
     let mut h = in_server();
     h.change(|state| {
         state.voice.devices.outputs = vec![DeviceInfo {
@@ -224,18 +224,18 @@ fn the_arrows_in_the_user_panel_open_device_menus() {
             name: "Screen".to_owned(),
         }];
     });
-    h.click("choose-speakers");
+    h.right_click("toggle-headphones");
     assert!(h.rt.find("use-speakers-device-default").is_some());
     key(&mut h, Key::Escape);
     assert!(h.rt.find("device-menu").is_none());
     assert_eq!(h.state().settings.voice.output, None);
-    h.click("choose-speakers");
+    h.right_click("toggle-headphones");
     h.click("use-speakers-device-default");
     assert_eq!(h.state().settings.voice.output.as_deref(), Some("default"));
-    h.click("choose-speakers");
+    h.right_click("toggle-headphones");
     h.click("use-speakers-default");
     assert_eq!(h.state().settings.voice.output, None);
-    h.click("choose-microphone");
+    h.right_click("toggle-microphone");
     h.click("device-settings");
     let page = h.state().client().unwrap().settings;
     assert_eq!(page, Some(SettingsPage::Voice));
@@ -527,7 +527,7 @@ fn the_voice_panel_shows_the_ping_and_switches_noise_suppression() {
         })
     });
     assert!(h.state().settings.voice.noise_suppression);
-    h.click("toggle-noise-suppression");
+    h.click_call_button("toggle-noise-suppression");
     assert!(!h.state().settings.voice.noise_suppression);
 }
 
@@ -535,6 +535,8 @@ fn the_voice_panel_shows_the_ping_and_switches_noise_suppression() {
 fn the_ping_stays_visible_for_a_screenshot() {
     let mut h = in_lounge();
     h.frames_until(|rt| rt.state.call_here().unwrap().ping_ms().is_some());
+    h.point_at("call-line");
+    h.rt.frame(0.5);
     h.point_at("call-signal");
     h.frames_until(|rt| rt.find("call-ping").is_some());
     let words = words_in(&h, "call-ping");
@@ -590,7 +592,7 @@ fn call_controls_work_on_the_first_click_with_the_connection_panel_open() {
     h.click("toggle-headphones");
     assert!(h.state().settings.voice.deafened);
     assert!(open(&h));
-    h.click("toggle-noise-suppression");
+    h.click_call_button("toggle-noise-suppression");
     assert!(!h.state().settings.voice.noise_suppression);
     assert!(open(&h));
 
@@ -606,7 +608,7 @@ fn call_controls_work_on_the_first_click_with_the_connection_panel_open() {
 #[test]
 fn choosing_a_device_replaces_the_connection_panel() {
     let mut h = with_the_connection_panel_open();
-    h.click("choose-microphone");
+    h.right_click("toggle-microphone");
     h.frames_until(|rt| rt.find("device-menu").is_some());
     h.frames_until(|rt| rt.find("connection-panel").is_none());
 }
