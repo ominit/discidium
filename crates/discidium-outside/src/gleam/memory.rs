@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use camino::{Utf8Path, Utf8PathBuf};
 use gleam_core::io::memory::InMemoryFileSystem;
 use gleam_core::io::{
-    BeamCompilerIO, Command, CommandExecutor, FileSystemReader, FileSystemWriter, ReadDir, Stdio,
-    WrappedReader,
+    BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileSystemReader, FileSystemWriter,
+    ReadDir, Stdio, WrappedReader,
 };
 use gleam_core::{Error, Result};
 
@@ -25,7 +25,7 @@ impl BeamCompilerIO for Memory {
         &self,
         _out: &Utf8Path,
         _lib: &Utf8Path,
-        _modules: &HashSet<Utf8PathBuf>,
+        _modules: &HashSet<CompileUnit>,
         _stdio: Stdio,
     ) -> Result<(), Error> {
         Ok(())

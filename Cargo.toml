@@ -128,17 +128,17 @@ discidium-update = { path = "crates/discidium-update" }
 discidium-video = { path = "crates/discidium-video" }
 discidium-voice = { path = "crates/discidium-voice" }
 discidium-who-reacted = { path = "crates/discidium-who-reacted" }
-gleam-core = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89054eb2d744c33925261d1eff32e" }
-hexpm = { git = "https://github.com/gleam-lang/gleam", rev = "ed41eace2dd89054eb2d744c33925261d1eff32e" }
+gleam-core = { git = "https://github.com/gleam-lang/gleam", rev = "eafbd0bed67f9a36caf2bbfbb5798bce08d36d63" }
+hexpm = { git = "https://github.com/gleam-lang/gleam", rev = "eafbd0bed67f9a36caf2bbfbb5798bce08d36d63" }
 rune = { features = [
   "native-file-dialog",
-], git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-kit-core = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-update = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+], git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
+rune-kit-core = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
+rune-update = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "bc42c0891650adad6c108af6b4bb1a5f3f431aef" }
 
 axum = { default-features = false, features = [
   "http1",
@@ -159,7 +159,7 @@ wreq = { default-features = false, features = [
 wreq-util = { features = ["emulation-chromium-pki"], version = "0.2.1" }
 
 base64 = "0.23.1"
-camino = "1.2.5"
+camino = "1.2.6"
 cpal = "0.18.2"
 davey = "0.3.0"
 directories = "6.0.0"
@@ -173,10 +173,10 @@ flexaudio-os-linux = "0.8.2"
 flexaudio-os-windows = "0.8.2"
 form_urlencoded = "1.2.3"
 futures-util = { features = ["sink"], version = "0.3.34" }
-getrandom = { features = ["sys_rng"], version = "0.4.3" }
-http-body-util = "0.1.4"
-imbl = "7.0.2"
-jiff = "1.0.2"
+getrandom = { features = ["sys_rng"], version = "0.4.4" }
+http-body-util = "0.1.5"
+imbl = "7.1.0"
+jiff = "1.1.1"
 mime_guess = "2.0.5"
 objc2-core-graphics = { default-features = false, features = [
   "std",
@@ -200,7 +200,7 @@ rsa = "0.10.0"
 rtrb = "0.4.1"
 rust_h264 = "0.6.1"
 rustls-native-certs = "0.8.5"
-serde = { features = ["derive"], version = "1.0.229" }
+serde = { features = ["derive"], version = "1.0.230" }
 serde_json = { features = ["preserve_order", "raw_value"], version = "1.0.157" }
 sha2 = "0.11.3"
 sigstore-tuf = { default-features = false, features = [
@@ -231,16 +231,16 @@ symphonia = { default-features = false, features = [
 sys-locale = "0.3.2"
 sysinfo = { default-features = false, features = [
   "system",
-], version = "0.40.4" }
+], version = "0.40.5" }
 system-idle-time = { default-features = false, features = [
   "x11",
 ], version = "1.0.4" }
 tempfile = "3.27.0"
-thiserror = "2.0.21"
-tokio = { features = ["full"], version = "1.54.1" }
+thiserror = "2.0.24"
+tokio = { features = ["full"], version = "1.55.0" }
 tokio-tungstenite = "0.30.0"
-tracing = "0.1.44"
-tracing-subscriber = { features = ["env-filter", "fmt"], version = "0.3.23" }
+tracing = "0.1.45"
+tracing-subscriber = { features = ["env-filter", "fmt"], version = "0.3.24" }
 unicode-segmentation = "1.14.0"
 vp8-decoder = "0.1.3"
 vp8-encoder = "0.1.3"
@@ -249,10 +249,10 @@ wayland-protocols = { features = ["client", "staging"], version = "0.32.13" }
 winsafe = { features = ["user"], version = "0.0.29" }
 
 [patch.crates-io]
-btls = { git = "https://github.com/0x676e67/btls", rev = "7c07fbab70c6e9cb6dcae08c4311d2a72119f9b1" }
-btls-sys = { git = "https://github.com/0x676e67/btls", rev = "7c07fbab70c6e9cb6dcae08c4311d2a72119f9b1" }
-http2 = { git = "https://github.com/0x676e67/http2", rev = "3219d38910c22105ea7fc5464696f26589432e9c" }
-netty = { git = "https://github.com/0x676e67/netty", rev = "b5b6b5f4e4df1e25c086cd88b7d87f4b17c43826" }
-tokio-btls = { git = "https://github.com/0x676e67/btls", rev = "7c07fbab70c6e9cb6dcae08c4311d2a72119f9b1" }
-wreq = { git = "https://github.com/0x676e67/wreq", rev = "6e6a2d25a0201c5f77d190a8f86351345ac839b3" }
-wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "5bfc992988d90b4bb6299d15aa656be50e1f512a" }
+btls = { git = "https://github.com/0x676e67/btls", rev = "48b7799c7f24646e5bd7916e29b41ae056bdeb3b" }
+btls-sys = { git = "https://github.com/0x676e67/btls", rev = "48b7799c7f24646e5bd7916e29b41ae056bdeb3b" }
+http2 = { git = "https://github.com/0x676e67/http2", rev = "41b40bb992b89e27094aece8c916a18edbf97a0e" }
+netty = { git = "https://github.com/0x676e67/netty", rev = "3bd3cc379e22f8d629f22fbb6b8473cbbecb6884" }
+tokio-btls = { git = "https://github.com/0x676e67/btls", rev = "48b7799c7f24646e5bd7916e29b41ae056bdeb3b" }
+wreq = { git = "https://github.com/0x676e67/wreq", rev = "6d2ea5cf3d67948c753f4e1587c3dd5380956ffd" }
+wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "841010733d62ca064b256518385d93e44e4f1ade" }

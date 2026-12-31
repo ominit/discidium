@@ -88,7 +88,7 @@ impl Compiler {
                 }
             }
         }
-        let any = Requirement::hex(">= 0.0.0").map_err(|error| error.pretty_string())?;
+        let any = Requirement::hex(">= 0.0.0").map_err(|error| error.summarise().to_string())?;
         let config = PackageConfig {
             name: package.into(),
             version: Version::new(1, 0, 0),

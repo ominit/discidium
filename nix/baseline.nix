@@ -9,14 +9,10 @@
       enable = true;
       dynamicDerivations.enable = true;
       deny.settings = {
-        advisories.ignore = [
+        licenses.exceptions = [
           {
-            id = "RUSTSEC-2026-0387";
-            reason = "Only gleam-core's age dependency still uses p256 0.13. Discidium compiles Gleam plugins without calling Gleam's encryption helpers.";
-          }
-          {
-            id = "RUSTSEC-2026-0620";
-            reason = "Only gleam-core's age dependency still uses curve25519-dalek 4. Discidium compiles Gleam plugins without calling Gleam's encryption helpers.";
+            crate = "webpki-root-certs";
+            allow = ["CDLA-Permissive-2.0"];
           }
         ];
         licenses.allow = [
