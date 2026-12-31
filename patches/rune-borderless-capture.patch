@@ -1,0 +1,204 @@
+diff --git a/crates/rune-media-av/src/screen/windows/border.rs b/crates/rune-media-av/src/screen/windows/border.rs
+new file mode 100644
+index 000000000..2bf9936fd
+--- /dev/null
++++ b/crates/rune-media-av/src/screen/windows/border.rs
+@@ -0,0 +1,62 @@
++//! Turns off the coloured border Windows draws around a captured window or display.
++
++#![allow(unsafe_code)]
++
++use super::winrt::{
++    CLASS_GRAPHICS_CAPTURE_ACCESS, IAsyncInfo, IGraphicsCaptureAccessStatics,
++    IGraphicsCaptureSession, IGraphicsCaptureSession3, take_out_ptr,
++};
++use crate::win_com::{ComPtr, ComResult};
++use core::ptr;
++use rune_core::com::IInspectable;
++use rune_core::com::winrt::ro_get_activation_factory;
++use std::time::Duration;
++
++/// `GraphicsCaptureAccessKind::Borderless`.
++const ACCESS_KIND_BORDERLESS: i32 = 0;
++
++/// `AsyncStatus::Started`.
++const ASYNC_STATUS_STARTED: i32 = 0;
++
++/// Longest wait for the access answer. Windows may be showing a consent prompt, and this has to
++/// leave most of `STARTUP_TIMEOUT` for the rest of the capture setup.
++const ACCESS_TIMEOUT: Duration = Duration::from_millis(500);
++const ACCESS_POLL_INTERVAL: Duration = Duration::from_millis(5);
++
++/// Asks Windows not to draw the capture border. Every failure leaves the border on.
++pub(super) fn disable_border(session: &ComPtr<IGraphicsCaptureSession>) {
++    let Ok(session3) = session.cast::<IGraphicsCaptureSession3>() else {
++        return;
++    };
++    // The answer doesn't gate the setter: Windows ignores the setter itself when access is denied.
++    let _access = request_borderless_access();
++    // SAFETY: `session3` is a live `IGraphicsCaptureSession3`.
++    let _hr = unsafe { (session3.vtbl().put_IsBorderRequired)(session3.as_raw(), 0) };
++}
++
++/// Requests borderless access and waits up to [`ACCESS_TIMEOUT`] for the answer. A request that
++/// outlives the wait isn't cancelled, so an open consent prompt stays up for later captures.
++fn request_borderless_access() -> ComResult<()> {
++    let statics: ComPtr<IGraphicsCaptureAccessStatics> =
++        ro_get_activation_factory(CLASS_GRAPHICS_CAPTURE_ACCESS)?;
++    let mut raw = ptr::null_mut();
++    // SAFETY: `statics` is live and `raw` receives an owned `IAsyncOperation` on success.
++    let hr = unsafe {
++        (statics.vtbl().RequestAccessAsync)(statics.as_raw(), ACCESS_KIND_BORDERLESS, &mut raw)
++    };
++    // SAFETY: `raw` is an owned `IAsyncOperation`, which derives from `IInspectable`, on success.
++    let operation: ComPtr<IInspectable> = unsafe { take_out_ptr(hr, raw) }?;
++    let info = operation.cast::<IAsyncInfo>()?;
++    let started = rune_core::time::now();
++    loop {
++        let mut status = ASYNC_STATUS_STARTED;
++        // SAFETY: `info` is live and `status` is a valid writable `AsyncStatus`.
++        unsafe { (info.vtbl().get_Status)(info.as_raw(), &mut status) }.ok()?;
++        if status != ASYNC_STATUS_STARTED
++            || rune_core::time::now().saturating_duration_since(started) >= ACCESS_TIMEOUT
++        {
++            return Ok(());
++        }
++        std::thread::sleep(ACCESS_POLL_INTERVAL);
++    }
++}
+diff --git a/crates/rune-media-av/src/screen/windows/mod.rs b/crates/rune-media-av/src/screen/windows/mod.rs
+index 94e2e8968..bc1ef7b57 100644
+--- a/crates/rune-media-av/src/screen/windows/mod.rs
++++ b/crates/rune-media-av/src/screen/windows/mod.rs
+@@ -36,6 +36,8 @@ use super::{
+ use crate::frame::plane_pool::{FramePoolKey, PlaneBufferPool, PooledByteFrame};
+ use crate::native_surface::{ByteFrame, ColorInfo, Format};
+ 
++#[cfg(all(target_os = "windows", feature = "windows-media"))]
++mod border;
+ #[cfg(all(target_os = "windows", feature = "windows-media"))]
+ mod d3d11;
+ #[cfg(all(target_os = "windows", feature = "windows-media"))]
+diff --git a/crates/rune-media-av/src/screen/windows/wgc.rs b/crates/rune-media-av/src/screen/windows/wgc.rs
+index 05b0cb3cb..552fc5ae1 100644
+--- a/crates/rune-media-av/src/screen/windows/wgc.rs
++++ b/crates/rune-media-av/src/screen/windows/wgc.rs
+@@ -11,6 +11,7 @@
+ use super::super::{
+     ActiveBackend, CaptureState, ScreenCaptureConfig, ScreenCaptureError, ScreenTarget,
+ };
++use super::border::disable_border;
+ use super::d3d11::{CaptureDevice, FrameSink, create_capture_d3d11, device_is_removed};
+ use super::enumerate::{find_monitor, find_window};
+ use super::winrt::{
+@@ -297,6 +298,7 @@ fn setup_capture(
+     let session = winrt::frame_pool_create_session(&session_guard.frame_pool, &session_guard.item)
+         .map_err(|hr| map_wgc_error("create GraphicsCaptureSession", hr))?;
+     winrt::session_configure(&session, config.show_cursor, (min_interval_ns / 100) as i64);
++    disable_border(&session);
+     if let Err(hr) = winrt::session_start(&session) {
+         winrt::close_closable(&session);
+         return Err(map_wgc_error("start Windows Graphics Capture", hr));
+diff --git a/crates/rune-media-av/src/screen/windows/winrt.rs b/crates/rune-media-av/src/screen/windows/winrt.rs
+index 3e5d12875..ce112b104 100644
+--- a/crates/rune-media-av/src/screen/windows/winrt.rs
++++ b/crates/rune-media-av/src/screen/windows/winrt.rs
+@@ -37,6 +37,8 @@ pub(super) const CLASS_DIRECT3D11_CAPTURE_FRAME_POOL: &str =
+     "Windows.Graphics.Capture.Direct3D11CaptureFramePool";
+ pub(super) const CLASS_GRAPHICS_CAPTURE_SESSION: &str =
+     "Windows.Graphics.Capture.GraphicsCaptureSession";
++pub(super) const CLASS_GRAPHICS_CAPTURE_ACCESS: &str =
++    "Windows.Graphics.Capture.GraphicsCaptureAccess";
+ 
+ /// Parameterized `ITypedEventHandler<Direct3D11CaptureFramePool*, IInspectable*>`.
+ pub(super) const IID_HANDLER_FRAME_ARRIVED: Guid =
+@@ -118,7 +120,10 @@ pub(super) fn direct3d_device_from_dxgi(dxgi: &IDXGIDevice) -> ComResult<ComPtr<
+ /// # Safety
+ /// When `hr.is_ok()` and `raw` is non-null, `raw` must be an owned COM interface pointer matching
+ /// `I::Vtbl`.
+-unsafe fn take_out_ptr<I: ComInterface>(hr: HResult, raw: *mut c_void) -> ComResult<ComPtr<I>> {
++pub(super) unsafe fn take_out_ptr<I: ComInterface>(
++    hr: HResult,
++    raw: *mut c_void,
++) -> ComResult<ComPtr<I>> {
+     hr.ok()?;
+     // SAFETY: Forwarded from caller.
+     unsafe { ComPtr::from_raw(raw) }.ok_or(HResult::E_POINTER)
+@@ -376,6 +381,64 @@ unsafe impl ComInterface for IGraphicsCaptureSession2 {
+     const IID: Guid = Guid::from_u128(0x2c39ae40_7d2e_5044_804e_8b6799d4cf9e);
+ }
+ 
++#[repr(C)]
++#[allow(non_snake_case, dead_code)]
++pub(super) struct IGraphicsCaptureSession3Vtbl {
++    pub(super) base: IInspectableVtbl,
++    pub(super) get_IsBorderRequired:
++        unsafe extern "system" fn(this: *mut c_void, value: *mut u8) -> HResult,
++    pub(super) put_IsBorderRequired:
++        unsafe extern "system" fn(this: *mut c_void, value: u8) -> HResult,
++}
++
++pub(super) struct IGraphicsCaptureSession3;
++
++// SAFETY: Matches `Windows.Graphics.Capture.IGraphicsCaptureSession3` (build 20348+).
++unsafe impl ComInterface for IGraphicsCaptureSession3 {
++    type Vtbl = IGraphicsCaptureSession3Vtbl;
++    const IID: Guid = Guid::from_u128(0xf2cdd966_22ae_5ea1_9596_3a289344c3be);
++}
++
++#[repr(C)]
++#[allow(non_snake_case, dead_code)]
++pub(super) struct IGraphicsCaptureAccessStaticsVtbl {
++    pub(super) base: IInspectableVtbl,
++    pub(super) RequestAccessAsync: unsafe extern "system" fn(
++        this: *mut c_void,
++        request: i32,
++        operation: *mut *mut c_void,
++    ) -> HResult,
++}
++
++pub(super) struct IGraphicsCaptureAccessStatics;
++
++// SAFETY: Matches `Windows.Graphics.Capture.IGraphicsCaptureAccessStatics` (build 20348+).
++unsafe impl ComInterface for IGraphicsCaptureAccessStatics {
++    type Vtbl = IGraphicsCaptureAccessStaticsVtbl;
++    const IID: Guid = Guid::from_u128(0x743ed370_06ec_5040_a58a_901f0f757095);
++}
++
++#[repr(C)]
++#[allow(non_snake_case, dead_code)]
++pub(super) struct IAsyncInfoVtbl {
++    pub(super) base: IInspectableVtbl,
++    pub(super) get_Id: unsafe extern "system" fn(this: *mut c_void, id: *mut u32) -> HResult,
++    pub(super) get_Status:
++        unsafe extern "system" fn(this: *mut c_void, status: *mut i32) -> HResult,
++    pub(super) get_ErrorCode:
++        unsafe extern "system" fn(this: *mut c_void, error: *mut HResult) -> HResult,
++    pub(super) Cancel: unsafe extern "system" fn(this: *mut c_void) -> HResult,
++    pub(super) Close: unsafe extern "system" fn(this: *mut c_void) -> HResult,
++}
++
++pub(super) struct IAsyncInfo;
++
++// SAFETY: Matches `Windows.Foundation.IAsyncInfo`.
++unsafe impl ComInterface for IAsyncInfo {
++    type Vtbl = IAsyncInfoVtbl;
++    const IID: Guid = Guid::from_u128(0x00000036_0000_0000_c000_000000000046);
++}
++
+ #[repr(C)]
+ #[allow(non_snake_case, dead_code)]
+ pub(super) struct IGraphicsCaptureSession5Vtbl {
+@@ -427,6 +490,12 @@ const _: () = {
+     assert!(size_of::<IGraphicsCaptureSessionVtbl>() == 7 * PTR);
+     assert!(size_of::<IGraphicsCaptureSession2Vtbl>() == 8 * PTR);
+     assert!(offset_of!(IGraphicsCaptureSession2Vtbl, put_IsCursorCaptureEnabled) == 7 * PTR);
++    assert!(size_of::<IGraphicsCaptureSession3Vtbl>() == 8 * PTR);
++    assert!(offset_of!(IGraphicsCaptureSession3Vtbl, put_IsBorderRequired) == 7 * PTR);
++    assert!(size_of::<IGraphicsCaptureAccessStaticsVtbl>() == 7 * PTR);
++    assert!(offset_of!(IGraphicsCaptureAccessStaticsVtbl, RequestAccessAsync) == 6 * PTR);
++    assert!(size_of::<IAsyncInfoVtbl>() == 11 * PTR);
++    assert!(offset_of!(IAsyncInfoVtbl, get_Status) == 7 * PTR);
+     assert!(size_of::<IGraphicsCaptureSession5Vtbl>() == 8 * PTR);
+     assert!(offset_of!(IGraphicsCaptureSession5Vtbl, put_MinUpdateInterval) == 7 * PTR);
+ };

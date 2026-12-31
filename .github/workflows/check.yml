@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_FILES: crates Cargo.toml Cargo.lock rust-toolchain.toml .cargo :(exclude)crates/discidium-perf :(exclude,glob)crates/**/tests.rs :(exclude,glob)crates/**/tests/**
+  APP_FILES: crates patches Cargo.toml Cargo.lock rust-toolchain.toml .cargo :(exclude)crates/discidium-perf :(exclude,glob)crates/**/tests.rs :(exclude,glob)crates/**/tests/**
   CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
 concurrency:
   group: check-${{ github.ref }}
@@ -39,7 +39,12 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
         with:
           cache-directories: '!~/.cargo/git'
+          key: ${{ hashFiles('patches/*.patch') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Patch Rune's screen capture
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash patches/apply.sh
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libpipewire-0.3-dev libclang-dev
       - shell: bash
@@ -132,7 +137,10 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
         with:
           cache-directories: '!~/.cargo/git'
-          key: ${{ matrix.name }}
+          key: ${{ matrix.name }}-${{ hashFiles('patches/*.patch') }}
+      - name: Patch Rune's screen capture
+        if: runner.os == 'Windows'
+        run: bash patches/apply.sh
       - if: runner.os == 'Linux'
         env:
           SPA_SHA256: 6c99d162e23e13cacf8bc3edc312c60545281078398e52e34dc5ebb4209649dc
