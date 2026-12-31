@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::stage::Showing;
+use crate::state::stage::{BOTTOM, GAP, Showing};
 
 const ME: UserId = UserId::new(1000);
 const GRACE: UserId = UserId::new(1002);
@@ -86,6 +86,73 @@ fn my_screen_is_on_stage_without_a_voice_state_echo() {
     assert!(h.state().picture(Feed::Stream(ME)).is_none());
     assert_eq!(screen.active_count(), 0);
     assert_eq!(outgoing(&h, 20), 0);
+}
+
+#[test]
+fn the_live_caption_moves_from_the_tile_edge_to_the_picture_when_enlarged() {
+    let screen = screen();
+    let _guard = screen.install();
+    let mut h = voice::in_lounge();
+    h.click("share-screen");
+    h.frames_until(|rt| rt.find("capture-start").is_some());
+    h.click("capture-start");
+    screen.push_test_frame(90, 160).unwrap();
+    h.point_at("tile-stream-1000");
+    let live_caption = |rt: &mut Runtime<State>| {
+        rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.path.contains("name-stream-1000/")
+                && element.text.as_deref() == Some("LIVE")
+        })
+    };
+    h.frames_until(live_caption);
+    let [x, y, width, height] = area(&h, "tile-stream-1000").unwrap();
+    let [left, top, _, h_name] = area(&h, "name-stream-1000").unwrap();
+    assert!(width > height * 9.0 / 16.0);
+    assert!((left - x - GAP).abs() <= 1.0);
+    assert!((top + h_name + GAP - y - height).abs() <= 1.0);
+    h.click("name-stream-1000");
+    h.frames_until(|rt| rt.find("profile").is_some());
+    assert!(h.state().viewer.focused.is_none());
+    h.press(Key::Escape, Mods::NONE);
+
+    h.click("tile-stream-1000");
+    h.frames_until(live_caption);
+    let [x, y, width, height] = area(&h, "tile-stream-1000").unwrap();
+    let [left, top, w, h_name] = area(&h, "name-stream-1000").unwrap();
+    let picture = height * 9.0 / 16.0;
+    assert!(width > picture);
+    assert!((left - x - (width - picture) / 2.0 - GAP).abs() <= 1.0);
+    assert!(left + w <= x + (width + picture) / 2.0);
+    assert!((top + h_name + GAP - y - height).abs() <= 1.0);
+
+    screen.push_test_frame(320, 80).unwrap();
+    h.click("full-screen-stream-1000");
+    h.frames_until(|rt| rt.find("full-screen").is_some());
+    let [x, y, width, height] = area(&h, "tile-stream-1000").unwrap();
+    let [left, top, _, h_name] = area(&h, "name-stream-1000").unwrap();
+    let bar = (height - width / 4.0) / 2.0;
+    assert!(bar > BOTTOM);
+    assert!((left - x - GAP).abs() <= 1.0);
+    assert!((top + h_name + GAP - y - height + bar).abs() <= 1.0);
+}
+
+#[test]
+fn a_full_screen_camera_name_clears_the_controls_inside_the_picture() {
+    let camera = camera();
+    let _guard = camera.install();
+    let mut h = voice::in_lounge();
+    h.click("share-camera");
+    h.click("capture-source-0");
+    h.click("capture-start");
+    camera.push_test_frame(96, 96).unwrap();
+    h.click("full-screen-camera-1000");
+    h.frames_until(|rt| rt.find("full-screen").is_some());
+    let [x, y, width, height] = area(&h, "tile-camera-1000").unwrap();
+    let [left, top, _, h_name] = area(&h, "name-camera-1000").unwrap();
+    assert!(width > height);
+    assert!((left - x - (width - height) / 2.0 - GAP).abs() <= 1.0);
+    assert!((top + h_name + BOTTOM - y - height).abs() <= 1.0);
 }
 
 #[test]

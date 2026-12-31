@@ -97,6 +97,55 @@ fn point_at_stage(h: &mut Harness, off: f32) {
 }
 
 #[test]
+fn stage_controls_line_up_and_only_show_a_background_on_hover() {
+    let display = super::broadcast::display()
+        .picker_kind(rune::ScreenPickerKind::SystemOwned)
+        .system_picker_choice("window:1");
+    let _guard = display.install();
+    let mut h = in_lounge();
+    h.click("stage-screen");
+    h.frames_until(|rt| rt.find("capture-start").is_some());
+    h.click("capture-start");
+    point_at_stage(&mut h, 0.0);
+    rest(&mut h, 1);
+
+    let center = h.place("stage-controls").1;
+    let elements = h.rt.elements();
+    for key in [
+        "stage-microphone",
+        "stage-choose-microphone",
+        "stage-headphones",
+        "stage-choose-speakers",
+        "stage-camera",
+        "stage-screen",
+    ] {
+        let button = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap();
+        let icon = elements
+            .iter()
+            .find(|e| e.role == "icon" && e.path.starts_with(&button.path))
+            .unwrap();
+        assert_eq!(button.effective_fill, None, "{key}");
+        assert_eq!(h.place(key).1, center, "{key}");
+        let [_, y, _, height] = icon.rect;
+        assert_eq!(y + height / 2.0, center, "{key} icon");
+        if key == "stage-screen" {
+            assert_eq!(icon.text_color, Some(crate::view::palette().online_text));
+        }
+    }
+
+    for key in ["stage-camera", "stage-screen"] {
+        h.point_at(key);
+        h.rt.frame(0.5);
+        assert!(h.rt.elements().iter().any(|e| {
+            !e.exiting && e.key.as_deref() == Some(key) && e.effective_fill.is_some()
+        }));
+    }
+}
+
+#[test]
 fn the_controls_fade_when_the_pointer_rests_and_only_muted_icons_stay() {
     let mut h = in_lounge();
     point_at_stage(&mut h, 0.0);

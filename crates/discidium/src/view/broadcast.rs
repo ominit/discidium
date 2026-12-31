@@ -39,7 +39,7 @@ pub(super) fn buttons(s: &State, stage: bool, pinned: bool, p: &Palette) -> Opti
     }
     let size = if stage { 36.0 } else { 30.0 };
     let prefix = if stage { "stage" } else { "share" };
-    let mut buttons = row().gap(if stage { 4.0 } else { 2.0 });
+    let mut buttons = row().center_y().gap(if stage { 4.0 } else { 2.0 });
     for kind in [Kind::Camera, Kind::Screen] {
         let active = s.broadcast.active(kind);
         let (name, glyph, title) = details(kind, active);
@@ -52,13 +52,25 @@ pub(super) fn buttons(s: &State, stage: bool, pinned: bool, p: &Palette) -> Opti
                     .group_color(if active { p.online_text } else { p.heading }),
             )
             .on_press(move |s: &mut State| s.toggle_capture(kind));
-        buttons = buttons.child(if active {
+        buttons = buttons.child(if active && !stage {
             button.fill(p.online.alpha(0.2)).hover(p.online.alpha(0.34))
-        } else if stage {
-            button.fill(p.hover).hover(p.selected)
         } else {
             button
         });
+        if active && kind == Kind::Screen {
+            buttons = buttons.child(
+                bare_button(format!("{prefix}-settings"), "Stream settings", size, p)
+                    .w(18.0)
+                    .help_above()
+                    .modal_exempt(pinned)
+                    .on_press(State::edit_share)
+                    .child(
+                        icon(&icons::CHEVRON_DOWN, 14.0)
+                            .color(p.muted)
+                            .group_color(p.heading),
+                    ),
+            );
+        }
     }
     Some(buttons)
 }
@@ -68,15 +80,16 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
     let short = height < 600.0;
     let screen = chooser.kind == Kind::Screen;
     let visible_to_stream = !screen && s.broadcast.active(Kind::Screen);
-    let kind = chooser.kind;
-    let title = if screen {
+    let title = if chooser.editing {
+        "Stream settings"
+    } else if screen {
         "Share your screen"
     } else {
         "Turn on your camera"
     };
     let mut card = col()
         .w(match (&chooser.picker, screen) {
-            (Picker::Preview { .. }, true) => 652.0,
+            (Picker::Preview(_), true) => 652.0,
             (_, true) => 612.0,
             _ => 496.0,
         })
@@ -106,8 +119,16 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
         })
         .scroll(ScrollSpec::default());
     let again = || {
-        text_button("capture-back", "Choose again", p)
-            .on_press(move |s: &mut State| s.toggle_capture(kind))
+        text_button(
+            "capture-back",
+            if chooser.editing {
+                "Change source"
+            } else {
+                "Choose again"
+            },
+            p,
+        )
+        .on_press(State::choose_again)
     };
     let mut footer = row()
         .w_full()
@@ -187,18 +208,14 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
                 );
             }
         }
-        Picker::Preview {
-            capture,
-            size,
-            source,
-            label,
-        } => {
+        Picker::Preview(selected) => {
+            let size = selected.size;
             let ready = size.is_some();
             let preview = el()
                 .key("capture-preview")
                 .center()
                 .clip_rounded(8.0)
-                .native_surface(capture.surface(), SurfaceFit::Fit)
+                .native_surface(selected.capture.surface(), SurfaceFit::Fit)
                 .children((!ready).then(|| spinner(22.0, p)));
             let preview = if screen {
                 let height = if short { 134.0 } else { 169.0 };
@@ -211,14 +228,14 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
             } else {
                 preview.w_full().h(164.0).fill(Color::BLACK)
             };
-            let label = text(label.as_str())
+            let label = text(selected.label.as_str())
                 .key("capture-label")
                 .font(SMALL_STRONG)
                 .color(p.heading)
                 .truncate_middle()
-                .help_when_truncated(label.clone());
+                .help_when_truncated(selected.label.clone());
             if screen {
-                let badge = match source {
+                let badge = match selected.source {
                     Some(rune::ScreenSourceKind::Display) => icon(&icons::DESKTOP, 20.0)
                         .key("capture-display-icon")
                         .color(p.muted),
@@ -238,7 +255,18 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
                     .gap(8.0)
                     .center_y()
                     .child(badge)
-                    .child(label.font(crate::palette::ENTRY).shrink().min_w(0.0));
+                    .child(
+                        label
+                            .font(crate::palette::ENTRY)
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0),
+                    )
+                    .child(screen::cursor(
+                        chooser.show_cursor,
+                        selected.source.is_none(),
+                        p,
+                    ));
                 let audio = if s.voice.testing {
                     note("Stop the microphone test to include system audio.", p)
                 } else {
@@ -270,16 +298,19 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
                 ));
             }
             let can_start = ready && chooser.audio_ready();
-            footer = footer.child(again()).child(
-                button(
-                    "capture-start",
-                    if screen { "Go live" } else { "Turn on camera" },
-                    Tone::Primary,
-                    p,
-                )
-                .on_press(State::start_sharing)
-                .disabled(!can_start)
-                .opacity(if can_start { 1.0 } else { 0.5 }),
+            let action = if chooser.editing {
+                "Save changes"
+            } else if screen {
+                "Go live"
+            } else {
+                "Turn on camera"
+            };
+            footer = footer.child(again());
+            footer = footer.child(
+                button("capture-start", action, Tone::Primary, p)
+                    .on_press(State::start_sharing)
+                    .disabled(!can_start)
+                    .opacity(if can_start { 1.0 } else { 0.5 }),
             );
         }
     }
@@ -289,7 +320,7 @@ pub(super) fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
     }
     let key = match chooser.picker {
         Picker::List(_) => "capture-picker",
-        Picker::Preview { .. } => "capture-setup",
+        Picker::Preview(_) => "capture-setup",
         Picker::Loading(_) | Picker::Warning | Picker::Problem(_) => "capture-dialog",
     };
     Some(dialog(key, title, p, State::cancel_capture_preview, card))

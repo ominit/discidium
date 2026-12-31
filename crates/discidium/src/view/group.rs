@@ -1,8 +1,7 @@
 use discidium_core::model::RelationshipKind;
-use rune::{Color, Cursor, El, ScrollSpec, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Cursor, El, ScrollSpec, TextEdit, col, row, text, text_input};
 
-use super::controls::{Face, Tone, button, dialog, face, note};
-use crate::icons;
+use super::controls::{Face, Tone, button, checkbox, dialog, face, note};
 use crate::images::Images;
 use crate::palette::{BODY, BODY_STRONG, Palette, SMALL, TITLE};
 use crate::snapshot::FriendItem;
@@ -53,14 +52,7 @@ pub(super) fn person(friend: &FriendItem, chosen: bool, images: &Images, p: &Pal
                 .shrink()
                 .min_w(0.0),
         )
-        .child(
-            el().size(20.0, 20.0)
-                .radius(5.0)
-                .center()
-                .fill(if chosen { p.accent } else { Color::TRANSPARENT })
-                .border(1.0, if chosen { p.accent } else { p.faint })
-                .children(chosen.then(|| icon(&icons::CHECK, 14.0).color(Color::WHITE))),
-        )
+        .child(checkbox(chosen, 20.0, p))
 }
 
 pub(super) fn search_field(query: &TextEdit, key: &'static str, p: &Palette) -> El {

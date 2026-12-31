@@ -212,6 +212,19 @@ pub(super) fn face(face: &Face<'_>, size: f32, ring: Color, p: &Palette) -> El {
         .child(status_dot(status, dot, ring, p).absolute(size - dot - 3.0, size - dot - 3.0))
 }
 
+pub(super) fn checkbox(checked: bool, size: f32, p: &Palette) -> El {
+    el().size(size, size)
+        .radius(size / 4.0)
+        .center()
+        .fill(if checked {
+            p.accent
+        } else {
+            Color::TRANSPARENT
+        })
+        .border(1.0, if checked { p.accent } else { p.faint })
+        .children(checked.then(|| icon(&icons::CHECK, size - 6.0).color(Color::WHITE)))
+}
+
 pub(super) fn switch<S: 'static>(
     key: &str,
     label: &str,

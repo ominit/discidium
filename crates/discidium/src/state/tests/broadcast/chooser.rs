@@ -370,6 +370,12 @@ fn stream_audio_is_inline_with_quality_and_only_selected_requires_an_app() {
     h.click("capture-start");
     assert_eq!(mode(&h), AudioMode::Include);
     assert_eq!(outgoing(&h, 18), 0);
+    let self_y = area(&h, "share-app-self").unwrap()[1];
+    assert!(area(&h, "share-app-10").unwrap()[1] < self_y);
+    assert!(self_y < area(&h, "share-app-20").unwrap()[1]);
+    assert!(h.rt.elements().iter().any(|item| {
+        item.key.as_deref() == Some("share-app-self") && item.path.contains("share-audio-list/")
+    }));
     let ready = |h: &Harness| h.state().broadcast.chooser.as_ref().unwrap().audio_ready();
     h.click("share-app-self");
     assert!(ready(&h));

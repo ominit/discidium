@@ -25,13 +25,7 @@ pub(super) fn controls(chooser: &Chooser, p: &Palette, short: bool) -> El {
                 p,
             ))
             .child(choices(outputs, p, short)),
-        AudioMode::Include | AudioMode::Exclude => panel
-            .child(choices(outputs, p, short))
-            .child(
-                sound_row("share-app-self", "Discidium", outputs.media, p)
-                    .help("Share audio files and voice messages you play, without call audio or notifications.")
-                    .on_press(|s: &mut State| s.edit_stream_audio(|outputs| outputs.media = !outputs.media)),
-            ),
+        AudioMode::Include | AudioMode::Exclude => panel.child(choices(outputs, p, short)),
     }
 }
 
@@ -152,16 +146,40 @@ fn app_row(app: &App, outputs: &Outputs, p: &Palette) -> El {
         })
 }
 
+fn app_list(mut list: El, outputs: &Outputs, p: &Palette) -> El {
+    let media = sound_row("share-app-self", "Discidium", outputs.media, p)
+        .help("Share audio files and voice messages you play, without call audio or notifications.")
+        .on_press(|s: &mut State| s.edit_stream_audio(|outputs| outputs.media = !outputs.media));
+    if let Some(error) = &outputs.error {
+        return list.child(note(error, p)).child(media);
+    }
+    if !outputs.loading() && outputs.apps.is_empty() {
+        list = list.child(note("No apps are playing audio.", p));
+    }
+    let index = outputs.apps.partition_point(|app| {
+        app.name
+            .chars()
+            .flat_map(char::to_lowercase)
+            .lt("discidium".chars())
+    });
+    let (before, after) = outputs.apps.split_at(index);
+    let row = |app: &App| app_row(app, outputs, p);
+    list.children(before.iter().map(row))
+        .child(media)
+        .children(after.iter().map(row))
+}
+
 fn choices(outputs: &Outputs, p: &Palette, short: bool) -> El {
+    let height = if short { 176.0 } else { 214.0 };
     let mut list = col()
         .key("share-audio-list")
         .w_full()
         .gap(2.0)
-        .max_h(if short { 176.0 } else { 214.0 })
         .scroll(ScrollSpec::default());
 
     if outputs.mode == AudioMode::Device {
         list = list
+            .max_h(height)
             .child(
                 radio(
                     "share-output-default",
@@ -183,13 +201,8 @@ fn choices(outputs: &Outputs, p: &Palette, short: bool) -> El {
                         s.edit_stream_audio(|outputs| outputs.device = Some(device.clone()))
                     })
             }));
-    } else if let Some(error) = &outputs.error {
-        return note(error, p);
     } else {
-        list = list.children(outputs.apps.iter().map(|app| app_row(app, outputs, p)));
-        if !outputs.loading() && outputs.apps.is_empty() {
-            list = list.child(note("No apps are playing audio.", p));
-        }
+        list = app_list(list.max_h(height + 44.0), outputs, p);
     }
     with_scroll_bar(
         list.children(outputs.loading().then(|| spinner(18.0, p))),

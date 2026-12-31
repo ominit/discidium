@@ -91,13 +91,18 @@ impl Wall {
         let lit = Arc::<AtomicBool>::default();
         let (canvas, light, news) = (surface.clone(), Arc::clone(&lit), Arc::clone(&self.news));
         let mut number = 0;
+        let mut dimensions = None;
+        let wake = Arc::clone(wake);
         let player = Player::start(
             move |picture| {
-                if !light.swap(true, Ordering::Relaxed) {
-                    news.fetch_add(1, Ordering::Relaxed);
-                }
+                let size = (picture.width, picture.height, picture.turn);
                 number += 1;
                 hang(&canvas, picture, number);
+                if dimensions.replace(size) != Some(size) {
+                    light.store(true, Ordering::Relaxed);
+                    news.fetch_add(1, Ordering::Relaxed);
+                    wake();
+                }
             },
             session.feed_refresher(feed),
         )?;

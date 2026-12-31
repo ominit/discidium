@@ -36,10 +36,8 @@ impl Streams {
         *Shared::lock(&self.refusal) = reason.map(str::to_owned);
     }
 
-    pub fn published_frames(&self, user: u64) -> usize {
-        self.publisher
-            .get()
-            .map_or(0, |voice| voice.video_frames(user))
+    pub fn publisher(&self) -> Option<&FakeVoice> {
+        self.publisher.get()
     }
 
     pub async fn create(&self, user: &Value, data: &Value) -> Vec<Value> {

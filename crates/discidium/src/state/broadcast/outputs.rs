@@ -53,6 +53,40 @@ struct Inventory {
     devices: Vec<AudioOutputDevice>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Routing {
+    pub playback: Option<Playback>,
+    pub media: bool,
+}
+
+impl Routing {
+    pub fn edit(&self) -> Outputs {
+        let mut outputs = Outputs {
+            media: self.media,
+            ..Outputs::default()
+        };
+        outputs.mode = match &self.playback {
+            None => AudioMode::Off,
+            Some(Playback::Default) => AudioMode::Device,
+            Some(Playback::Device(device)) => {
+                outputs.device = Some(device.clone());
+                AudioMode::Device
+            }
+            Some(Playback::Include(apps)) => {
+                outputs.selected.clone_from(apps);
+                AudioMode::Include
+            }
+            Some(Playback::Exclude(apps)) => {
+                outputs.selected.clone_from(apps);
+                AudioMode::Exclude
+            }
+        };
+        outputs.apps.clone_from(&outputs.selected);
+        outputs.devices.extend(outputs.device.clone());
+        outputs
+    }
+}
+
 #[derive(Default)]
 pub struct Outputs {
     pub mode: AudioMode,
@@ -123,6 +157,7 @@ impl Outputs {
                         apps.insert(0, known.clone());
                     }
                 }
+                apps.sort_by_cached_key(|app| (app.name.to_lowercase(), app.pid));
                 self.apps = apps;
             }
             Err(error) => self.error = Some(error),
@@ -138,12 +173,16 @@ impl Outputs {
         }
     }
 
-    pub(super) fn playback(self) -> Option<Playback> {
-        match self.mode {
+    pub(super) fn routing(self) -> Routing {
+        let playback = match self.mode {
             AudioMode::Off => None,
             AudioMode::Include => Some(Playback::Include(self.selected)),
             AudioMode::Exclude => Some(Playback::Exclude(self.selected)),
             AudioMode::Device => Some(self.device.map_or(Playback::Default, Playback::Device)),
+        };
+        Routing {
+            playback,
+            media: self.media,
         }
     }
 }

@@ -54,7 +54,7 @@ fn render_demo_screens() {
                 threads::preview(h);
                 h.rt.frame(0.3);
             }
-            if name == "own-stream" {
+            if matches!(name, "own-stream" | "focused-stream") {
                 h.point_at("tile-stream-1000");
                 h.rt.frame(0.25);
             }
@@ -265,6 +265,13 @@ fn render_demo_screens() {
             .is_some_and(|stream| stream.stage == discidium_core::StreamStage::Live)
     });
     draw(&mut h, "own-stream");
+    h.click("tile-stream-1000");
+    draw(&mut h, "focused-stream");
+    h.click("share-settings");
+    h.frames_until(|rt| rt.find("capture-cursor").is_some());
+    broadcast::chooser::audio_list(&mut h);
+    draw(&mut h, "stream-settings");
+    h.click("capture-close");
     h.click("share-camera");
     draw(&mut h, "camera-warning");
     drop(h);

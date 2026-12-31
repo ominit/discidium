@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use rune::{
@@ -110,21 +111,48 @@ impl Drop for Capture {
 
 type Choices = Result<Vec<Choice>, String>;
 
+#[derive(Clone)]
+pub struct Preview {
+    pub capture: Rc<Capture>,
+    pub size: Option<[u32; 2]>,
+    pub source: Option<rune::ScreenSourceKind>,
+    pub label: String,
+}
+
+impl Preview {
+    pub(super) fn refresh_size(&mut self) -> bool {
+        let current = self
+            .capture
+            .surface()
+            .latest_transfer_and_display_size()
+            .map(|(_, size)| size)
+            .filter(|[w, h]| *w > 0 && *h > 0);
+        std::mem::replace(&mut self.size, current) != current
+    }
+
+    pub(super) fn change_cursor(&mut self, visible: bool) -> Result<(), String> {
+        let Capture::Screen(screen) = self.capture.as_ref() else {
+            return Ok(());
+        };
+        let config = screen.config().clone().show_cursor(visible);
+        let replacement = ScreenCapture::start(screen.target().clone(), config)
+            .map_err(|error| error.message().to_owned())?;
+        self.capture = Rc::new(Capture::Screen(replacement));
+        self.size = None;
+        Ok(())
+    }
+}
+
 pub enum Picker {
     Warning,
     Loading(Receiver<Choices>),
     List(Vec<Choice>),
-    Preview {
-        capture: Capture,
-        size: Option<[u32; 2]>,
-        source: Option<rune::ScreenSourceKind>,
-        label: String,
-    },
+    Preview(Preview),
     Problem(String),
 }
 
 impl Picker {
-    pub(super) fn open(kind: Kind, limits: Limits, wake: Wake) -> Self {
+    pub(super) fn open(kind: Kind, limits: Limits, cursor: bool, wake: Wake) -> Self {
         let (sender, receiver) = channel();
         let send = move |choices| {
             if sender.send(choices).is_ok() {
@@ -154,6 +182,7 @@ impl Picker {
                 return Self::preview(
                     kind,
                     limits,
+                    cursor,
                     None,
                     "Screen or window selected by your desktop".into(),
                     None,
@@ -210,7 +239,7 @@ impl Picker {
         Self::Loading(receiver)
     }
 
-    pub(super) fn pick(&mut self, kind: Kind, limits: Limits, index: usize) {
+    pub(super) fn pick(&mut self, kind: Kind, limits: Limits, cursor: bool, index: usize) {
         if let Self::List(list) = self
             && let Some(choice) = list.get(index)
         {
@@ -219,13 +248,21 @@ impl Picker {
             } else {
                 rune::ScreenSourceKind::Window
             });
-            *self = Self::preview(kind, limits, choice.id.clone(), choice.name.clone(), source);
+            *self = Self::preview(
+                kind,
+                limits,
+                cursor,
+                choice.id.clone(),
+                choice.name.clone(),
+                source,
+            );
         }
     }
 
     fn preview(
         kind: Kind,
         limits: Limits,
+        cursor: bool,
         id: Option<String>,
         label: String,
         source: Option<rune::ScreenSourceKind>,
@@ -242,18 +279,23 @@ impl Picker {
             }
             Kind::Screen => {
                 let target = id.map_or(ScreenTarget::SystemPicker, ScreenTarget::Source);
-                ScreenCapture::start(target, ScreenCaptureConfig::new().fps(limits.max_fps()))
-                    .map(Capture::Screen)
-                    .map_err(|e| e.message().to_owned())
+                ScreenCapture::start(
+                    target,
+                    ScreenCaptureConfig::new()
+                        .fps(limits.max_fps())
+                        .show_cursor(cursor),
+                )
+                .map(Capture::Screen)
+                .map_err(|e| e.message().to_owned())
             }
         };
         match capture {
-            Ok(capture) => Self::Preview {
-                capture,
+            Ok(capture) => Self::Preview(Preview {
+                capture: Rc::new(capture),
                 size: None,
                 source,
                 label,
-            },
+            }),
             Err(problem) => Self::Problem(problem),
         }
     }
@@ -271,17 +313,12 @@ impl Picker {
                 };
                 true
             }
-            Self::Preview { capture, size, .. } => {
-                if let Some(problem) = capture.problem() {
+            Self::Preview(preview) => {
+                if let Some(problem) = preview.capture.problem() {
                     *self = Self::Problem(problem);
                     return true;
                 }
-                let current = capture
-                    .surface()
-                    .latest_transfer_and_display_size()
-                    .map(|(_, size)| size)
-                    .filter(|[w, h]| *w > 0 && *h > 0);
-                std::mem::replace(size, current) != current
+                preview.refresh_size()
             }
             Self::List(list) => {
                 let mut changed = false;

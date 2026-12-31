@@ -1,5 +1,9 @@
 use discidium_core::{Feed, Refusal, StreamStage};
-use rune::{Align, Color, Cursor, El, Icon, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::native_surface::place::image_rect;
+use rune::{
+    Align, Color, Cursor, El, Icon, NativeSurface, ScrollSpec, SurfaceFit, SurfacePlace, Tx, col,
+    el, icon, row, text,
+};
 
 use super::call::{chat_button, headphones, hung_up, microphone};
 use super::controls::{Tone, bare_button, button, icon_button, slider, spinner, tag, text_button};
@@ -14,6 +18,7 @@ use crate::state::{ClientScreen, Pressed, Spot, State};
 const CORNER: f32 = 12.0;
 const NARROW: f32 = 480.0;
 const CHIP: f32 = 28.0;
+const VIDEO_FIT: SurfaceFit = SurfaceFit::Fit;
 const TOOL: f32 = 40.0;
 const HEADER: f32 = 48.0;
 const ROOM_FOR_WORDS: f32 = 120.0;
@@ -166,7 +171,7 @@ fn offered(s: &State, tile: &Tile, p: &Palette) -> El {
         }))
 }
 
-fn content(s: &State, tile: &Tile, p: &Palette) -> El {
+fn content(s: &State, tile: &Tile, picture: Option<&NativeSurface>, p: &Palette) -> El {
     let tint = tile
         .portrait
         .as_deref()
@@ -175,8 +180,8 @@ fn content(s: &State, tile: &Tile, p: &Palette) -> El {
     let still = || el().w_full().h_full().center().fill(tint);
     let screen = || {
         let frame = el().w_full().h_full().center().fill(Color::BLACK);
-        match s.picture(tile.feed) {
-            Some(picture) => frame.native_surface(&picture, SurfaceFit::Fit),
+        match picture {
+            Some(picture) => frame.native_surface(picture, VIDEO_FIT),
             None => frame,
         }
     };
@@ -216,23 +221,43 @@ fn quiet(tile: &Tile) -> Option<(&'static Icon, &'static str)> {
     }
 }
 
-fn caption(tile: &Tile, awake: bool, low: bool, p: &Palette) -> El {
+fn picture_bounds(tile: &Tile, picture: Option<&NativeSurface>) -> [f32; 4] {
+    let bounds = [0.0, 0.0, tile.size.0, tile.size.1];
+    match picture.and_then(NativeSurface::latest_transfer_and_display_size) {
+        Some((_, size)) => image_rect(bounds, size, VIDEO_FIT, SurfacePlace::CENTRED),
+        None => bounds,
+    }
+}
+
+fn caption(
+    tile: &Tile,
+    picture: Option<&NativeSurface>,
+    awake: bool,
+    full: bool,
+    p: &Palette,
+) -> El {
+    let [x, y, width, height] = picture_bounds(tile, picture);
+    let inset = |side: f32| ((side - CHIP) / 2.0).clamp(0.0, GAP);
+    let left = x + inset(width);
+    let bottom = tile.size.1 - y - height + inset(height);
+    let max_width = if tile.showing == Showing::Ringing {
+        tile.size.0 - stop_width(tile) - GAP * 3.0
+    } else {
+        (width - inset(width) * 2.0).min(tile.size.0 * 0.8)
+    };
     let user = tile.user;
     let quiet = quiet(tile);
     let label = format!("Open {}'s profile", tile.name);
     row()
         .key(key("name", tile.feed))
-        .h(CHIP)
-        .px(8.0)
+        .h(CHIP.min(height))
+        .px(8.0_f32.min(max_width / 4.0))
         .gap(6.0)
         .center_y()
         .radius(8.0)
+        .clip_rounded(8.0)
         .fill(p.scrim)
-        .max_w(if tile.showing == Showing::Ringing {
-            tile.size.0 - stop_width(tile) - GAP * 3.0
-        } else {
-            tile.size.0 * 0.8
-        })
+        .max_w(max_width)
         .opacity(if awake || quiet.is_some() { 1.0 } else { 0.0 })
         .hover(p.selected)
         .cursor(Cursor::Pointer)
@@ -241,7 +266,17 @@ fn caption(tile: &Tile, awake: bool, low: bool, p: &Palette) -> El {
         .help(label)
         .focusable(true)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_profile(user, Pressed::of(tx)))
-        .children((tile.live && awake).then(|| tag("LIVE", p.danger)))
+        .children((tile.live && awake).then(|| {
+            if max_width >= 60.0 {
+                tag("LIVE", p.danger)
+            } else {
+                el().size(8.0, 8.0)
+                    .radius(4.0)
+                    .fill(p.danger)
+                    .role("img")
+                    .label("Live")
+            }
+        }))
         .children(quiet.map(|(glyph, state)| {
             icon(glyph, 15.0)
                 .color(Color::WHITE)
@@ -256,7 +291,12 @@ fn caption(tile: &Tile, awake: bool, low: bool, p: &Palette) -> El {
                 .shrink()
                 .min_w(0.0)
         }))
-        .pin(Some(GAP), None, None, Some(if low { BOTTOM } else { GAP }))
+        .pin(
+            Some(left),
+            None,
+            None,
+            Some(if full { bottom.max(BOTTOM) } else { bottom }),
+        )
 }
 
 fn stream_volume(s: &State, tile: &Tile, p: &Palette) -> Option<El> {
@@ -339,13 +379,18 @@ fn card(s: &State, tile: &Tile, focused: bool, p: &Palette) -> El {
     let talking = matches!(feed, Feed::Camera(_)) && s.voice.talking.contains(&user);
     let (width, height) = tile.size;
     let corner = if full { 0.0 } else { CORNER };
+    let picture = if tile.showing.is_video() {
+        s.picture(feed)
+    } else {
+        None
+    };
     let mut card = el()
         .key(key("tile", feed))
         .size(width, height)
         .shrink_by(0.0)
         .clip_rounded(corner)
         .radius(corner)
-        .child(content(s, tile, p));
+        .child(content(s, tile, picture.as_ref(), p));
     if tile.showing.is_video() {
         card = card
             .on_layout_tx(move |s: &mut State, [_, _, width, height], tx: &mut Tx| {
@@ -371,6 +416,7 @@ fn card(s: &State, tile: &Tile, focused: bool, p: &Palette) -> El {
                 s.open_member_menu(user, Spot::from(press));
             }),
     };
+    let focused_picture = picture.as_ref().filter(|_| focused);
     card.children(talking.then(|| {
         el().key(format!("talking-{user}"))
             .absolute(0.0, 0.0)
@@ -380,7 +426,7 @@ fn card(s: &State, tile: &Tile, focused: bool, p: &Palette) -> El {
             .border(3.0, p.online)
             .inert()
     }))
-    .child(caption(tile, awake, full, p))
+    .child(caption(tile, focused_picture, awake, full, p))
     .children(
         tile.showing
             .is_video()
@@ -511,11 +557,16 @@ fn controls(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette
         ("Full screen", &icons::FULL_SCREEN)
     };
     let side = || row().grow(1.0).center_y();
+    let spacing = if s.broadcast.active(crate::state::broadcast::Kind::Screen) {
+        4.0
+    } else {
+        8.0
+    };
     row()
         .key("stage-controls")
         .h(BOTTOM)
-        .px(8.0)
-        .gap(8.0)
+        .px(spacing)
+        .gap(spacing)
         .center_y()
         .child(
             side()
@@ -537,6 +588,7 @@ fn controls(s: &State, client: &ClientScreen, channel: &ChannelView, p: &Palette
             row()
                 .padding(4.0)
                 .gap(4.0)
+                .center_y()
                 .radius(12.0)
                 .fill(p.rail)
                 .border(1.0, p.outline)

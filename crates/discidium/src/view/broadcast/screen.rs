@@ -5,7 +5,7 @@ use crate::icons;
 use crate::palette::{Palette, SMALL_STRONG, TIME};
 use crate::state::State;
 use crate::state::broadcast::{Choice, Chooser};
-use crate::view::controls::section;
+use crate::view::controls::{checkbox, section};
 
 pub(super) fn sources(list: &[Choice], p: &Palette) -> El {
     let mut groups = col().w_full().gap(16.0);
@@ -134,6 +134,34 @@ fn options<T: Copy + Eq + 'static>(
             .fill(p.sidebar)
             .children(buttons),
     )
+}
+
+pub(super) fn cursor(checked: bool, system_picker: bool, p: &Palette) -> El {
+    row()
+        .key("capture-cursor")
+        .h(24.0)
+        .gap(6.0)
+        .center_y()
+        .shrink_by(0.0)
+        .role("checkbox")
+        .checked(checked)
+        .label("Show cursor")
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .help(if system_picker {
+            "Changing this opens your desktop picker again."
+        } else {
+            "Include the mouse pointer in the stream."
+        })
+        .help_above()
+        .child(
+            text("Show cursor")
+                .font(TIME)
+                .color(p.muted)
+                .group_color(p.heading),
+        )
+        .child(checkbox(checked, 16.0, p))
+        .on_press(State::toggle_share_cursor)
 }
 
 pub(super) fn quality(chooser: &Chooser, p: &Palette) -> El {

@@ -2,13 +2,13 @@ use discidium_core::http::MemberChange;
 use discidium_core::model::{GuildId, UserId};
 use rune::{Cursor, El, ScrollSpec, Side, col, el, icon, row, text};
 
-use super::{card, checkbox, choices, footer, framed, heading, input, labeled, name_in, problem};
+use super::{card, choices, footer, framed, heading, input, labeled, name_in, problem};
 use crate::icons;
 use crate::palette::{BODY, Palette, SMALL};
 use crate::snapshot::Place;
 use crate::state::servers::{Field, MemberDialog, MemberTask};
 use crate::state::{ClientScreen, Spot, State};
-use crate::view::controls::{Tone, at_spot, button, menu_divider, menu_item, note};
+use crate::view::controls::{Tone, at_spot, button, checkbox, menu_divider, menu_item, note};
 use crate::view::discord_color;
 
 const DELETE: [(u32, &str); 7] = [
@@ -301,7 +301,7 @@ fn roles(dialog: &MemberDialog, client: &ClientScreen, p: &Palette) -> El {
                         .shrink()
                         .min_w(0.0),
                 )
-                .child(checkbox(given, p))
+                .child(checkbox(given, 20.0, p))
         })
         .collect();
     drop(cache);

@@ -8,13 +8,10 @@ mod server;
 
 use discidium_core::model::{GuildId, User, UserId};
 use discidium_core::{Cache, model::ChannelId};
-use rune::{
-    Color, Cursor, El, ScrollSpec, TextEdit, auto_grow, col, el, icon, row, text, text_input,
-};
+use rune::{Color, Cursor, El, ScrollSpec, TextEdit, auto_grow, col, row, text, text_input};
 
 use super::controls::{Face, Tone, button, dialog, face, note, section, spinner};
 use crate::format::initials;
-use crate::icons;
 use crate::images::Images;
 use crate::palette::{BODY, BODY_STRONG, Palette, SMALL, SMALL_STRONG, TITLE};
 use crate::state::servers::{Dialog, Field};
@@ -115,19 +112,6 @@ fn choices<T: Copy + PartialEq + 'static>(
             choice(format!("{key}-{index}"), label, value == current, p)
                 .on_press(move |s: &mut State| pick(s, value))
         }))
-}
-
-fn checkbox(checked: bool, p: &Palette) -> El {
-    el().size(20.0, 20.0)
-        .radius(5.0)
-        .center()
-        .fill(if checked {
-            p.accent
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(1.0, if checked { p.accent } else { p.faint })
-        .children(checked.then(|| icon(&icons::CHECK, 14.0).color(Color::WHITE)))
 }
 
 fn problem(client: &ClientScreen, p: &Palette) -> Option<El> {

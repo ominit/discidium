@@ -1,3 +1,4 @@
+mod edit;
 mod stage;
 
 pub(super) mod chooser;
@@ -148,8 +149,8 @@ fn the_desktop_picker_only_starts_streaming_on_go_live() {
             .replay
             .as_ref()
             .unwrap()
-            .published_frames(1000)
-            > 0
+            .publishing_voice()
+            .is_some_and(|voice| voice.video_frames(1000) > 0)
     });
     assert!(h.state().broadcast.active(Kind::Screen));
     h.click("share-screen");

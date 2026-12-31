@@ -380,8 +380,8 @@ impl FakeDiscord {
         self.shared.streams.refuse(reason);
     }
 
-    pub fn published_frames(&self, user: u64) -> usize {
-        self.shared.streams.published_frames(user)
+    pub fn publishing_voice(&self) -> Option<&FakeVoice> {
+        self.shared.streams.publisher()
     }
 
     pub fn stream_voice(&self) -> &FakeVoice {

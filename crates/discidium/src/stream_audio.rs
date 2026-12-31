@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -189,6 +190,7 @@ impl Capture {
 impl StreamAudio {
     pub fn start(
         session: Session,
+        clock: Arc<AtomicU32>,
         playback: Playback,
         media: Option<Engine>,
     ) -> Result<Self, String> {
@@ -206,6 +208,7 @@ impl StreamAudio {
             .ok_or_else(|| "Start a screen share before sharing system audio.".to_owned())?;
         let target = session.clone();
         Self::spawn(
+            clock,
             playback,
             media,
             move || {
@@ -227,6 +230,7 @@ impl StreamAudio {
     }
 
     fn spawn(
+        clock: Arc<AtomicU32>,
         playback: Playback,
         media: Option<Engine>,
         stage: impl Fn() -> Option<StreamStage> + Send + 'static,
@@ -238,7 +242,15 @@ impl StreamAudio {
         let worker = thread::Builder::new()
             .name("stream-audio".to_owned())
             .spawn(move || {
-                let result = run(&output, &playback, media.as_ref(), stage, open, send);
+                let result = run(
+                    &output,
+                    &clock,
+                    &playback,
+                    media.as_ref(),
+                    stage,
+                    open,
+                    send,
+                );
                 *output.lock().unwrap_or_else(PoisonError::into_inner) = match result {
                     Ok(()) => State::Stopped,
                     Err(reason) => State::Failed(reason),
@@ -269,6 +281,7 @@ impl Drop for StreamAudio {
 
 fn run(
     state: &Mutex<State>,
+    clock: &AtomicU32,
     playback: &Playback,
     media: Option<&Engine>,
     stage: impl Fn() -> Option<StreamStage>,
@@ -276,7 +289,6 @@ fn run(
     send: impl Fn(Frame),
 ) -> Result<(), String> {
     let mut capture: Option<Capture> = None;
-    let mut time = 0;
     while state
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -294,13 +306,13 @@ fn run(
             capture = Some(Capture::open(playback, media, &open)?);
             continue;
         };
-        let Some(frame) = capture.read(time)? else {
+        let Some(frame) = capture.read(clock.load(Ordering::Relaxed))? else {
             thread::park_timeout(capture.wait());
             continue;
         };
-        time = time.wrapping_add(SAMPLE_RATE / 50);
         let state = state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.running() && stage() == Some(StreamStage::Live) {
+            clock.fetch_add(SAMPLE_RATE / 50, Ordering::Relaxed);
             send(frame);
         }
     }
