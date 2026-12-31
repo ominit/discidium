@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use discidium_core::model::gateway::Event;
 use discidium_core::model::{ChannelId, GuildId, MessageId, UserId, UserSettings};
 use discidium_core::{Account, AccountKind, ClientEvent, ConnectionState, SessionId};
 
@@ -12,10 +11,10 @@ use super::recording::VoiceNote;
 use super::unsent::{Keeping, Unsent, interrupted};
 use super::{AccountSource, ClientScreen, Screen, State};
 use crate::images::AVATAR_PT;
+use crate::keychain;
 use crate::settings::Address;
 use crate::snapshot::AVATAR_SIZE;
 use crate::switcher::Errand;
-use crate::{keychain, notify};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedAccount {
@@ -401,12 +400,7 @@ impl State {
         Some(current.set_aside(warm))
     }
 
-    pub(super) fn background_event(
-        &mut self,
-        session: SessionId,
-        event: &ClientEvent,
-        notifications: bool,
-    ) {
+    pub(super) fn background_event(&mut self, session: SessionId, event: &ClientEvent) {
         let arrival = matches!(event, ClientEvent::Connection(ConnectionState::Connected))
             .then(|| self.arrival(session))
             .flatten();
@@ -417,15 +411,6 @@ impl State {
         else {
             return;
         };
-        if let ClientEvent::Gateway(gateway) = event
-            && let Event::MessageCreate(message) = gateway.as_ref()
-            && notifications
-            && !client.is_undisturbed()
-            && let Some(alert) =
-                notify::alert_for(&client.session.cache(), message, &client.today())
-        {
-            notify::post(alert, self.windows.id, session);
-        }
         let ClientEvent::Connection(connection) = event else {
             return;
         };

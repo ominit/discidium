@@ -229,6 +229,7 @@ pub struct Cache {
     commands: BTreeMap<CommandScope, Vec<AppCommand>>,
     guild_members: BTreeMap<(GuildId, UserId), GuildMember>,
     settings: UserSettings,
+    rail_saves: rail::Saves,
     favorite_gifs: Option<FavoriteGifs>,
     emoji_uses: emoji_uses::Counter,
     sticker_packs: stickers::Packs,
@@ -286,6 +287,7 @@ impl Cache {
 
     pub fn set_settings(&mut self, settings: UserSettings) {
         self.version = self.version.wrapping_add(1);
+        self.rail_saves = rail::Saves::default();
         self.settings = settings;
     }
 
@@ -622,14 +624,7 @@ impl Cache {
                 } else if update.settings.kind == 1
                     && let Some(settings) = UserSettings::from_proto(&update.settings.proto)
                 {
-                    if update.partial {
-                        if settings.folders.is_some() {
-                            self.settings.folders.clone_from(&settings.folders);
-                        }
-                        self.settings.take_status(settings);
-                    } else {
-                        self.settings = settings;
-                    }
+                    self.update_settings(settings, update.partial);
                 }
             }
             Event::MessageCreate(message) => self.insert_message(message.as_ref().clone()),
@@ -1306,7 +1301,8 @@ pub use arrange::ChannelMove;
 mod authority;
 pub use authority::{ChannelPowers, MemberPowers, ServerPowers};
 mod layout;
-pub use layout::RailEntry;
+mod rail;
+pub use rail::{RailDrop, RailEntry, RailKey};
 pub use read_state::{ALERT_ALL, ALERT_MENTIONS, ALERT_NOTHING};
 mod members;
 mod notes;

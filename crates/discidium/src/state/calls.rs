@@ -155,7 +155,17 @@ impl State {
             return;
         }
         for new in incoming.iter().filter(|call| lacks(before, &call.notice)) {
-            notify::post(notify::incoming(new), self.windows.id, new.session);
+            let portrait = new
+                .caller
+                .as_ref()
+                .and_then(|caller| caller.avatar.as_deref())
+                .and_then(|url| self.images.get(url));
+            notify::post(
+                notify::incoming(new),
+                portrait,
+                self.windows.id,
+                new.session,
+            );
         }
     }
 

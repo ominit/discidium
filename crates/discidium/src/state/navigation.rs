@@ -1,7 +1,8 @@
 use discidium_core::http::ServerRequest;
+use discidium_core::{RailDrop, RailKey};
 
 use super::*;
-use crate::snapshot::{RailItem, RailKey};
+use crate::snapshot::RailItem;
 
 impl ClientScreen {
     pub(super) fn pins_open(&self) -> bool {
@@ -377,6 +378,24 @@ impl State {
             client.session.load_pins(channel);
         }
         client.refresh();
+    }
+
+    pub fn preview_rail_drop(&mut self, destination: Option<RailDrop>) -> bool {
+        let Some(client) = self.client_mut() else {
+            return false;
+        };
+        let changed = client.rail_drop != destination;
+        client.rail_drop = destination;
+        changed
+    }
+
+    pub fn move_rail_item(&mut self, source: RailKey, destination: RailDrop) {
+        if let Some(client) = self.client_mut()
+            && client.online()
+            && client.session.move_rail_item(source, destination)
+        {
+            client.refresh();
+        }
     }
 
     pub fn rail_item_seen(&mut self, key: RailKey, visible: bool) {

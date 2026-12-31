@@ -301,7 +301,8 @@ pub struct ClientScreen {
     pub revealed: std::collections::BTreeSet<MessageId>,
     pub ballots: HashMap<MessageId, votes::Ballot>,
     pub open_folders: std::collections::BTreeSet<i64>,
-    pub rail_seen: std::collections::BTreeSet<crate::snapshot::RailKey>,
+    pub rail_seen: std::collections::BTreeSet<discidium_core::RailKey>,
+    pub rail_drop: Option<discidium_core::RailDrop>,
     pub voice_chats: std::collections::BTreeSet<ChannelId>,
     drafts: std::collections::BTreeMap<ChannelId, Unsent>,
     polls: std::collections::BTreeMap<ChannelId, polls::PollDraft>,
@@ -1105,13 +1106,25 @@ impl State {
     }
 
     fn client_event(&mut self, session: SessionId, event: ClientEvent) {
-        if !self.everyone().any(|client| client.session.id() == session) {
+        let Some(client) = self
+            .everyone()
+            .find(|client| client.session.id() == session)
+        else {
             return;
-        }
-        let notifications = self.backend.notifications
+        };
+        let foreground = self
+            .client()
+            .is_some_and(|active| active.session.id() == session);
+        if let ClientEvent::Gateway(gateway) = &event
+            && let Event::MessageCreate(message) = gateway.as_ref()
+            && self.backend.notifications
             && self.settings.desktop_notifications
-            && !self.plugins.silences_notifications();
-        let attentive = self.is_attentive();
+            && !self.plugins.silences_notifications()
+            && !client.is_undisturbed()
+            && !(foreground && self.is_attentive() && client.reads(message.channel_id))
+        {
+            notify::post_message(client, message, &self.images, self.windows.id);
+        }
         let arrival = matches!(event, ClientEvent::Connection(ConnectionState::Connected))
             .then(|| self.arrival(session))
             .flatten();
@@ -1129,32 +1142,18 @@ impl State {
         {
             self.report_presence();
         }
-        if self
-            .client()
-            .is_none_or(|client| client.session.id() != session)
-        {
-            self.background_event(session, &event, notifications);
+        if !foreground {
+            self.background_event(session, &event);
             return;
         }
         if matches!(event, ClientEvent::Connection(ConnectionState::Connected)) {
             self.finish_replacement();
         }
         self.prefetch_finished(&event);
-        let window = self.windows.id;
         let Some(client) = self.client_mut() else {
             return;
         };
         let mut renamed = false;
-        if let ClientEvent::Gateway(gateway) = &event
-            && let Event::MessageCreate(message) = gateway.as_ref()
-            && notifications
-            && !client.is_undisturbed()
-            && !(attentive && client.reads(message.channel_id))
-            && let Some(alert) =
-                notify::alert_for(&client.session.cache(), message, &client.today())
-        {
-            notify::post(alert, window, session);
-        }
         if let ClientEvent::ProfileSaved { problem } = event {
             self.profile_saved(problem);
             return;
@@ -1504,6 +1503,7 @@ impl State {
             ballots: HashMap::new(),
             open_folders: std::collections::BTreeSet::new(),
             rail_seen: std::collections::BTreeSet::new(),
+            rail_drop: None,
             voice_chats: std::collections::BTreeSet::new(),
             drafts: std::collections::BTreeMap::new(),
             polls: std::collections::BTreeMap::new(),

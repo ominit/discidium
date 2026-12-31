@@ -3,24 +3,16 @@ use std::time::Duration;
 
 use discidium_http::Endpoint;
 use discidium_model::{EmojiUse, FavoriteGifs, UsedIn};
-use serde::Deserialize;
 use tokio::time::sleep;
 use tracing::debug;
 
-use super::{AccountKind, ClientEvent, Error, Session, Shared, now_ms};
+use super::{AccountKind, ClientEvent, Error, Session, Shared, StoredSettings, now_ms};
 use crate::KeptEmojiUses;
 
 pub(super) const FRECENCY_SETTINGS: u8 = 2;
 const SAVE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 const SETTLE_MS: u64 = 30 * 1000;
 const TRIES: usize = 2;
-
-#[derive(Deserialize)]
-struct Stored {
-    settings: String,
-    #[serde(default)]
-    out_of_date: bool,
-}
 
 impl Session {
     pub fn load_emoji_uses(&self) {
@@ -121,7 +113,7 @@ pub(super) async fn load(shared: &Shared) -> Result<(), Error> {
     if loaded {
         return Ok(());
     }
-    let stored: Stored = match shared
+    let stored: StoredSettings = match shared
         .request(Endpoint::GetSettingsProto {
             kind: FRECENCY_SETTINGS,
         })
@@ -163,7 +155,7 @@ async fn save(shared: &Shared) -> Result<(), Error> {
         let Some(unsaved) = shared.cache().unsaved_emoji_uses(now_ms()) else {
             return Ok(());
         };
-        let stored: Stored = shared
+        let stored: StoredSettings = shared
             .request(Endpoint::UpdateSettingsProto {
                 kind: FRECENCY_SETTINGS,
                 settings: unsaved.settings,

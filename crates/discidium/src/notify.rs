@@ -2,17 +2,18 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::sync::mpsc::{Sender, channel};
 
-use discidium_core::model::Message;
+use discidium_core::model::{ChannelKind, Message};
 use discidium_core::{Cache, SessionId};
-use rune_notify::{Click, Notification};
+use rune::image::Image;
+use rune_notify::{Click, Notification, NotificationImage};
 
 use crate::clock::Today;
-use crate::format::render_content;
-use crate::snapshot::CacheNames;
+use crate::images::Images;
 use crate::state::calls::Incoming;
-use crate::state::{Inbox, Wake};
+use crate::state::{ClientScreen, Inbox, Wake};
 
-const BODY_LIMIT: usize = 200;
+mod preview;
+
 const CALL_MESSAGE: u8 = 3;
 const ACCEPT: &str = "accept";
 const DECLINE: &str = "decline";
@@ -22,40 +23,55 @@ pub enum CallAction {
     Decline,
 }
 
-pub fn alert_for(cache: &Cache, message: &Message, today: &Today) -> Option<Notification> {
+pub fn post_message(client: &ClientScreen, message: &Message, images: &Images, window: u64) {
+    let cache = client.session.cache();
+    let Some(alert) = alert_for(&cache, message, &client.today()) else {
+        return;
+    };
+    let avatar = cache
+        .user(message.author.id)
+        .unwrap_or(&message.author)
+        .avatar_url(crate::snapshot::AVATAR_SIZE);
+    drop(cache);
+    let portrait = avatar.as_deref().and_then(|url| images.get(url));
+    post(alert, portrait, window, client.session.id());
+}
+
+fn alert_for(cache: &Cache, message: &Message, today: &Today) -> Option<Notification> {
     if message.kind == CALL_MESSAGE || !cache.should_alert(message) {
         return None;
     }
     let channel = cache.channel(message.channel_id)?;
 
-    let author = cache
-        .user(message.author.id)
-        .unwrap_or(&message.author)
-        .display_name()
-        .to_owned();
-    let title = if channel.kind.is_private() && channel.recipient_ids.len() <= 1 {
-        author
-    } else {
+    let author = channel
+        .guild_id
+        .and_then(|guild| cache.nickname(guild, message.author.id))
+        .unwrap_or_else(|| {
+            cache
+                .user(message.author.id)
+                .unwrap_or(&message.author)
+                .display_name()
+        });
+    let title = if channel.kind == ChannelKind::Dm {
+        author.to_owned()
+    } else if channel.kind == ChannelKind::GroupDm {
         format!("{author} in {}", cache.channel_label(channel))
+    } else {
+        let name = cache.channel_label(channel);
+        match channel
+            .guild_id
+            .and_then(|id| cache.guild(id))
+            .and_then(|guild| guild.name.as_deref())
+        {
+            Some(server) => format!("{author} in #{name} · {server}"),
+            None => format!("{author} in #{name}"),
+        }
     };
-    let body = render_content(
-        &message.content,
-        &CacheNames::new(cache, channel.guild_id)
-            .with_times(today)
-            .names(),
-    );
-    let mut body: String = body.chars().take(BODY_LIMIT).collect();
-    if body.is_empty() && !message.attachments.is_empty() {
-        body = "Sent an attachment".to_owned();
-    }
-    if body.is_empty() && !message.sticker_items.is_empty() {
-        body = "Sent a sticker".to_owned();
-    }
-
     Some(
         Notification::new(message.id.to_string(), title)
-            .body(body)
-            .info("channel", message.channel_id.to_string()),
+            .body(preview::body(cache, message, today))
+            .group(format!("{}:{}", cache.me()?.id, channel.id))
+            .info("channel", channel.id.to_string()),
     )
 }
 
@@ -67,8 +83,17 @@ pub fn incoming(call: &Incoming) -> Notification {
         .action(DECLINE, "Decline")
 }
 
+fn with_portrait(notification: Notification, avatar: Option<&Image>) -> Notification {
+    match avatar.and_then(Image::to_rgba) {
+        Some((width, height, pixels)) => {
+            notification.avatar(NotificationImage::rgba(width, height, pixels))
+        }
+        None => notification,
+    }
+}
+
 enum Delivery {
-    Post(Box<Notification>),
+    Post(Box<Notification>, Option<Image>),
     Withdraw(String),
 }
 
@@ -77,8 +102,8 @@ static DELIVERY: LazyLock<Sender<Delivery>> = LazyLock::new(|| {
     std::thread::spawn(move || {
         for delivery in rx {
             match delivery {
-                Delivery::Post(notification) => {
-                    rune_notify::post(&notification);
+                Delivery::Post(notification, avatar) => {
+                    rune_notify::post(&with_portrait(*notification, avatar.as_ref()));
                 }
                 Delivery::Withdraw(id) => rune_notify::remove(&[&id]),
             }
@@ -93,12 +118,12 @@ pub fn withdraw(id: String) {
 
 static INSTANCE: LazyLock<String> = LazyLock::new(|| fastrand::u128(..).to_string());
 
-pub fn post(notification: Notification, window: u64, session: SessionId) {
+pub fn post(notification: Notification, avatar: Option<&Image>, window: u64, session: SessionId) {
     let notification = notification
         .info("instance", INSTANCE.clone())
         .info("window", window.to_string())
         .info("session", session.to_string());
-    let _ = DELIVERY.send(Delivery::Post(Box::new(notification)));
+    let _ = DELIVERY.send(Delivery::Post(Box::new(notification), avatar.cloned()));
 }
 
 pub fn clicked(click: Click) -> Option<Inbox> {

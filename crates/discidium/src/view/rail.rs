@@ -1,3 +1,4 @@
+use discidium_core::{RailDrop, RailKey};
 use rune::image::Image;
 use rune::{Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, memo, row, text};
 
@@ -6,8 +7,12 @@ use super::{avatar, avatar_color, badge};
 use crate::icons;
 use crate::images::Images;
 use crate::palette::{BADGE, LABEL, Palette};
-use crate::snapshot::{DirectItem, FolderItem, GuildItem, RailItem, RailKey};
+use crate::snapshot::{DirectItem, FolderItem, GuildItem, RailItem};
 use crate::state::{ClientScreen, ContextTarget, Spot, State};
+
+mod drag;
+
+use drag::Position;
 
 const SCROLL: &str = "rail-scroll";
 pub(super) const WIDTH: f32 = 72.0;
@@ -17,6 +22,7 @@ const RADIUS: f32 = 13.0;
 
 struct Item<'a> {
     key: String,
+    movable: Option<RailKey>,
     label: &'a str,
     face: El,
     fill: Color,
@@ -51,6 +57,9 @@ fn item(item: Item<'_>, p: &Palette, press: impl Fn(&mut State, &mut Tx) + 'stat
         .focusable(true)
         .on_press(press)
         .child(item.face);
+    if let Some(source) = item.movable {
+        button = drag::source(button, source);
+    }
     if let Some(target) = item.context {
         button = button.on_secondary_press(move |s: &mut State, press, _tx: &mut Tx| {
             s.open_context(target, Spot::from(press));
@@ -131,12 +140,19 @@ pub(super) fn guild_face(
         )
 }
 
-fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
+fn guild(
+    guild: &GuildItem,
+    position: Position,
+    preview: Option<RailDrop>,
+    images: &Images,
+    p: &Palette,
+) -> El {
     let id = guild.id;
     let image = guild.icon.as_deref().and_then(|url| images.get(url));
     let slot = item(
         Item {
             key: key(RailKey::Guild(id)),
+            movable: Some(RailKey::Guild(id)),
             label: &guild.name,
             face: guild_face(
                 guild,
@@ -155,6 +171,7 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
         move |s: &mut State, _tx: &mut Tx| s.select_guild(id),
     );
     let slot = track(slot, RailKey::Guild(id));
+    let slot = drag::target(slot, RailKey::Guild(id), position, preview, p);
     if guild.selected {
         slot
     } else {
@@ -162,7 +179,13 @@ fn guild(guild: &GuildItem, images: &Images, p: &Palette) -> El {
     }
 }
 
-fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
+fn folder(
+    folder: &FolderItem,
+    open: bool,
+    preview: Option<RailDrop>,
+    images: &Images,
+    p: &Palette,
+) -> El {
     let id = folder.id;
     let color = folder
         .color
@@ -191,6 +214,7 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
     let header = item(
         Item {
             key: key(RailKey::Folder(id)),
+            movable: Some(RailKey::Folder(id)),
             label: &folder.name,
             face,
             fill: color.mix(p.rail, 0.78),
@@ -203,9 +227,18 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
         move |s: &mut State, _tx: &mut Tx| s.toggle_folder(id),
     );
     let header = track(header, RailKey::Folder(id));
-    if !open {
-        return header;
-    }
+    let Some(first) = folder.guilds.first().filter(|_| open) else {
+        return drag::target(header, RailKey::Folder(id), Position::Top, preview, p);
+    };
+    let header = drag::target(
+        header,
+        RailKey::Folder(id),
+        Position::Open {
+            first: RailKey::Guild(first.id),
+        },
+        preview,
+        p,
+    );
     let count = f32::from(u16::try_from(folder.guilds.len()).unwrap_or(u16::MAX));
     col()
         .key(format!("folder-open-{id}"))
@@ -218,7 +251,13 @@ fn folder(folder: &FolderItem, open: bool, images: &Images, p: &Palette) -> El {
                 .absolute((WIDTH - SLOT - 8.0) / 2.0, -4.0),
         )
         .child(header)
-        .children(folder.guilds.iter().map(|item| guild(item, images, p)))
+        .children(folder.guilds.iter().enumerate().map(|(index, item)| {
+            let position = Position::Inside {
+                folder: id,
+                last: index + 1 == folder.guilds.len(),
+            };
+            guild(item, position, preview, images, p)
+        }))
 }
 
 fn direct(item_: &DirectItem, images: &Images, p: &Palette) -> El {
@@ -226,6 +265,7 @@ fn direct(item_: &DirectItem, images: &Images, p: &Palette) -> El {
     let image = item_.avatar.as_deref().and_then(|url| images.get(url));
     let slot = item(
         Item {
+            movable: None,
             key: format!("direct-{id}"),
             label: &item_.name,
             face: avatar(&item_.initials, item_.seed, SLOT, image),
@@ -339,6 +379,7 @@ pub fn view(client: &ClientScreen, images: &Images, p: &Palette) -> El {
         &snapshot.direct,
         &snapshot.rail,
         &client.open_folders,
+        client.rail_drop,
         markers,
         images.revision(),
     );
@@ -354,6 +395,7 @@ fn build(
     let snapshot = &client.snapshot;
     let home = item(
         Item {
+            movable: None,
             key: "home".to_owned(),
             label: "Direct messages",
             face: icon(&icons::CHAT, 22.0).color(if snapshot.home_selected {
@@ -375,8 +417,14 @@ fn build(
         |s: &mut State, _tx: &mut Tx| s.select_home(),
     );
     let entries = snapshot.rail.iter().map(|entry| match entry {
-        RailItem::Guild(item) => guild(item, images, p),
-        RailItem::Folder(item) => folder(item, client.open_folders.contains(&item.id), images, p),
+        RailItem::Guild(item) => guild(item, Position::Top, client.rail_drop, images, p),
+        RailItem::Folder(item) => folder(
+            item,
+            client.open_folders.contains(&item.id),
+            client.rail_drop,
+            images,
+            p,
+        ),
     });
     col()
         .key("rail")
@@ -403,6 +451,7 @@ fn build(
                 .children(client.session.capabilities().join_by_invite.then(|| {
                     item(
                         Item {
+                            movable: None,
                             key: "add-server".to_owned(),
                             label: "Add a server",
                             face: icon(&icons::PLUS, 20.0).color(p.online),

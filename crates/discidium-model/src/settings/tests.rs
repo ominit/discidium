@@ -49,6 +49,21 @@ fn reads_folders_from_the_settings_proto() {
 }
 
 #[test]
+fn a_folder_patch_includes_flat_positions_but_not_the_settings_version() {
+    let mut folder = field(1, &fixed64s(&[11, 12]));
+    folder.extend(field(2, &[0x08, 0x2a]));
+    let mut folders = field(1, &folder);
+    folders.extend(field(1, &field(1, &fixed64s(&[13]))));
+    let mut saved = field(1, &[0x18, 7]);
+    saved.extend(field(14, &folders));
+    let settings = UserSettings::from_proto(&STANDARD.encode(saved)).unwrap();
+    assert_eq!(settings.data_version, Some(7));
+
+    folders.extend(field(2, &fixed64s(&[11, 12, 13])));
+    assert_eq!(settings.to_proto(), STANDARD.encode(field(14, &folders)));
+}
+
+#[test]
 fn round_trips_through_the_proto() {
     let settings = UserSettings {
         folders: Some(vec![GuildFolder {

@@ -18,6 +18,8 @@ pub struct SavedStatus(proto::Status);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSettings {
+    #[serde(default)]
+    pub data_version: Option<u32>,
     pub folders: Option<Vec<GuildFolder>>,
     pub custom_status: Option<String>,
     pub custom_status_expires_ms: Option<u64>,
@@ -35,6 +37,7 @@ impl UserSettings {
         let saved_status = settings.status.clone().unwrap_or_default();
         let custom = saved_status.custom_status.as_ref();
         Some(Self {
+            data_version: settings.versions.map(|versions| versions.data),
             has_status: settings.status.is_some(),
             status: settings
                 .status
@@ -143,6 +146,7 @@ impl UserSettings {
 
     pub fn to_proto(&self) -> String {
         let settings = proto::Preloaded {
+            versions: None,
             status: (self.has_status || self.custom_status.is_some()).then(|| self.status_proto()),
 
             guild_folders: self.folders.as_ref().map(|folders| proto::Folders {
@@ -160,7 +164,10 @@ impl UserSettings {
                         }),
                     })
                     .collect(),
-                guild_positions: Vec::new(),
+                guild_positions: folders
+                    .iter()
+                    .flat_map(|folder| folder.guilds.iter().map(|id| id.get()))
+                    .collect(),
             }),
             clips: None,
         };
@@ -199,6 +206,7 @@ pub struct LegacyCustomStatus {
 impl From<LegacyUserSettings> for UserSettings {
     fn from(legacy: LegacyUserSettings) -> Self {
         Self {
+            data_version: None,
             allows_recording: None,
             folders: (!legacy.guild_folders.is_empty()).then(|| {
                 legacy
@@ -225,11 +233,21 @@ impl From<LegacyUserSettings> for UserSettings {
     }
 }
 
+pub(crate) use proto::Versions;
+
 mod proto {
     use serde::{Deserialize, Serialize};
 
     #[derive(Clone, PartialEq, Eq, prost::Message)]
+    pub struct Versions {
+        #[prost(uint32, tag = "3")]
+        pub data: u32,
+    }
+
+    #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Preloaded {
+        #[prost(message, optional, tag = "1")]
+        pub versions: Option<Versions>,
         #[prost(message, optional, tag = "11")]
         pub status: Option<Status>,
         #[prost(message, optional, tag = "14")]

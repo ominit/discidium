@@ -26,6 +26,7 @@ fn alerts_for_direct_messages() {
         alert,
         Notification::new("9000", "Ada")
             .body("ping @You")
+            .group("1000:5000")
             .info("channel", "5000")
     );
 }
@@ -42,8 +43,9 @@ fn guild_messages_need_a_mention() {
     );
     assert_eq!(
         alert_for(&cache, &mention, &today()).unwrap(),
-        Notification::new("9002", "Ada in general")
+        Notification::new("9002", "Ada in #general · Rust Corner")
             .body("hi @You")
+            .group("1000:2101")
             .info("channel", "2101")
     );
 }
@@ -119,4 +121,20 @@ fn notification_clicks_require_the_original_instance_window_and_session() {
         Ok(Inbox::OpenChannel { session: 7, .. })
     ));
     assert!(primary.try_recv().is_err());
+}
+
+#[test]
+fn a_ready_avatar_supplies_native_notification_pixels_without_changing_actions() {
+    let cache = rune::image::ImageCache::new(std::sync::Arc::new(|| {}));
+    let image = cache.load(br##"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="#ff0000"/></svg>"##.as_slice());
+    image.wait().unwrap();
+    let call = Notification::new("call", "Ada")
+        .body("Incoming call")
+        .action(ACCEPT, "Accept")
+        .action(DECLINE, "Decline");
+    assert_eq!(with_portrait(call.clone(), None), call);
+    assert_eq!(
+        with_portrait(call.clone(), Some(&image)),
+        call.avatar(NotificationImage::rgba(2, 2, [255, 0, 0, 255].repeat(4)))
+    );
 }

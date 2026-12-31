@@ -132,6 +132,13 @@ fn because(why: Option<&str>) -> String {
     why.map(|why| format!(": {why}")).unwrap_or_default()
 }
 
+#[derive(Deserialize)]
+struct StoredSettings {
+    settings: String,
+    #[serde(default)]
+    out_of_date: bool,
+}
+
 struct Audience {
     connection: ConnectionState,
     subscribers: Vec<UnboundedSender<ClientEvent>>,
@@ -153,6 +160,7 @@ struct Shared {
     watched: Mutex<Option<members::Watched>>,
     reactors: Mutex<reactors::Queue>,
     frecency: tokio::sync::Mutex<()>,
+    rail_save: tokio::sync::Mutex<()>,
     emoji_uses_save: Mutex<Option<tokio::task::AbortHandle>>,
     gif_categories: tokio::sync::OnceCell<gifs::GifOverview>,
     ack_token: Mutex<Option<serde_json::Value>>,
@@ -338,6 +346,7 @@ impl Session {
             watched: Mutex::new(None),
             reactors: Mutex::default(),
             frecency: tokio::sync::Mutex::default(),
+            rail_save: tokio::sync::Mutex::default(),
             emoji_uses_save: Mutex::default(),
             gif_categories: tokio::sync::OnceCell::new(),
             ack_token: Mutex::new(None),
@@ -1058,6 +1067,7 @@ mod polls;
 mod posts;
 mod profile;
 mod profiles;
+mod rail;
 mod reactors;
 mod sending;
 mod servers;

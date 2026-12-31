@@ -68,12 +68,6 @@ pub struct FolderItem {
     pub mentions: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RailKey {
-    Guild(GuildId),
-    Folder(i64),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RailItem {
     Guild(GuildItem),

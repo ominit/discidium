@@ -172,6 +172,7 @@ impl From<proto::Table> for Table {
 
 mod proto {
     use super::Uses;
+    use crate::settings::Versions;
 
     #[derive(Clone, PartialEq, Eq, prost::Message)]
     pub struct Frecency {
@@ -181,12 +182,6 @@ mod proto {
         pub messages: Option<Table>,
         #[prost(message, optional, tag = "13")]
         pub reactions: Option<Table>,
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq, prost::Message)]
-    pub struct Versions {
-        #[prost(uint32, tag = "3")]
-        pub data: u32,
     }
 
     #[derive(Clone, PartialEq, Eq, prost::Message)]
