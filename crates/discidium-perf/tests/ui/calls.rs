@@ -19,7 +19,12 @@ fn call(watching: bool) -> Result<Chat, Box<dyn std::error::Error>> {
             .call_here()
             .is_some_and(|call| call.status == Status::Connected)
             && ui.state.picture(CAMERA).is_some()
-            && (!watching || ui.state.picture(STREAM).is_some())
+            && (!watching
+                || (ui.state.picture(STREAM).is_some()
+                    && ui
+                        .state
+                        .watched()
+                        .is_some_and(|stream| stream.stage == StreamStage::Live)))
     })?;
     chat.settle();
     Ok(chat)
