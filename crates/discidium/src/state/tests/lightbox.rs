@@ -138,9 +138,9 @@ fn zoom_controls_adjust_the_lens_only() {
     let initial = area(&h, "lightbox-image");
     h.click("lightbox-lens-button");
     for (key, percentage) in [
-        ("lightbox-zoom-in", "375%"),
+        ("lightbox-zoom-in", "325%"),
         ("lightbox-zoom-out", "300%"),
-        ("lightbox-zoom-out", "240%"),
+        ("lightbox-zoom-out", "275%"),
         ("lightbox-reset", "300%"),
     ] {
         h.click(key);
@@ -148,6 +148,54 @@ fn zoom_controls_adjust_the_lens_only() {
         assert_eq!(area(&h, "lightbox-image"), initial);
         assert!(area(&h, "lightbox-lens").is_none());
     }
+}
+
+fn slider_x([left, _, width, _]: [f32; 4], fraction: f32) -> f32 {
+    let radius = 7.0;
+    left + radius + (width - 2.0 * radius) * fraction
+}
+
+#[test]
+fn dragging_zoom_snaps_to_fifty_percentage_point_stops() {
+    let (mut h, _) = staged_image();
+    h.click("lightbox-lens-button");
+    let (_, y) = h.point_at("lightbox-zoom");
+    let track = area(&h, "lightbox-zoom").unwrap();
+    let x = |percent: f32| slider_x(track, (percent - 100.0) / 1500.0);
+    h.rt.pointer_down(x(300.0), y);
+    for (percent, zoom) in [(395.0, 4.0), (415.0, 4.0), (435.0, 4.5)] {
+        h.rt.pointer_move(x(percent), y);
+        h.rt.frame(0.0);
+        assert_eq!(h.state().client().unwrap().image_view.zoom, zoom);
+    }
+    h.rt.pointer_up(x(435.0), y);
+    h.rt.frame(0.0);
+    assert!(h.texts().iter().any(|text| text == "450%"));
+}
+
+#[test]
+fn lens_size_snaps_to_tens_and_keeps_both_endpoints() {
+    let (mut h, _) = staged_image();
+    h.rt.set_viewport((720.0, 485.0), 1.0);
+    h.rt.frame(0.0);
+    h.rt.frame(0.5);
+    h.click("lightbox-lens-button");
+    let (_, y) = h.point_at("lightbox-size");
+    let track = area(&h, "lightbox-size").unwrap();
+    let max = area(&h, "lightbox-viewport").unwrap()[3];
+    assert_ne!(max % 10.0, 0.0);
+    for (px, expected) in [(64.0, 64.0), (183.0, 180.0), (max, max), (267.0, 270.0)] {
+        let x = slider_x(track, (px - 64.0) / (max - 64.0));
+        h.rt.pointer_down(x, y);
+        h.rt.pointer_up(x, y);
+        h.rt.frame(0.0);
+        assert_eq!(
+            h.state().client().unwrap().image_view.lens_size,
+            Some(expected)
+        );
+    }
+    h.press(Key::Right, Mods::NONE);
+    assert!(h.texts().iter().any(|text| text == "280 px"));
 }
 
 #[test]
@@ -158,8 +206,6 @@ fn sliders_change_magnification_and_size_independently_and_the_shape_switch_togg
     h.rt.frame(0.5);
     let [left, _, width, _] = area(&h, "lightbox-tools").unwrap();
     assert!(left >= 0.0 && left + width <= 720.0);
-    let [_, _, _, height] = area(&h, "lightbox-viewport").unwrap();
-    let diameter = (64.0 + height) / 2.0;
     h.click("lightbox-lens-button");
     h.click("lightbox-zoom");
     assert!(h.texts().iter().any(|text| text == "850%"));
@@ -173,7 +219,7 @@ fn sliders_change_magnification_and_size_independently_and_the_shape_switch_togg
     h.rt.pointer_down(x, y);
     h.rt.frame(0.0);
     let [_, _, w, h1] = area(&h, "lightbox-lens").unwrap();
-    assert_eq!([w, h1], [diameter, diameter]);
+    assert_eq!([w, h1], [260.0, 260.0]);
     let [_, _, w, h1] = area(&h, "lightbox-detail").unwrap();
     assert_eq!([w, h1], [128.0 * 8.75, 64.0 * 8.75]);
     h.rt.pointer_up(x, y);

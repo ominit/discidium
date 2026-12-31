@@ -3,7 +3,7 @@ use std::time::Duration;
 use rune::{Cursor, Cx, El, Tx, col, el, icon, row, text};
 use rune_kit_core::{ControlSize, Kit, Slider};
 
-use super::{STEP, copy_image};
+use super::copy_image;
 use crate::icons;
 use crate::palette::{Palette, SMALL_STRONG};
 use crate::snapshot::Lightbox;
@@ -14,6 +14,9 @@ use crate::view::controls::{bare_button, icon_button, open_url, switch};
 const GRACE: Duration = Duration::from_millis(220);
 const WIDTH: f32 = 224.0;
 const PADDING: f32 = 14.0;
+const ZOOM_STEP: f32 = 0.5;
+const FINE_ZOOM: f32 = ZOOM_STEP / 2.0;
+const SIZE_STEP: f32 = 10.0;
 const TRACK: f32 = WIDTH - 2.0 * PADDING;
 
 fn heading(key: &str, name: &str, value: &str, reset: fn(&mut State), p: &Palette) -> El {
@@ -51,12 +54,15 @@ fn zoom_controls(zoom: f32, kit: &Kit, p: &Palette) -> El {
                     icon_button("lightbox-zoom-out", "Zoom out", &icons::MINUS, 24.0, p)
                         .disabled(zoom <= 1.0)
                         .opacity(if zoom <= 1.0 { 0.45 } else { 1.0 })
-                        .on_press(|s: &mut State| s.zoom_image(1.0 / STEP)),
+                        .on_press(move |s: &mut State| {
+                            s.set_image_zoom(((zoom / FINE_ZOOM).ceil() - 1.0) * FINE_ZOOM)
+                        }),
                 )
                 .child(
                     Slider::new("lightbox-zoom", zoom)
                         .range(1.0..=MAX_ZOOM)
-                        .keyboard_step(0.25)
+                        .step(ZOOM_STEP)
+                        .keyboard_step(FINE_ZOOM)
                         .width(TRACK - 56.0)
                         .control_size(ControlSize::Small)
                         .label("Zoom")
@@ -69,12 +75,15 @@ fn zoom_controls(zoom: f32, kit: &Kit, p: &Palette) -> El {
                     icon_button("lightbox-zoom-in", "Zoom in", &icons::PLUS, 24.0, p)
                         .disabled(zoom >= MAX_ZOOM)
                         .opacity(if zoom >= MAX_ZOOM { 0.45 } else { 1.0 })
-                        .on_press(|s: &mut State| s.zoom_image(STEP)),
+                        .on_press(move |s: &mut State| {
+                            s.set_image_zoom(((zoom / FINE_ZOOM).floor() + 1.0) * FINE_ZOOM)
+                        }),
                 ),
         )
 }
 
 fn size_controls(size: f32, max: f32, kit: &Kit, p: &Palette) -> El {
+    let min = 64.0_f32.min(max);
     let pixels = format!("{size:.0} px");
     col()
         .w_full()
@@ -88,15 +97,23 @@ fn size_controls(size: f32, max: f32, kit: &Kit, p: &Palette) -> El {
         .child(
             row().h(24.0).center_y().child(
                 Slider::new("lightbox-size", size)
-                    .range(64.0_f32.min(max)..=max)
-                    .step(1.0)
-                    .keyboard_step(10.0)
+                    .range(min..=max)
+                    .keyboard_step(SIZE_STEP)
                     .width(TRACK)
                     .control_size(ControlSize::Small)
                     .label("Lens size")
                     .hide_label()
                     .value_text(pixels)
-                    .on_change(|s: &mut State, value, _| s.set_lens_size(Some(value)))
+                    .on_change(move |s: &mut State, value, _| {
+                        let lower = ((value / SIZE_STEP).floor() * SIZE_STEP).max(min);
+                        let upper = ((value / SIZE_STEP).ceil() * SIZE_STEP).min(max);
+                        let nearest = if value - lower < upper - value {
+                            lower
+                        } else {
+                            upper
+                        };
+                        s.set_lens_size(Some(nearest));
+                    })
                     .build(kit),
             ),
         )
