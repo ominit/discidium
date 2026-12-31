@@ -24,7 +24,7 @@ fn buttons_shortcut_and_menu_copy_the_image_not_the_zoomed_crop() {
         let content = clipboard.content().unwrap();
         let image = content.image().unwrap();
         assert_eq!(image.size(), (128, 64));
-        assert_eq!(image.to_rgba().unwrap().as_raw(), rgba);
+        assert_eq!(rune::image::png_rgba8(image.png()).unwrap().as_raw(), rgba);
         clipboard.set_text("not an image");
     };
     let (x, y) = h.point_at("lightbox-image");

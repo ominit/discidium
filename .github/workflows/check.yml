@@ -135,6 +135,7 @@ jobs:
           key: ${{ matrix.name }}
       - if: runner.os == 'Linux'
         env:
+          SPA_SHA256: 6c99d162e23e13cacf8bc3edc312c60545281078398e52e34dc5ebb4209649dc
           TOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
           RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
         run: |
@@ -142,6 +143,12 @@ jobs:
           sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libpipewire-0.3-dev libclang-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb \
             hunspell-en-us hunspell-en-gb
           cd "$RUNNER_TEMP"
+          curl -sSfLo spa.deb https://archive.ubuntu.com/ubuntu/pool/main/p/pipewire/libspa-0.2-dev_1.0.5-1_amd64.deb
+          sha256sum --check <<< "$SPA_SHA256  spa.deb"
+          dpkg-deb --extract spa.deb spa
+          pc="$PWD/spa/usr/lib/x86_64-linux-gnu/pkgconfig"
+          sed -i "s|^prefix=/usr$|prefix=$PWD/spa/usr|" "$pc/libspa-0.2.pc"
+          echo "PKG_CONFIG_PATH=$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
           curl -sSfLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           curl -sSfLo appimage-runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
           sha256sum --check <<< "$TOOL_SHA256  appimagetool"

@@ -209,6 +209,7 @@ impl Capture {
         for (pair, frame) in output.iter_mut().zip(audio.frames.drain(..count)) {
             *pair = frame;
         }
+        drop(audio);
         Ok(true)
     }
 }
