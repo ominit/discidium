@@ -129,7 +129,7 @@ fn words(s: &State, call: &CallState, place: &str, p: &Palette) -> El {
                     p.text
                 })
                 .group_color(p.heading)
-                .truncate()
+                .truncate_fade()
                 .help_when_truncated(place.to_owned())
                 .shrink()
                 .min_w(0.0),

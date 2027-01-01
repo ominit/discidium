@@ -50,6 +50,13 @@ fn sharing(rt: &Runtime<State>) -> Option<bool> {
     )
 }
 
+fn shown_as_shared(h: &Harness) -> bool {
+    h.rt.elements().iter().any(|element| {
+        element.key.as_deref() == Some("share-game-activity")
+            && element.help.as_deref() == Some("Stop sharing game activity")
+    })
+}
+
 #[test]
 fn shares_the_running_game_until_turned_off() {
     let mut h = running_game(true);
@@ -80,7 +87,26 @@ fn shares_the_running_game_until_turned_off() {
     h.click("game-activity");
     h.frames_until(|rt| sharing(rt) == Some(false));
     assert!(h.rt.find("game-strip").is_some());
-    assert!(h.texts().iter().any(|text| text == "Activity sharing off"));
+    assert!(!shown_as_shared(&h));
+}
+
+#[test]
+fn counts_the_time_played_whether_or_not_it_is_shared() {
+    let mut h = running_game(true);
+    let game = h.state().games.playing().map(|(game, _)| game.clone());
+    for sharing in [true, false] {
+        let game = game.clone();
+        h.change(move |s| {
+            s.settings.share_games = sharing;
+            s.receive(Inbox::RunningGame(None));
+            s.receive(Inbox::RunningGame(game));
+        });
+        h.rt.frame(0.0);
+        assert_eq!(h.state().games.clock().get().to_string(), "0:00 elapsed");
+        h.frames_until(|rt| rt.state.games.clock().get().to_string() == "0:01 elapsed");
+        assert!(area(&h, "game-time").unwrap()[2] > 0.0);
+        assert_eq!(shown_as_shared(&h), sharing);
+    }
 }
 
 #[test]
@@ -96,7 +122,7 @@ fn private_detection_stays_local_until_sharing_is_enabled() {
             .collect::<Vec<_>>();
     assert_eq!(names.len(), 1);
     assert!(names[0].path.contains("game-strip/"));
-    assert!(h.texts().iter().any(|text| text == "Activity sharing off"));
+    assert!(!shown_as_shared(&h));
     let sent = h.state().backend.replay.as_ref().unwrap().sent();
     assert!(
         sent.iter()
@@ -109,7 +135,7 @@ fn private_detection_stays_local_until_sharing_is_enabled() {
         sharing(rt) == Some(true) && rt.state.images.game_icon(Id::new(77)).is_some()
     });
     assert_eq!(posted(&h.rt, "GET", ICON).len(), 1);
-    assert!(h.texts().iter().any(|text| text == "Activity sharing on"));
+    assert!(shown_as_shared(&h));
     h.click("share-game-activity");
     h.frames_until(|rt| sharing(rt) == Some(false));
     h.change(|s| s.receive(Inbox::RunningGame(None)));

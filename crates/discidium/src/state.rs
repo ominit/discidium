@@ -744,6 +744,7 @@ impl State {
             );
             tx.wake_after(games::SCAN_EVERY);
         }
+        self.games.tick(unix_ms(), tx);
         self.tick_plugins(tx);
         changed |= self.music.poll(self.settings.show_music, &self.screen, tx);
         let silent = self.settings.silent_typing;

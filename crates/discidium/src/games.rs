@@ -5,20 +5,35 @@ use std::time::{Duration, Instant};
 
 use discidium_core::net::Transport;
 use discidium_core::{Game, game_list};
+use rune::{LiveText, Tx};
 use tokio::runtime::Handle;
 use tracing::debug;
 
+use crate::format::stopwatch;
 use crate::state::{Inbox, Wake};
 
 pub const SCAN_EVERY: Duration = Duration::from_secs(15);
 
-#[derive(Default)]
 pub struct Games {
     known: Arc<Vec<Game>>,
     playing: Option<(Game, u64)>,
     requested: bool,
     scanning: bool,
     last_scan: Option<Instant>,
+    clock: LiveText,
+}
+
+impl Default for Games {
+    fn default() -> Self {
+        Self {
+            known: Arc::default(),
+            playing: None,
+            requested: false,
+            scanning: false,
+            last_scan: None,
+            clock: LiveText::new(""),
+        }
+    }
 }
 
 pub struct ListSource {
@@ -100,7 +115,28 @@ impl Games {
             return false;
         }
         self.playing = running.map(|game| (game, now_unix_ms));
+        self.show_time(now_unix_ms);
         true
+    }
+
+    pub const fn clock(&self) -> &LiveText {
+        &self.clock
+    }
+
+    pub fn tick(&self, now_unix_ms: u64, tx: &mut Tx) {
+        if !tx.window_visible() {
+            return;
+        }
+        if let Some(played) = self.show_time(now_unix_ms) {
+            tx.wake_after(Duration::from_millis(1000 - played % 1000));
+        }
+    }
+
+    fn show_time(&self, now_unix_ms: u64) -> Option<u64> {
+        let (_, since) = self.playing()?;
+        self.clock
+            .set(format!("{} elapsed", stopwatch(since, now_unix_ms)));
+        Some(now_unix_ms.saturating_sub(since))
     }
 }
 

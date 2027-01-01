@@ -79,7 +79,7 @@ pub(super) fn view(
                 .child(rail::view(client, &s.images, p))
                 .child(channels(s, client, width, p)),
         })
-        .child(dock::view(s, client, p))
+        .child(dock::view(s, client, rail::WIDTH + width, p))
 }
 
 fn channels(s: &State, client: &ClientScreen, width: f32, p: &Palette) -> El {

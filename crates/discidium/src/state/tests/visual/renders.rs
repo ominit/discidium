@@ -290,6 +290,14 @@ fn render_demo_screens() {
     };
     rename(&mut h, "Robin Longname");
     draw(&mut h, "narrow-long-name");
+    h.change(|s| {
+        let game = json!({"application_id": "77", "name": "Stack", "executables": []});
+        let started = unix_ms() - 754_000;
+        s.games
+            .observe(serde_json::from_value(game).unwrap(), started);
+    });
+    draw(&mut h, "narrow-game");
+    h.change(|s| s.receive(Inbox::RunningGame(None)));
     rename(&mut h, "You");
     h.change(|s| {
         s.change_settings(|settings| settings.sidebar_width = crate::settings::SIDEBAR_WIDTH)
